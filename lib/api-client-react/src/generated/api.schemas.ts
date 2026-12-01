@@ -1310,9 +1310,32 @@ export interface EnquiryMessage {
   createdAt: string;
 }
 
+export interface QuoteLineItem {
+  description: string;
+  quantity: number;
+  /** @nullable */
+  unit?: string | null;
+  unitPrice: number;
+  lineTotal: number;
+}
+
 export interface Quote {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
+  /** @nullable */
+  customerName?: string | null;
+  /** @nullable */
+  customerPhone?: string | null;
+  /** @nullable */
+  projectType?: string | null;
+  /** @nullable */
+  location?: string | null;
+  vatRate: number;
+  /** @nullable */
+  lineItems?: QuoteLineItem[] | null;
+  /** @nullable */
+  termsAndConditions?: string | null;
   /** @nullable */
   customerDetails?: string | null;
   /** @nullable */
@@ -1370,7 +1393,102 @@ export interface Quote {
   updatedAt: string;
 }
 
+export type QuoteListItemPipelineStatus = typeof QuoteListItemPipelineStatus[keyof typeof QuoteListItemPipelineStatus];
+
+
+export const QuoteListItemPipelineStatus = {
+  reviewing: 'reviewing',
+  survey_required: 'survey_required',
+  quote_sent: 'quote_sent',
+  won: 'won',
+  lost: 'lost',
+} as const;
+
+export interface QuoteListItem {
+  id: number;
+  /** @nullable */
+  enquiryId: number | null;
+  customerName: string;
+  /** @nullable */
+  customerEmail?: string | null;
+  /** @nullable */
+  customerPhone?: string | null;
+  /** @nullable */
+  projectType?: string | null;
+  /** @nullable */
+  location?: string | null;
+  /** @nullable */
+  projectDescription?: string | null;
+  status: string;
+  pipelineStatus: QuoteListItemPipelineStatus;
+  totalWithVat: number;
+  proposalStatus: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuoteLineItemInput {
+  /** @minLength 1 */
+  description: string;
+  /** @exclusiveMinimum 0 */
+  quantity: number;
+  unit?: string;
+  /** @minimum 0 */
+  unitPrice: number;
+}
+
+export type QuoteCreateDepositType = typeof QuoteCreateDepositType[keyof typeof QuoteCreateDepositType];
+
+
+export const QuoteCreateDepositType = {
+  none: 'none',
+  percentage: 'percentage',
+  fixed: 'fixed',
+} as const;
+
+export interface QuoteCreate {
+  /** @minLength 1 */
+  customerName: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  projectType?: string;
+  location?: string;
+  projectDescription?: string;
+  /** @minItems 1 */
+  lineItems: QuoteLineItemInput[];
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  vatRate: number;
+  notes?: string;
+  assumptions?: string;
+  termsAndConditions?: string;
+  depositType: QuoteCreateDepositType;
+  /**
+     * @minimum 0
+     * @maximum 100
+     */
+  depositPercent?: number;
+  /** @minimum 0 */
+  depositFixed?: number;
+}
+
+export type QuoteUpdateDepositType = typeof QuoteUpdateDepositType[keyof typeof QuoteUpdateDepositType];
+
+
+export const QuoteUpdateDepositType = {
+  none: 'none',
+  percentage: 'percentage',
+  fixed: 'fixed',
+} as const;
+
 export interface QuoteUpdate {
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  projectType?: string;
+  location?: string;
   customerDetails?: string;
   projectDescription?: string;
   materialsAllowance?: number;
@@ -1378,6 +1496,12 @@ export interface QuoteUpdate {
   estimatedTotal?: number;
   vatAmount?: number;
   totalWithVat?: number;
+  vatRate?: number;
+  lineItems?: QuoteLineItemInput[];
+  termsAndConditions?: string;
+  depositType?: QuoteUpdateDepositType;
+  depositPercent?: number;
+  depositFixed?: number;
   notes?: string;
   assumptions?: string;
   status?: string;
@@ -1512,7 +1636,8 @@ export type ProposalCompany = {
  */
 export interface Proposal {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
   /** @nullable */
   customerDetails?: string | null;
   /** @nullable */
@@ -1595,7 +1720,8 @@ export interface ChatMessageInput {
 
 export interface Job {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
   /** @nullable */
   quoteId?: number | null;
   customerName: string;

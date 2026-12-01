@@ -1,6 +1,7 @@
 import {
   useGetJob,
   useGetQuote,
+  useGetManualQuote,
   useUpdateJob,
   useScheduleJob,
   useGetEnquiry,
@@ -11,6 +12,7 @@ import {
   useGetJobEvidenceSummary,
   getGetEnquiryQueryKey,
   getGetQuoteQueryKey,
+  getGetManualQuoteQueryKey,
   getListEnquiryAttachmentsQueryKey,
   getListInvoicesQueryKey,
   getGetJobEvidenceSummaryQueryKey,
@@ -111,9 +113,18 @@ export default function JobDetail() {
   const { data: enquiry } = useGetEnquiry(enquiryId, {
     query: { enabled: !!job?.enquiryId, queryKey: getGetEnquiryQueryKey(enquiryId) },
   });
-  const { data: quote } = useGetQuote(enquiryId, {
+  const { data: enquiryQuote } = useGetQuote(enquiryId, {
     query: { enabled: !!job?.enquiryId, retry: false, queryKey: getGetQuoteQueryKey(enquiryId) },
   });
+  const manualQuoteId = job?.quoteId ?? 0;
+  const { data: manualQuote } = useGetManualQuote(manualQuoteId, {
+    query: {
+      enabled: !!job && !job.enquiryId && !!job.quoteId,
+      retry: false,
+      queryKey: getGetManualQuoteQueryKey(manualQuoteId),
+    },
+  });
+  const quote = enquiryQuote ?? manualQuote;
   const { data: attachments } = useListEnquiryAttachments(enquiryId, {
     query: { enabled: !!job?.enquiryId, queryKey: getListEnquiryAttachmentsQueryKey(enquiryId) },
   });

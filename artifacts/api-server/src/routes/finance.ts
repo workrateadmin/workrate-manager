@@ -2,7 +2,7 @@ import { createHash } from "crypto";
 import { Router, type IRouter } from "express";
 import { getAuth } from "@clerk/express";
 import multer from "multer";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull, or } from "drizzle-orm";
 import {
   companiesTable,
   db,
@@ -101,8 +101,16 @@ async function jobBelongsToUser(jobId: number, userId: string): Promise<boolean>
   const [job] = await db
     .select({ id: jobsTable.id })
     .from(jobsTable)
-    .innerJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))
-    .where(and(eq(jobsTable.id, jobId), eq(enquiriesTable.ownerUserId, userId)))
+    .leftJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))
+    .where(
+      and(
+        eq(jobsTable.id, jobId),
+        or(
+          eq(enquiriesTable.ownerUserId, userId),
+          and(isNull(jobsTable.enquiryId), eq(jobsTable.ownerUserId, userId)),
+        ),
+      ),
+    )
     .limit(1);
   return Boolean(job);
 }

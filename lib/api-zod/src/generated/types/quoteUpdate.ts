@@ -5,8 +5,15 @@
  * WorkRate API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { QuoteLineItemInput } from './quoteLineItemInput';
+import type { QuoteUpdateDepositType } from './quoteUpdateDepositType';
 
 export interface QuoteUpdate {
+  customerName?: string;
+  customerEmail?: string;
+  customerPhone?: string;
+  projectType?: string;
+  location?: string;
   customerDetails?: string;
   projectDescription?: string;
   materialsAllowance?: number;
@@ -14,6 +21,12 @@ export interface QuoteUpdate {
   estimatedTotal?: number;
   vatAmount?: number;
   totalWithVat?: number;
+  vatRate?: number;
+  lineItems?: QuoteLineItemInput[];
+  termsAndConditions?: string;
+  depositType?: QuoteUpdateDepositType;
+  depositPercent?: number;
+  depositFixed?: number;
   notes?: string;
   assumptions?: string;
   status?: string;

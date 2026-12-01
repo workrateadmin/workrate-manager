@@ -80,17 +80,14 @@ router.get("/proposals/:token", async (req, res): Promise<void> => {
     res.status(404).json({ error: "Proposal not found" });
     return;
   }
-  if (quote.enquiryId == null) {
-    req.log.warn({ quoteId: quote.id }, "Public proposal is missing an enquiry");
-    res.status(404).json({ error: "Proposal not found" });
-    return;
-  }
-
-  // Load enquiry for customer name
-  const [enquiry] = await db
-    .select()
-    .from(enquiriesTable)
-    .where(eq(enquiriesTable.id, quote.enquiryId));
+  // Enquiry-generated proposals keep their existing customer lookup; manual
+  // proposals get customer details directly from the quote.
+  const [enquiry] = quote.enquiryId == null
+    ? []
+    : await db
+        .select()
+        .from(enquiriesTable)
+        .where(eq(enquiriesTable.id, quote.enquiryId));
 
   // Load company branding (from snapshot if available, else live)
   let companyData: any = {};
@@ -101,7 +98,7 @@ router.get("/proposals/:token", async (req, res): Promise<void> => {
     const [company] = await db
       .select()
       .from(companiesTable)
-      .where(eq(companiesTable.ownerUserId, enquiry?.ownerUserId ?? ""))
+      .where(eq(companiesTable.ownerUserId, enquiry?.ownerUserId ?? quote.ownerUserId ?? ""))
       .limit(1);
     if (company) {
       companyData = {
@@ -179,12 +176,6 @@ router.post("/proposals/:token/respond", async (req, res): Promise<void> => {
   const updates: Record<string, any> = {};
 
   if (action === "accept") {
-    if (quote.enquiryId == null) {
-      req.log.warn({ quoteId: quote.id }, "Proposal acceptance attempted without an enquiry");
-      res.status(400).json({ error: "This proposal cannot be accepted" });
-      return;
-    }
-
     updates.proposalStatus = "accepted";
     updates.status = "accepted";
     updates.acceptedAt = now;
@@ -203,15 +194,18 @@ router.post("/proposals/:token/respond", async (req, res): Promise<void> => {
       depositPercent: quote.depositPercent ? Number(quote.depositPercent) : null,
       depositFixed: quote.depositFixed ? Number(quote.depositFixed) : null,
       projectDescription: quote.projectDescription,
+      customerName: quote.customerName,
       customerDetails: quote.customerDetails,
       notes: quote.notes,
     });
 
     // Also update enquiry status to won
-    await db
-      .update(enquiriesTable)
-      .set({ status: "won" })
-      .where(eq(enquiriesTable.id, quote.enquiryId));
+    if (quote.enquiryId != null) {
+      await db
+        .update(enquiriesTable)
+        .set({ status: "won" })
+        .where(eq(enquiriesTable.id, quote.enquiryId));
+    }
   } else if (action === "decline") {
     updates.proposalStatus = "declined";
     updates.customerQuestion = message ?? null;

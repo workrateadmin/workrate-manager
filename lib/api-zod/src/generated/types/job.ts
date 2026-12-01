@@ -8,7 +8,8 @@
 
 export interface Job {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
   /** @nullable */
   quoteId?: number | null;
   customerName: string;

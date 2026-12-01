@@ -386,6 +386,7 @@ export async function sendProposalEmail(
     customerEmail: enquiry?.customerEmail ?? requestParams.customerEmail,
     projectType:
       enquiry?.projectType ??
+      quote.projectType ??
       quote.projectDescription ??
       requestParams.projectType,
     totalWithVat: Number(quote.totalWithVat ?? 0),
@@ -418,8 +419,12 @@ export async function sendProposalEmail(
     });
 
     try {
+      const quoteRef =
+        quote.enquiryId == null
+          ? `QUOTE-${quote.id}`
+          : `ENQ-${quote.enquiryId}`;
       const pdf = await renderQuotePdf({
-        quoteRef: `ENQ-${quote.enquiryId ?? quote.id}`,
+        quoteRef,
         quoteDate: pdfDate(quote.updatedAt),
         customerDetails: quote.customerDetails,
         projectDescription: quote.projectDescription,
@@ -432,6 +437,7 @@ export async function sendProposalEmail(
         totalWithVat: quote.totalWithVat,
         notes: quote.notes,
         assumptions: quote.assumptions,
+        termsAndConditions: quote.termsAndConditions,
         status: quote.status,
         proposalStatus: quote.proposalStatus,
         brandingSnapshot: quote.brandingSnapshot,
@@ -443,7 +449,7 @@ export async function sendProposalEmail(
         company,
       });
       const customerName = pdfFilenamePart(quote.customerDetails?.split("\n")[0], "Customer");
-      const filename = `Proposal-ENQ-${quote.enquiryId ?? quote.id}-${customerName}.pdf`;
+      const filename = `Proposal-${quoteRef}-${customerName}.pdf`;
 
       const sent = await sendViaResend({
         to: params.customerEmail,

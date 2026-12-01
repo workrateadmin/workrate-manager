@@ -37,6 +37,8 @@ function getOpenAI() {
 function parseQuote(q: any) {
   return {
     ...q,
+    vatRate: Number(q.vatRate ?? 20),
+    lineItems: q.lineItems ? JSON.parse(q.lineItems) : null,
     materialsAllowance: Number(q.materialsAllowance ?? 0),
     labourAllowance: Number(q.labourAllowance ?? 0),
     estimatedTotal: Number(q.estimatedTotal ?? 0),

@@ -22,7 +22,7 @@ async function apiFetch(path: string, opts?: RequestInit) {
 
 type ProposalData = {
   id: number;
-  enquiryId: number;
+  enquiryId: number | null;
   customerDetails?: string | null;
   projectDescription?: string | null;
   totalWithVat: number;

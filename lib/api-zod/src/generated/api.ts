@@ -561,7 +561,7 @@ export const GetProposalParams = zod.object({
 
 export const GetProposalResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "totalWithVat": zod.number(),
@@ -623,7 +623,7 @@ export const RespondToProposalBody = zod.object({
 
 export const RespondToProposalResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "totalWithVat": zod.number(),
@@ -666,7 +666,20 @@ export const ApproveAndSendProposalParams = zod.object({
 
 export const ApproveAndSendProposalResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -711,7 +724,20 @@ export const ResendProposalEmailParams = zod.object({
 
 export const ResendProposalEmailResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -770,7 +796,20 @@ export const MarkDepositPaidBody = zod.object({
 
 export const MarkDepositPaidResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -807,6 +846,495 @@ export const MarkDepositPaidResponse = zod.object({
 
 
 /**
+ * @summary List quotes owned by the current user
+ */
+export const ListQuotesResponseItem = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string(),
+  "customerEmail": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "status": zod.string(),
+  "pipelineStatus": zod.enum(['reviewing', 'survey_required', 'quote_sent', 'won', 'lost']),
+  "totalWithVat": zod.number(),
+  "proposalStatus": zod.string(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+export const ListQuotesResponse = zod.array(ListQuotesResponseItem)
+
+
+/**
+ * @summary Create a quote without an enquiry
+ */
+
+
+export const createManualQuoteBodyLineItemsItemQuantityExclusiveMin = 0;
+
+export const createManualQuoteBodyLineItemsItemUnitPriceMin = 0;
+
+
+export const createManualQuoteBodyVatRateMin = 0;
+export const createManualQuoteBodyVatRateMax = 100;
+
+export const createManualQuoteBodyDepositPercentMin = 0;
+export const createManualQuoteBodyDepositPercentMax = 100;
+
+export const createManualQuoteBodyDepositFixedMin = 0;
+
+
+
+export const CreateManualQuoteBody = zod.object({
+  "customerName": zod.string().min(1),
+  "customerEmail": zod.string().optional(),
+  "customerPhone": zod.string().optional(),
+  "projectType": zod.string().optional(),
+  "location": zod.string().optional(),
+  "projectDescription": zod.string().optional(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string().min(1),
+  "quantity": zod.number().gt(createManualQuoteBodyLineItemsItemQuantityExclusiveMin),
+  "unit": zod.string().optional(),
+  "unitPrice": zod.number().min(createManualQuoteBodyLineItemsItemUnitPriceMin)
+})).min(1),
+  "vatRate": zod.number().min(createManualQuoteBodyVatRateMin).max(createManualQuoteBodyVatRateMax),
+  "notes": zod.string().optional(),
+  "assumptions": zod.string().optional(),
+  "termsAndConditions": zod.string().optional(),
+  "depositType": zod.enum(['none', 'percentage', 'fixed']),
+  "depositPercent": zod.number().min(createManualQuoteBodyDepositPercentMin).max(createManualQuoteBodyDepositPercentMax).optional(),
+  "depositFixed": zod.number().min(createManualQuoteBodyDepositFixedMin).optional()
+})
+
+export const CreateManualQuoteResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Get a standalone quote
+ */
+export const GetManualQuoteParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const GetManualQuoteResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Update a standalone quote
+ */
+export const UpdateManualQuoteParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+
+export const updateManualQuoteBodyLineItemsItemQuantityExclusiveMin = 0;
+
+export const updateManualQuoteBodyLineItemsItemUnitPriceMin = 0;
+
+
+
+export const UpdateManualQuoteBody = zod.object({
+  "customerName": zod.string().optional(),
+  "customerEmail": zod.string().optional(),
+  "customerPhone": zod.string().optional(),
+  "projectType": zod.string().optional(),
+  "location": zod.string().optional(),
+  "customerDetails": zod.string().optional(),
+  "projectDescription": zod.string().optional(),
+  "materialsAllowance": zod.number().optional(),
+  "labourAllowance": zod.number().optional(),
+  "estimatedTotal": zod.number().optional(),
+  "vatAmount": zod.number().optional(),
+  "totalWithVat": zod.number().optional(),
+  "vatRate": zod.number().optional(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string().min(1),
+  "quantity": zod.number().gt(updateManualQuoteBodyLineItemsItemQuantityExclusiveMin),
+  "unit": zod.string().optional(),
+  "unitPrice": zod.number().min(updateManualQuoteBodyLineItemsItemUnitPriceMin)
+})).optional(),
+  "termsAndConditions": zod.string().optional(),
+  "depositType": zod.enum(['none', 'percentage', 'fixed']).optional(),
+  "depositPercent": zod.number().optional(),
+  "depositFixed": zod.number().optional(),
+  "notes": zod.string().optional(),
+  "assumptions": zod.string().optional(),
+  "status": zod.string().optional()
+})
+
+export const UpdateManualQuoteResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Download a standalone quote PDF
+ */
+export const DownloadManualQuotePdfParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const DownloadManualQuotePdfResponse = zod.unknown()
+
+
+/**
+ * @summary Issue a standalone quote as a customer proposal
+ */
+export const ApproveAndSendManualProposalParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const ApproveAndSendManualProposalResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Resend a standalone quote proposal
+ */
+export const ResendManualProposalEmailParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const ResendManualProposalEmailResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Record the deposit paid for a standalone quote
+ */
+export const MarkManualQuoteDepositPaidParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const MarkManualQuoteDepositPaidBody = zod.object({
+  "amount": zod.number()
+})
+
+export const MarkManualQuoteDepositPaidResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "totalWithVat": zod.number(),
+  "notes": zod.string().nullish(),
+  "assumptions": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "proposalStatus": zod.string(),
+  "proposalToken": zod.string().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "acceptedAt": zod.coerce.date().nullish(),
+  "acceptedByName": zod.string().nullish(),
+  "acceptedByEmail": zod.string().nullish(),
+  "viewedAt": zod.coerce.date().nullish(),
+  "acceptanceSnapshot": zod.string().nullish(),
+  "customerQuestion": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Convert an accepted standalone quote into a job
+ */
+export const ConvertManualQuoteToJobParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const ConvertManualQuoteToJobResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "quoteId": zod.number().nullish(),
+  "customerName": zod.string(),
+  "customerEmail": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "totalWithVat": zod.number(),
+  "status": zod.string(),
+  "siteSurveyDate": zod.string().nullish(),
+  "installationStartDate": zod.string().nullish(),
+  "installationEndDate": zod.string().nullish(),
+  "installDate": zod.string().nullish(),
+  "assignedTeam": zod.string().nullish(),
+  "notes": zod.string().nullish(),
+  "aiSummary": zod.string().nullish(),
+  "attachmentUrls": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
  * @summary Get quote for an enquiry
  */
 export const GetQuoteParams = zod.object({
@@ -815,7 +1343,20 @@ export const GetQuoteParams = zod.object({
 
 export const GetQuoteResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -860,7 +1401,20 @@ export const GenerateQuoteParams = zod.object({
 
 export const GenerateQuoteResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -903,7 +1457,19 @@ export const UpdateQuoteParams = zod.object({
   "id": zod.coerce.number()
 })
 
+
+export const updateQuoteBodyLineItemsItemQuantityExclusiveMin = 0;
+
+export const updateQuoteBodyLineItemsItemUnitPriceMin = 0;
+
+
+
 export const UpdateQuoteBody = zod.object({
+  "customerName": zod.string().optional(),
+  "customerEmail": zod.string().optional(),
+  "customerPhone": zod.string().optional(),
+  "projectType": zod.string().optional(),
+  "location": zod.string().optional(),
   "customerDetails": zod.string().optional(),
   "projectDescription": zod.string().optional(),
   "materialsAllowance": zod.number().optional(),
@@ -911,6 +1477,17 @@ export const UpdateQuoteBody = zod.object({
   "estimatedTotal": zod.number().optional(),
   "vatAmount": zod.number().optional(),
   "totalWithVat": zod.number().optional(),
+  "vatRate": zod.number().optional(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string().min(1),
+  "quantity": zod.number().gt(updateQuoteBodyLineItemsItemQuantityExclusiveMin),
+  "unit": zod.string().optional(),
+  "unitPrice": zod.number().min(updateQuoteBodyLineItemsItemUnitPriceMin)
+})).optional(),
+  "termsAndConditions": zod.string().optional(),
+  "depositType": zod.enum(['none', 'percentage', 'fixed']).optional(),
+  "depositPercent": zod.number().optional(),
+  "depositFixed": zod.number().optional(),
   "notes": zod.string().optional(),
   "assumptions": zod.string().optional(),
   "status": zod.string().optional()
@@ -918,7 +1495,20 @@ export const UpdateQuoteBody = zod.object({
 
 export const UpdateQuoteResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "customerName": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "vatRate": zod.number(),
+  "lineItems": zod.array(zod.object({
+  "description": zod.string(),
+  "quantity": zod.number(),
+  "unit": zod.string().nullish(),
+  "unitPrice": zod.number(),
+  "lineTotal": zod.number()
+})).nullish(),
+  "termsAndConditions": zod.string().nullish(),
   "customerDetails": zod.string().nullish(),
   "projectDescription": zod.string().nullish(),
   "materialsAllowance": zod.number(),
@@ -959,7 +1549,7 @@ export const UpdateQuoteResponse = zod.object({
  */
 export const ListJobsResponseItem = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),
@@ -1010,7 +1600,7 @@ export const CreateJobBody = zod.object({
 
 export const CreateJobResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),
@@ -1044,7 +1634,7 @@ export const GetJobParams = zod.object({
 
 export const GetJobResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),
@@ -1097,7 +1687,7 @@ export const UpdateJobBody = zod.object({
 
 export const UpdateJobResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),
@@ -1187,7 +1777,7 @@ export const ScheduleJobBody = zod.object({
 
 export const ScheduleJobResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),
@@ -1221,7 +1811,7 @@ export const ConvertEnquiryToJobParams = zod.object({
 
 export const ConvertEnquiryToJobResponse = zod.object({
   "id": zod.number(),
-  "enquiryId": zod.number(),
+  "enquiryId": zod.number().nullable(),
   "quoteId": zod.number().nullish(),
   "customerName": zod.string(),
   "customerEmail": zod.string().nullish(),

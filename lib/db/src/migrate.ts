@@ -810,6 +810,27 @@ const MIGRATIONS: { name: string; sql: string }[] = [
         ON "hmrc_submission_attempts" ("company_id", "idempotency_key");
     `,
   },
+  {
+    name: "0025_manual_quotes_and_jobs",
+    sql: `
+      ALTER TABLE "quotes"
+        ADD COLUMN IF NOT EXISTS "customer_name" text,
+        ADD COLUMN IF NOT EXISTS "customer_phone" text,
+        ADD COLUMN IF NOT EXISTS "project_type" text,
+        ADD COLUMN IF NOT EXISTS "location" text,
+        ADD COLUMN IF NOT EXISTS "terms_and_conditions" text;
+
+      ALTER TABLE "jobs" ALTER COLUMN "enquiry_id" DROP NOT NULL;
+      ALTER TABLE "jobs" ADD COLUMN IF NOT EXISTS "owner_user_id" text;
+      UPDATE "jobs" j
+      SET "owner_user_id" = e."owner_user_id"
+      FROM "enquiries" e
+      WHERE e."id" = j."enquiry_id"
+        AND j."owner_user_id" IS NULL;
+      CREATE INDEX IF NOT EXISTS "jobs_owner_user_id_idx"
+        ON "jobs" ("owner_user_id");
+    `,
+  },
 ];
 
 export async function runMigrations(): Promise<void> {

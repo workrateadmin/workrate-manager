@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { deriveTimelineEvents, isOwnedBy, pageFetchedRows, paginateTimeline } from "../src/lib/timeline";
+import { deriveManualJobTimelineEvents, deriveTimelineEvents, isOwnedBy, pageFetchedRows, paginateTimeline } from "../src/lib/timeline";
 
 const enquiry = { id: 1, createdAt: new Date("2025-01-01T00:00:00Z"), updatedAt: new Date("2025-01-01T00:00:02Z"), status: "new_enquiry", channel: "widget", projectType: null };
 
@@ -73,4 +73,34 @@ test("quote links use the owning enquiry identity and null-enquiry quotes are ex
   });
   assert.equal(events.find((event) => event.id === "quote:40:created")?.actionHref, "/quotes/7");
   assert.equal(events.some((event) => event.id === "quote:41:created"), false);
+});
+
+test("manual job timelines link back to standalone quote and include the job lifecycle", () => {
+  const job = {
+    id: 9,
+    createdAt: new Date("2025-04-01T00:00:00Z"),
+    status: "Survey Required",
+    totalWithVat: "1200",
+    siteSurveyDate: null,
+    installationStartDate: null,
+    installationEndDate: null,
+    completedAt: null,
+  };
+  const events = deriveManualJobTimelineEvents(job, [{
+    id: 40,
+    enquiryId: null,
+    documentType: "quote",
+    createdAt: new Date("2025-03-30T00:00:00Z"),
+    emailSentAt: new Date("2025-03-31T00:00:00Z"),
+    viewedAt: new Date("2025-03-31T12:00:00Z"),
+    acceptedAt: new Date("2025-04-01T00:00:00Z"),
+    depositPaidAt: null,
+    totalWithVat: "1200",
+    proposalStatus: "accepted",
+    status: "accepted",
+  }]);
+  assert.equal(events.find((event) => event.id === "quote:40:created")?.actionHref, "/quotes/manual/40");
+  assert.equal(events.find((event) => event.id === "quote:40:sent")?.category, "quotes");
+  assert.equal(events.find((event) => event.id === "quote:40:accepted")?.status, "accepted");
+  assert.equal(events.find((event) => event.id === "job:9:created")?.actionHref, "/jobs/9");
 });

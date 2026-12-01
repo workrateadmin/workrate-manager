@@ -14,6 +14,7 @@
     "test:test-shortcuts": "node ./test/build-and-run-test-shortcut-tests.mjs",
     "test:finance-validation": "node ./test/build-and-run-finance-validation-tests.mjs",
     "test:invoice-pdf": "node ./test/build-and-run-invoice-pdf-tests.mjs",
+    "test:manual-quotes": "node ./test/build-and-run-manual-quote-tests.mjs",
     "test:vapi-security": "node ./test/build-and-run-vapi-security-tests.mjs",
     "test:integration-security": "node ./test/build-and-run-integration-security-tests.mjs",
     "test:billing": "node ./test/build-and-run-billing-tests.mjs",

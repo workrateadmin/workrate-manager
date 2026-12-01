@@ -6,6 +6,7 @@ import { shadcn } from '@clerk/themes';
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect } from 'wouter';
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
+import { Toaster as MemphisToaster } from "@workspace/memphis-bold/components/ui/toaster";
 import { AppLayout } from "@/components/layout";
 
 import LandingPage from "./pages/landing";
@@ -14,6 +15,7 @@ import Enquiries from "./pages/enquiries";
 import EnquiryDetail from "./pages/enquiry-detail";
 import QuoteEditor from "./pages/quote-editor";
 import QuotesPage from "./pages/quotes";
+import ManualQuoteEditor from "./pages/manual-quote-editor";
 import Jobs from "./pages/jobs";
 import JobDetail from "./pages/job-detail";
 import Schedule from "./pages/schedule";
@@ -301,6 +303,8 @@ function ClerkProviderWithRoutes() {
           <Route path="/enquiries"><ProtectedRoute component={Enquiries} /></Route>
           <Route path="/enquiries/:id"><ProtectedRoute component={EnquiryDetail} /></Route>
           <Route path="/quotes"><ProtectedRoute component={QuotesPage} /></Route>
+          <Route path="/quotes/new"><ProtectedRoute component={ManualQuoteEditor} /></Route>
+          <Route path="/quotes/manual/:id"><ProtectedRoute component={ManualQuoteEditor} /></Route>
           <Route path="/quotes/:id"><ProtectedRoute component={QuoteEditor} /></Route>
           <Route path="/jobs"><ProtectedRoute component={Jobs} /></Route>
           <Route path="/jobs/:id"><ProtectedRoute component={JobDetail} /></Route>
@@ -379,6 +383,7 @@ export default function App() {
         </QueryClientProvider>
         <ClerkProviderWithRoutes />
         <Toaster />
+        <MemphisToaster />
       </WouterRouter>
     </>
   );

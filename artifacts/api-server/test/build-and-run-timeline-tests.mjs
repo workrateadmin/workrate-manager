@@ -14,8 +14,12 @@ try {
   const invoiceRoute = await readFile(path.join(artifactDir, "src/routes/invoices.ts"), "utf8");
   const ownershipUses = invoiceRoute.match(/validateInvoiceJobLink\(body\.jobId, userId!\)/g) ?? [];
   if (ownershipUses.length !== 2) throw new Error("Invoice create and update must both validate job ownership");
-  if (!invoiceRoute.includes("innerJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))") || !invoiceRoute.includes("eq(enquiriesTable.ownerUserId, userId)")) {
-    throw new Error("Invoice job ownership helper must join through the enquiry owner predicate");
+  if (
+    !invoiceRoute.includes("leftJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))") ||
+    !invoiceRoute.includes("eq(enquiriesTable.ownerUserId, userId)") ||
+    !invoiceRoute.includes("isNull(jobsTable.enquiryId), eq(jobsTable.ownerUserId, userId)")
+  ) {
+    throw new Error("Invoice job ownership must match its enquiry or standalone quote owner");
   }
   await build({ entryPoints: [path.join(artifactDir, "test", "timeline.test.ts")], bundle: true, platform: "node", format: "cjs", target: "node24", outfile: outputFile, logLevel: "info" });
   const result = spawnSync(process.execPath, ["--test", outputFile], { cwd: artifactDir, env: { ...process.env, DATABASE_URL: process.env.DATABASE_URL ?? "postgres://timeline:timeline@localhost:5432/timeline" }, stdio: "inherit" });

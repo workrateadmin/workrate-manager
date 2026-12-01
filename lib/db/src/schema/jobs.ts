@@ -16,7 +16,8 @@ export type JobStatus = (typeof JOB_STATUSES)[number];
 
 export const jobsTable = pgTable("jobs", {
   id: serial("id").primaryKey(),
-  enquiryId: integer("enquiry_id").notNull().unique(),
+  enquiryId: integer("enquiry_id").unique(),
+  ownerUserId: text("owner_user_id"),
   quoteId: integer("quote_id"),
   // Customer snapshot
   customerName: text("customer_name").notNull(),

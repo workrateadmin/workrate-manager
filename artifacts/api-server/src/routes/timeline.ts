@@ -4,7 +4,7 @@ import {
   GetEnquiryTimelineParams, GetEnquiryTimelineQueryParams, GetEnquiryTimelineResponse,
   GetJobTimelineParams, GetJobTimelineQueryParams, GetJobTimelineResponse,
 } from "@workspace/api-zod";
-import { findJobForOwnedEnquiry, findOwnedEnquiry, findOwnedJob, loadTimelinePageFromDatabase, type TimelineCategory } from "../lib/timeline";
+import { findJobForOwnedEnquiry, findOwnedEnquiry, findOwnedJob, loadManualJobTimelinePageFromDatabase, loadTimelinePageFromDatabase, type TimelineCategory } from "../lib/timeline";
 
 const router: IRouter = Router();
 const requireAuth = (req: any, res: any, next: any) => {
@@ -34,7 +34,10 @@ router.get("/jobs/:id/timeline", requireAuth, async (req, res): Promise<void> =>
   const owned = await findOwnedJob(params.data.id, getAuth(req).userId!);
   if (!owned) { res.status(404).json({ error: "Job not found" }); return; }
   const queryOptions = options(query.data);
-  const page = await loadTimelinePageFromDatabase({ enquiryId: owned.enquiry.id, jobId: owned.job.id, userId: getAuth(req).userId!, ...queryOptions });
+  const page = owned.enquiry
+    ? await loadTimelinePageFromDatabase({ enquiryId: owned.enquiry.id, jobId: owned.job.id, userId: getAuth(req).userId!, ...queryOptions })
+    : await loadManualJobTimelinePageFromDatabase({ jobId: owned.job.id, userId: getAuth(req).userId!, ...queryOptions });
+  if (!page) { res.status(404).json({ error: "Job not found" }); return; }
   res.json(GetJobTimelineResponse.parse(page));
 });
 

@@ -67,6 +67,7 @@ export type QuotePdfInput = {
   totalWithVat?: number | string | null;
   notes?: string | null;
   assumptions?: string | null;
+  termsAndConditions?: string | null;
   status?: string | null;
   proposalStatus?: string | null;
   brandingSnapshot?: string | null;
@@ -459,7 +460,11 @@ function drawDocumentPdf(
   if (text(document.notes)) sections.push({ label: "Notes", value: text(document.notes) });
   if (paymentInstructions) sections.push({ label: "Payment Details", value: paymentInstructions });
   if (isCustom && text(branding.paymentTerms)) sections.push({ label: "Payment Terms", value: text(branding.paymentTerms) });
-  if (isCustom && text(branding.termsAndConditions)) sections.push({ label: "Terms & Conditions", value: text(branding.termsAndConditions) });
+  const quoteTerms = !isInvoice
+    ? text((document as QuotePdfInput).termsAndConditions) ||
+      (isCustom ? text(branding.termsAndConditions) : "")
+    : "";
+  if (quoteTerms) sections.push({ label: "Terms & Conditions", value: quoteTerms });
   if (!isInvoice && text((document as QuotePdfInput).assumptions)) {
     sections.push({ label: "Assumptions & Exclusions", value: text((document as QuotePdfInput).assumptions) });
   }

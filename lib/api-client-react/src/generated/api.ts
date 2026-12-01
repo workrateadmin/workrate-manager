@@ -117,6 +117,8 @@ import type {
   Proposal,
   ProposalResponse,
   Quote,
+  QuoteCreate,
+  QuoteListItem,
   QuoteUpdate,
   ReceptionistTopUpCheckout,
   ReceptionistTopUpCheckoutInput,
@@ -1965,6 +1967,665 @@ export const useMarkDepositPaid = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getMarkDepositPaidMutationOptions(options));
+    }
+
+export const getListQuotesUrl = () => {
+
+
+
+
+  return `/api/quotes`
+}
+
+/**
+ * @summary List quotes owned by the current user
+ */
+export const listQuotes = async ( options?: Parameters<typeof customFetch>[1]): Promise<QuoteListItem[]> => {
+
+  return customFetch<QuoteListItem[]>(getListQuotesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListQuotesQueryKey = () => {
+    return [
+    `/api/quotes`
+    ] as const;
+    }
+
+
+export const getListQuotesQueryOptions = <TData = Awaited<ReturnType<typeof listQuotes>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listQuotes>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListQuotesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listQuotes>>> = ({ signal }) => listQuotes({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listQuotes>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListQuotesQueryResult = NonNullable<Awaited<ReturnType<typeof listQuotes>>>
+export type ListQuotesQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List quotes owned by the current user
+ */
+
+export function useListQuotes<TData = Awaited<ReturnType<typeof listQuotes>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listQuotes>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListQuotesQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateManualQuoteUrl = () => {
+
+
+
+
+  return `/api/quotes`
+}
+
+/**
+ * @summary Create a quote without an enquiry
+ */
+export const createManualQuote = async (quoteCreate: QuoteCreate, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getCreateManualQuoteUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(quoteCreate)
+  }
+);}
+
+
+
+
+
+export const getCreateManualQuoteMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createManualQuote>>, TError,{data: BodyType<QuoteCreate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createManualQuote>>, TError,{data: BodyType<QuoteCreate>}, TContext> => {
+
+const mutationKey = ['createManualQuote'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createManualQuote>>, {data: BodyType<QuoteCreate>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createManualQuote(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateManualQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof createManualQuote>>>
+    export type CreateManualQuoteMutationBody = BodyType<QuoteCreate>
+    export type CreateManualQuoteMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Create a quote without an enquiry
+ */
+export const useCreateManualQuote = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createManualQuote>>, TError,{data: BodyType<QuoteCreate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createManualQuote>>,
+        TError,
+        {data: BodyType<QuoteCreate>},
+        TContext
+      > => {
+      return useMutation(getCreateManualQuoteMutationOptions(options));
+    }
+
+export const getGetManualQuoteUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}`
+}
+
+/**
+ * @summary Get a standalone quote
+ */
+export const getManualQuote = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getGetManualQuoteUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetManualQuoteQueryKey = (id: number,) => {
+    return [
+    `/api/quotes/${id}`
+    ] as const;
+    }
+
+
+export const getGetManualQuoteQueryOptions = <TData = Awaited<ReturnType<typeof getManualQuote>>, TError = ErrorType<ApiError>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getManualQuote>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetManualQuoteQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getManualQuote>>> = ({ signal }) => getManualQuote(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getManualQuote>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetManualQuoteQueryResult = NonNullable<Awaited<ReturnType<typeof getManualQuote>>>
+export type GetManualQuoteQueryError = ErrorType<ApiError>
+
+
+/**
+ * @summary Get a standalone quote
+ */
+
+export function useGetManualQuote<TData = Awaited<ReturnType<typeof getManualQuote>>, TError = ErrorType<ApiError>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getManualQuote>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetManualQuoteQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateManualQuoteUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}`
+}
+
+/**
+ * @summary Update a standalone quote
+ */
+export const updateManualQuote = async (id: number,
+    quoteUpdate: QuoteUpdate, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getUpdateManualQuoteUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(quoteUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateManualQuoteMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateManualQuote>>, TError,{id: number;data: BodyType<QuoteUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateManualQuote>>, TError,{id: number;data: BodyType<QuoteUpdate>}, TContext> => {
+
+const mutationKey = ['updateManualQuote'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateManualQuote>>, {id: number;data: BodyType<QuoteUpdate>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateManualQuote(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateManualQuoteMutationResult = NonNullable<Awaited<ReturnType<typeof updateManualQuote>>>
+    export type UpdateManualQuoteMutationBody = BodyType<QuoteUpdate>
+    export type UpdateManualQuoteMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Update a standalone quote
+ */
+export const useUpdateManualQuote = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateManualQuote>>, TError,{id: number;data: BodyType<QuoteUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateManualQuote>>,
+        TError,
+        {id: number;data: BodyType<QuoteUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateManualQuoteMutationOptions(options));
+    }
+
+export const getDownloadManualQuotePdfUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/pdf`
+}
+
+/**
+ * @summary Download a standalone quote PDF
+ */
+export const downloadManualQuotePdf = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Blob> => {
+
+  return customFetch<Blob>(getDownloadManualQuotePdfUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getDownloadManualQuotePdfQueryKey = (id: number,) => {
+    return [
+    `/api/quotes/${id}/pdf`
+    ] as const;
+    }
+
+
+export const getDownloadManualQuotePdfQueryOptions = <TData = Awaited<ReturnType<typeof downloadManualQuotePdf>>, TError = ErrorType<ApiError>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof downloadManualQuotePdf>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getDownloadManualQuotePdfQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof downloadManualQuotePdf>>> = ({ signal }) => downloadManualQuotePdf(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof downloadManualQuotePdf>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type DownloadManualQuotePdfQueryResult = NonNullable<Awaited<ReturnType<typeof downloadManualQuotePdf>>>
+export type DownloadManualQuotePdfQueryError = ErrorType<ApiError>
+
+
+/**
+ * @summary Download a standalone quote PDF
+ */
+
+export function useDownloadManualQuotePdf<TData = Awaited<ReturnType<typeof downloadManualQuotePdf>>, TError = ErrorType<ApiError>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof downloadManualQuotePdf>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getDownloadManualQuotePdfQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getApproveAndSendManualProposalUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/approve-and-send`
+}
+
+/**
+ * @summary Issue a standalone quote as a customer proposal
+ */
+export const approveAndSendManualProposal = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getApproveAndSendManualProposalUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getApproveAndSendManualProposalMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveAndSendManualProposal>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof approveAndSendManualProposal>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['approveAndSendManualProposal'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveAndSendManualProposal>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  approveAndSendManualProposal(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ApproveAndSendManualProposalMutationResult = NonNullable<Awaited<ReturnType<typeof approveAndSendManualProposal>>>
+
+    export type ApproveAndSendManualProposalMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Issue a standalone quote as a customer proposal
+ */
+export const useApproveAndSendManualProposal = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof approveAndSendManualProposal>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof approveAndSendManualProposal>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getApproveAndSendManualProposalMutationOptions(options));
+    }
+
+export const getResendManualProposalEmailUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/resend-proposal-email`
+}
+
+/**
+ * @summary Resend a standalone quote proposal
+ */
+export const resendManualProposalEmail = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getResendManualProposalEmailUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getResendManualProposalEmailMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resendManualProposalEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof resendManualProposalEmail>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['resendManualProposalEmail'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resendManualProposalEmail>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  resendManualProposalEmail(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResendManualProposalEmailMutationResult = NonNullable<Awaited<ReturnType<typeof resendManualProposalEmail>>>
+
+    export type ResendManualProposalEmailMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Resend a standalone quote proposal
+ */
+export const useResendManualProposalEmail = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resendManualProposalEmail>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof resendManualProposalEmail>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getResendManualProposalEmailMutationOptions(options));
+    }
+
+export const getMarkManualQuoteDepositPaidUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/mark-deposit-paid`
+}
+
+/**
+ * @summary Record the deposit paid for a standalone quote
+ */
+export const markManualQuoteDepositPaid = async (id: number,
+    markDepositPaidBody: MarkDepositPaidBody, options?: Parameters<typeof customFetch>[1]): Promise<Quote> => {
+
+  return customFetch<Quote>(getMarkManualQuoteDepositPaidUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(markDepositPaidBody)
+  }
+);}
+
+
+
+
+
+export const getMarkManualQuoteDepositPaidMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markManualQuoteDepositPaid>>, TError,{id: number;data: BodyType<MarkDepositPaidBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof markManualQuoteDepositPaid>>, TError,{id: number;data: BodyType<MarkDepositPaidBody>}, TContext> => {
+
+const mutationKey = ['markManualQuoteDepositPaid'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markManualQuoteDepositPaid>>, {id: number;data: BodyType<MarkDepositPaidBody>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  markManualQuoteDepositPaid(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MarkManualQuoteDepositPaidMutationResult = NonNullable<Awaited<ReturnType<typeof markManualQuoteDepositPaid>>>
+    export type MarkManualQuoteDepositPaidMutationBody = BodyType<MarkDepositPaidBody>
+    export type MarkManualQuoteDepositPaidMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Record the deposit paid for a standalone quote
+ */
+export const useMarkManualQuoteDepositPaid = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markManualQuoteDepositPaid>>, TError,{id: number;data: BodyType<MarkDepositPaidBody>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof markManualQuoteDepositPaid>>,
+        TError,
+        {id: number;data: BodyType<MarkDepositPaidBody>},
+        TContext
+      > => {
+      return useMutation(getMarkManualQuoteDepositPaidMutationOptions(options));
+    }
+
+export const getConvertManualQuoteToJobUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/convert-to-job`
+}
+
+/**
+ * @summary Convert an accepted standalone quote into a job
+ */
+export const convertManualQuoteToJob = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Job> => {
+
+  return customFetch<Job>(getConvertManualQuoteToJobUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getConvertManualQuoteToJobMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof convertManualQuoteToJob>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof convertManualQuoteToJob>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['convertManualQuoteToJob'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof convertManualQuoteToJob>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  convertManualQuoteToJob(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConvertManualQuoteToJobMutationResult = NonNullable<Awaited<ReturnType<typeof convertManualQuoteToJob>>>
+
+    export type ConvertManualQuoteToJobMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Convert an accepted standalone quote into a job
+ */
+export const useConvertManualQuoteToJob = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof convertManualQuoteToJob>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof convertManualQuoteToJob>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getConvertManualQuoteToJobMutationOptions(options));
     }
 
 export const getGetQuoteUrl = (id: number,) => {

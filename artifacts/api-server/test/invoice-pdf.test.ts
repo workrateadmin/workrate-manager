@@ -211,6 +211,39 @@ test("renders a customer-safe VAT proposal with deposit schedule and terms", asy
   assert.match(result.text, /We look forward to working with you/);
 });
 
+test("renders manual quote line items and quote-specific terms", async () => {
+  const result = await quotePdfText({
+    quoteRef: "QUOTE-17",
+    quoteDate: "2026-08-31",
+    customerDetails: "Jamie Customer\njamie@example.test\n07123456789",
+    projectDescription: "Replace a bathroom suite",
+    lineItems: JSON.stringify([
+      {
+        description: "Bathroom suite installation",
+        quantity: 1,
+        unit: "job",
+        unitPrice: 850,
+        lineTotal: 850,
+      },
+    ]),
+    estimatedTotal: 850,
+    vatRate: 20,
+    vatAmount: 170,
+    totalWithVat: 1020,
+    termsAndConditions: "Manual quote terms: payment due within seven days.",
+    proposalStatus: "sent",
+    company: {
+      ...company,
+      documentMode: "workrate",
+      termsAndConditions: "Company template terms must not replace the quote terms.",
+    },
+  });
+  assert.match(result.text, /QUOTE-17/);
+  assert.match(result.text, /Bathroom suite installation/);
+  assert.match(result.text, /Manual quote terms/);
+  assert.doesNotMatch(result.text, /Company template terms/);
+});
+
 test("paginates a long quote without dropping the final scope text", async () => {
   const projectDescription = Array.from(
     { length: 110 },

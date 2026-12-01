@@ -12,7 +12,8 @@ import type { ProposalCompany } from './proposalCompany';
  */
 export interface Proposal {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
   /** @nullable */
   customerDetails?: string | null;
   /** @nullable */

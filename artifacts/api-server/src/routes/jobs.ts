@@ -9,7 +9,7 @@ import {
   materialLibraryTable, materialCostHistoryTable, jobLabourEntriesTable, jobMaterialUsagesTable,
   jobOtherDirectCostsTable, jobFinanceAllocationsTable,
 } from "@workspace/db";
-import { eq, and, inArray, desc, ilike, or, sql } from "drizzle-orm";
+import { eq, and, inArray, desc, ilike, isNull, or, sql } from "drizzle-orm";
 import multer from "multer";
 import { uploadBufferToStorage, storageServingUrl } from "../lib/storageUpload";
 import { extractDocumentIntelligence, EXTRACTION_METHOD } from "../lib/intelligenceExtractor";
@@ -54,10 +54,27 @@ const memUpload = multer({
   },
 });
 
-/** Verify that a job's enquiry belongs to the logged-in user. */
+/** Verify ownership through the enquiry or the standalone quote owner. */
 async function verifyJobOwnership(jobId: number, userId: string): Promise<{ job: typeof jobsTable.$inferSelect } | null> {
   const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, jobId));
   if (!job) return null;
+
+  if (job.enquiryId == null) {
+    if (job.ownerUserId !== userId || job.quoteId == null) return null;
+    const [quote] = await db
+      .select({ id: quotesTable.id })
+      .from(quotesTable)
+      .where(
+        and(
+          eq(quotesTable.id, job.quoteId),
+          eq(quotesTable.ownerUserId, userId),
+          eq(quotesTable.documentType, "quote"),
+          isNull(quotesTable.enquiryId),
+        ),
+      )
+      .limit(1);
+    return quote ? { job } : null;
+  }
 
   const [enquiry] = await db
     .select({ ownerUserId: enquiriesTable.ownerUserId })
@@ -105,16 +122,18 @@ router.get("/jobs", requireAuth, async (req, res): Promise<void> => {
     .from(enquiriesTable)
     .where(eq(enquiriesTable.ownerUserId, userId!));
 
-  if (ownedEnquiries.length === 0) {
-    res.json([]);
-    return;
-  }
-
   const enquiryIds = ownedEnquiries.map((e) => e.id);
   const jobs = await db
     .select()
     .from(jobsTable)
-    .where(inArray(jobsTable.enquiryId, enquiryIds))
+    .where(
+      enquiryIds.length
+        ? or(
+            and(isNull(jobsTable.enquiryId), eq(jobsTable.ownerUserId, userId!)),
+            inArray(jobsTable.enquiryId, enquiryIds),
+          )
+        : and(isNull(jobsTable.enquiryId), eq(jobsTable.ownerUserId, userId!)),
+    )
     .orderBy(jobsTable.createdAt);
 
   res.json(jobs.map(parseJob));

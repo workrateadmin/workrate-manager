@@ -5,10 +5,25 @@
  * WorkRate API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { QuoteLineItem } from './quoteLineItem';
 
 export interface Quote {
   id: number;
-  enquiryId: number;
+  /** @nullable */
+  enquiryId: number | null;
+  /** @nullable */
+  customerName?: string | null;
+  /** @nullable */
+  customerPhone?: string | null;
+  /** @nullable */
+  projectType?: string | null;
+  /** @nullable */
+  location?: string | null;
+  vatRate: number;
+  /** @nullable */
+  lineItems?: QuoteLineItem[] | null;
+  /** @nullable */
+  termsAndConditions?: string | null;
   /** @nullable */
   customerDetails?: string | null;
   /** @nullable */

@@ -607,7 +607,231 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
 
-  # Quotes
+  # Standalone quotes
+  /quotes:
+    get:
+      operationId: listQuotes
+      tags: [quotes]
+      summary: List quotes owned by the current user
+      responses:
+        "200":
+          description: Quotes
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/QuoteListItem"
+    post:
+      operationId: createManualQuote
+      tags: [quotes]
+      summary: Create a quote without an enquiry
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuoteCreate"
+      responses:
+        "201":
+          description: Created quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          description: Invalid quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}:
+    get:
+      operationId: getManualQuote
+      tags: [quotes]
+      summary: Get a standalone quote
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+    patch:
+      operationId: updateManualQuote
+      tags: [quotes]
+      summary: Update a standalone quote
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuoteUpdate"
+      responses:
+        "200":
+          description: Updated quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}/pdf:
+    get:
+      operationId: downloadManualQuotePdf
+      tags: [quotes]
+      summary: Download a standalone quote PDF
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Quote PDF
+          content:
+            application/pdf:
+              schema:
+                type: string
+                format: binary
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}/approve-and-send:
+    post:
+      operationId: approveAndSendManualProposal
+      tags: [quotes]
+      summary: Issue a standalone quote as a customer proposal
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Issued quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}/resend-proposal-email:
+    post:
+      operationId: resendManualProposalEmail
+      tags: [quotes]
+      summary: Resend a standalone quote proposal
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Updated quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}/mark-deposit-paid:
+    post:
+      operationId: markManualQuoteDepositPaid
+      tags: [quotes]
+      summary: Record the deposit paid for a standalone quote
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/MarkDepositPaidBody"
+      responses:
+        "200":
+          description: Updated quote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Quote"
+        "400":
+          description: Invalid deposit
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /quotes/{id}/convert-to-job:
+    post:
+      operationId: convertManualQuoteToJob
+      tags: [quotes]
+      summary: Convert an accepted standalone quote into a job
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Created or existing job
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "404":
+          description: Not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  # Enquiry-generated quotes
   /enquiries/{id}/quote:
     get:
       operationId: getQuote
@@ -3649,7 +3873,23 @@ components:
         id:
           type: number
         enquiryId:
+          type: ["number", "null"]
+        customerName:
+          type: ["string", "null"]
+        customerPhone:
+          type: ["string", "null"]
+        projectType:
+          type: ["string", "null"]
+        location:
+          type: ["string", "null"]
+        vatRate:
           type: number
+        lineItems:
+          type: ["array", "null"]
+          items:
+            $ref: "#/components/schemas/QuoteLineItem"
+        termsAndConditions:
+          type: ["string", "null"]
         customerDetails:
           type: ["string", "null"]
         projectDescription:
@@ -3723,6 +3963,7 @@ components:
       required:
         - id
         - enquiryId
+        - vatRate
         - materialsAllowance
         - labourAllowance
         - estimatedTotal
@@ -3733,9 +3974,82 @@ components:
         - createdAt
         - updatedAt
 
+    QuoteListItem:
+      type: object
+      properties:
+        id: { type: number }
+        enquiryId: { type: ["number", "null"] }
+        customerName: { type: string }
+        customerEmail: { type: ["string", "null"] }
+        customerPhone: { type: ["string", "null"] }
+        projectType: { type: ["string", "null"] }
+        location: { type: ["string", "null"] }
+        projectDescription: { type: ["string", "null"] }
+        status: { type: string }
+        pipelineStatus:
+          type: string
+          enum: [reviewing, survey_required, quote_sent, won, lost]
+        totalWithVat: { type: number }
+        proposalStatus: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+      required: [id, enquiryId, customerName, status, pipelineStatus, totalWithVat, proposalStatus, createdAt, updatedAt]
+
+    QuoteLineItem:
+      type: object
+      properties:
+        description: { type: string }
+        quantity: { type: number }
+        unit: { type: ["string", "null"] }
+        unitPrice: { type: number }
+        lineTotal: { type: number }
+      required: [description, quantity, unitPrice, lineTotal]
+
+    QuoteLineItemInput:
+      type: object
+      properties:
+        description: { type: string, minLength: 1 }
+        quantity: { type: number, exclusiveMinimum: 0 }
+        unit: { type: string }
+        unitPrice: { type: number, minimum: 0 }
+      required: [description, quantity, unitPrice]
+
+    QuoteCreate:
+      type: object
+      properties:
+        customerName: { type: string, minLength: 1 }
+        customerEmail: { type: string }
+        customerPhone: { type: string }
+        projectType: { type: string }
+        location: { type: string }
+        projectDescription: { type: string }
+        lineItems:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/QuoteLineItemInput"
+        vatRate: { type: number, minimum: 0, maximum: 100 }
+        notes: { type: string }
+        assumptions: { type: string }
+        termsAndConditions: { type: string }
+        depositType: { type: string, enum: [none, percentage, fixed] }
+        depositPercent: { type: number, minimum: 0, maximum: 100 }
+        depositFixed: { type: number, minimum: 0 }
+      required: [customerName, lineItems, vatRate, depositType]
+
     QuoteUpdate:
       type: object
       properties:
+        customerName:
+          type: string
+        customerEmail:
+          type: string
+        customerPhone:
+          type: string
+        projectType:
+          type: string
+        location:
+          type: string
         customerDetails:
           type: string
         projectDescription:
@@ -3749,6 +4063,21 @@ components:
         vatAmount:
           type: number
         totalWithVat:
+          type: number
+        vatRate:
+          type: number
+        lineItems:
+          type: array
+          items:
+            $ref: "#/components/schemas/QuoteLineItemInput"
+        termsAndConditions:
+          type: string
+        depositType:
+          type: string
+          enum: [none, percentage, fixed]
+        depositPercent:
+          type: number
+        depositFixed:
           type: number
         notes:
           type: string
@@ -3929,7 +4258,7 @@ components:
         id:
           type: number
         enquiryId:
-          type: number
+          type: ["number", "null"]
         customerDetails:
           type: ["string", "null"]
         projectDescription:
@@ -4124,7 +4453,7 @@ components:
         id:
           type: number
         enquiryId:
-          type: number
+          type: ["number", "null"]
         quoteId:
           type: ["number", "null"]
         customerName:

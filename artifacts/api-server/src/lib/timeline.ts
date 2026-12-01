@@ -7,7 +7,7 @@ import {
   jobsTable,
   quotesTable,
 } from "@workspace/db";
-import { and, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 
 export const timelineCategories = ["messages", "calls", "quotes", "jobs", "invoices_payments"] as const;
 export type TimelineCategory = typeof timelineCategories[number];
@@ -124,13 +124,157 @@ export async function findOwnedEnquiry(id: number, userId: string) {
   return enquiry ?? null;
 }
 
-/** Job access is deliberately resolved through its enquiry, not a copied job field. */
+/** Job access is resolved through its enquiry or its owning standalone quote. */
 export async function findOwnedJob(id: number, userId: string) {
-  const [row] = await db.select({ job: jobsTable, enquiry: enquiriesTable })
-    .from(jobsTable)
-    .innerJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))
-    .where(and(eq(jobsTable.id, id), eq(enquiriesTable.ownerUserId, userId))).limit(1);
-  return row ?? null;
+  const [job] = await db.select().from(jobsTable).where(eq(jobsTable.id, id)).limit(1);
+  if (!job) return null;
+  if (job.enquiryId != null) {
+    const [enquiry] = await db.select().from(enquiriesTable)
+      .where(and(eq(enquiriesTable.id, job.enquiryId), eq(enquiriesTable.ownerUserId, userId))).limit(1);
+    return enquiry ? { job, enquiry } : null;
+  }
+  if (job.ownerUserId !== userId || job.quoteId == null) return null;
+  const [quote] = await db.select({ id: quotesTable.id }).from(quotesTable)
+    .where(and(
+      eq(quotesTable.id, job.quoteId),
+      eq(quotesTable.ownerUserId, userId),
+      eq(quotesTable.documentType, "quote"),
+      isNull(quotesTable.enquiryId),
+    )).limit(1);
+  return quote ? { job, enquiry: null } : null;
+}
+
+export function deriveManualJobTimelineEvents(job: any, relatedQuotes: any[]): TimelineEvent[] {
+  const jobHref = `/jobs/${job.id}`;
+  const events: TimelineEvent[] = [{
+    id: `job:${job.id}:created`,
+    category: "jobs",
+    eventType: "job_created",
+    occurredAt: iso(job.createdAt),
+    title: "Job created",
+    detail: null,
+    channel: null,
+    amount: amount(job.totalWithVat),
+    status: job.status,
+    actionLabel: "View job",
+    actionHref: jobHref,
+  }];
+  for (const [eventType, title, value] of [
+    ["site_survey_date", "Site survey date", job.siteSurveyDate],
+    ["installation_start_date", "Installation start date", job.installationStartDate],
+    ["installation_end_date", "Installation end date", job.installationEndDate],
+  ] as const) {
+    if (value) events.push({
+      id: `job:${job.id}:${eventType}`,
+      category: "jobs",
+      eventType,
+      occurredAt: dateIso(value),
+      dateOnly: true,
+      title,
+      detail: null,
+      channel: null,
+      amount: null,
+      status: job.status,
+      actionLabel: "View job",
+      actionHref: jobHref,
+    });
+  }
+  if (job.completedAt) events.push({
+    id: `job:${job.id}:completion_date`,
+    category: "jobs",
+    eventType: "job_completion_date",
+    occurredAt: iso(job.completedAt),
+    title: "Job completion date",
+    detail: job.completionNotes ?? null,
+    channel: null,
+    amount: amount(job.finalAmountCharged),
+    status: "Completed",
+    actionLabel: "View job",
+    actionHref: jobHref,
+  });
+
+  for (const quote of relatedQuotes) {
+    if (quote.documentType === "invoice") {
+      const href = `/invoices/${quote.id}`;
+      events.push({
+        id: `invoice:${quote.id}:created`, category: "invoices_payments", eventType: "invoice_created",
+        occurredAt: iso(quote.createdAt), title: "Invoice created", detail: quote.invoiceNumber ?? null,
+        channel: null, amount: amount(quote.totalWithVat), status: quote.status,
+        actionLabel: "View invoice", actionHref: href,
+      });
+      if (quote.emailSentAt) events.push({
+        id: `invoice:${quote.id}:sent`, category: "invoices_payments", eventType: "invoice_sent",
+        occurredAt: iso(quote.emailSentAt), title: "Invoice sent", detail: quote.invoiceNumber ?? null,
+        channel: "email", amount: amount(quote.totalWithVat), status: quote.emailDeliveryStatus,
+        actionLabel: "View invoice", actionHref: href,
+      });
+      if (quote.paidAt) events.push({
+        id: `invoice:${quote.id}:paid`, category: "invoices_payments", eventType: "invoice_paid",
+        occurredAt: iso(quote.paidAt), title: "Invoice paid", detail: quote.invoiceNumber ?? null,
+        channel: null, amount: amount(quote.totalWithVat), status: "paid",
+        actionLabel: "View invoice", actionHref: href,
+      });
+      continue;
+    }
+    if (quote.enquiryId != null) continue;
+    const href = `/quotes/manual/${quote.id}`;
+    events.push({
+      id: `quote:${quote.id}:created`, category: "quotes", eventType: "quote_created",
+      occurredAt: iso(quote.createdAt), title: "Quote created", detail: quote.projectDescription ?? null,
+      channel: null, amount: amount(quote.totalWithVat), status: quote.proposalStatus ?? quote.status,
+      actionLabel: "View quote", actionHref: href,
+    });
+    if (quote.emailSentAt) events.push({
+      id: `quote:${quote.id}:sent`, category: "quotes", eventType: "quote_sent",
+      occurredAt: iso(quote.emailSentAt), title: "Quote sent", detail: null, channel: "email",
+      amount: amount(quote.totalWithVat), status: quote.emailDeliveryStatus,
+      actionLabel: "View quote", actionHref: href,
+    });
+    if (quote.viewedAt) events.push({
+      id: `quote:${quote.id}:viewed`, category: "quotes", eventType: "quote_viewed",
+      occurredAt: iso(quote.viewedAt), title: "Quote viewed", detail: null, channel: null,
+      amount: amount(quote.totalWithVat), status: quote.proposalStatus,
+      actionLabel: "View quote", actionHref: href,
+    });
+    if (quote.acceptedAt) events.push({
+      id: `quote:${quote.id}:accepted`, category: "quotes", eventType: "quote_accepted",
+      occurredAt: iso(quote.acceptedAt), title: "Quote accepted", detail: null, channel: null,
+      amount: amount(quote.totalWithVat), status: quote.proposalStatus,
+      actionLabel: "View quote", actionHref: href,
+    });
+    if (quote.depositPaidAt) events.push({
+      id: `quote:${quote.id}:deposit_paid`, category: "invoices_payments", eventType: "deposit_received",
+      occurredAt: iso(quote.depositPaidAt), title: "Deposit received", detail: null, channel: null,
+      amount: amount(quote.depositPaidAmount ?? quote.depositAmount), status: null,
+      actionLabel: "View quote", actionHref: href,
+    });
+  }
+  return events;
+}
+
+export async function loadManualJobTimelinePageFromDatabase(input: {
+  jobId: number;
+  userId: string;
+  limit: number;
+  offset: number;
+  order: TimelineOrder;
+  category?: TimelineCategory;
+}) {
+  const [job] = await db.select().from(jobsTable)
+    .where(and(
+      eq(jobsTable.id, input.jobId),
+      eq(jobsTable.ownerUserId, input.userId),
+      isNull(jobsTable.enquiryId),
+    )).limit(1);
+  if (!job || job.quoteId == null) return null;
+  const quotes = await db.select().from(quotesTable)
+    .where(or(
+      and(eq(quotesTable.id, job.quoteId), eq(quotesTable.ownerUserId, input.userId), isNull(quotesTable.enquiryId)),
+      and(eq(quotesTable.jobId, job.id), eq(quotesTable.ownerUserId, input.userId)),
+    ))
+    .orderBy(desc(quotesTable.createdAt), desc(quotesTable.id));
+  const events = deriveManualJobTimelineEvents(job, quotes);
+  return paginateTimeline(events, input);
 }
 
 export async function findJobForOwnedEnquiry(enquiryId: number) {

@@ -3,17 +3,25 @@ import { getAuth } from "@clerk/express";
 import { db, quotesTable, companiesTable, jobsTable, enquiriesTable } from "@workspace/db";
 import { sendInvoiceEmail } from "../services/customer-comms";
 import { renderInvoicePdf } from "../services/invoice-pdf";
-import { eq, and, desc } from "drizzle-orm";
+import { eq, and, desc, isNull, or } from "drizzle-orm";
 
 const router: IRouter = Router();
 
-/** The only permitted invoice job link is one whose enquiry belongs to this Clerk user. */
+/** Invoice links must belong to this Clerk user through an enquiry or manual quote. */
 export async function findInvoiceLinkableJob(jobId: number, userId: string) {
   const [row] = await db
     .select({ id: jobsTable.id })
     .from(jobsTable)
-    .innerJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))
-    .where(and(eq(jobsTable.id, jobId), eq(enquiriesTable.ownerUserId, userId)))
+    .leftJoin(enquiriesTable, eq(jobsTable.enquiryId, enquiriesTable.id))
+    .where(
+      and(
+        eq(jobsTable.id, jobId),
+        or(
+          eq(enquiriesTable.ownerUserId, userId),
+          and(isNull(jobsTable.enquiryId), eq(jobsTable.ownerUserId, userId)),
+        ),
+      ),
+    )
     .limit(1);
   return row ?? null;
 }
