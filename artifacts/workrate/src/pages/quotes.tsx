@@ -5,13 +5,12 @@ import { useListQuotes, getListQuotesQueryKey } from "@workspace/api-client-reac
 import type { QuoteListItem } from "@workspace/api-client-react";
 import { Link } from "wouter";
 import { useState } from "react";
-import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
-import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
-import { Badge } from "@workspace/memphis-bold/components/ui/badge";
-import { Input } from "@workspace/memphis-bold/components/ui/input";
-import { Button } from "@workspace/memphis-bold/components/ui/button";
-import { cn } from "@workspace/memphis-bold/lib/utils";
-import { formatDate } from "@/lib/utils";
+import { Card, CardContent } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import { cn, formatDate } from "@/lib/utils";
 import {
   FileText, Search, ChevronRight, Clock, ExternalLink, Plus,
 } from "lucide-react";
