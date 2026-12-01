@@ -3034,6 +3034,9 @@ components:
       properties:
         error:
           type: string
+        requestId:
+          type: string
+          description: Correlation reference for an unexpected API failure.
       required:
         - error
 

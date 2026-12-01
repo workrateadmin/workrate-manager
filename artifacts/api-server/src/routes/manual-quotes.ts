@@ -218,6 +218,7 @@ router.get("/", requireAuth, async (req, res): Promise<void> => {
 });
 
 router.post("/", requireAuth, async (req, res): Promise<void> => {
+  res.locals.quoteCreationStage = "request_validation";
   const { userId } = getAuth(req);
   const body = CreateManualQuoteBody.safeParse(req.body);
   if (!body.success) {
@@ -249,6 +250,7 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
 
   const customerEmail = body.data.customerEmail?.trim() || null;
   const customerPhone = body.data.customerPhone?.trim() || null;
+  res.locals.quoteCreationStage = "database_insert";
   const [quote] = await db
     .insert(quotesTable)
     .values({
@@ -286,7 +288,10 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
     })
     .returning();
 
+  res.locals.createdQuoteId = quote.id;
+  res.locals.quoteCreationStage = "response_validation";
   res.status(201).json(CreateManualQuoteResponse.parse(parseManualQuote(quote)));
+  res.locals.quoteCreationStage = "complete";
 });
 
 router.get("/:id", requireAuth, async (req, res): Promise<void> => {

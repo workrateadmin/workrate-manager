@@ -1,6 +1,5 @@
 import express from "express";
 import cors from "cors";
-import pinoHttp from "pino-http";
 import path from "path";
 import { mkdirSync } from "fs";
 import { clerkMiddleware } from "@clerk/express";
@@ -14,6 +13,7 @@ import { logger } from "./lib/logger";
 import { hmrcTrustProxySetting } from "./lib/hmrc-security";
 import router from "./routes";
 import { billingProvider } from "./services/billing/provider";
+import { apiErrorHandler, requestLogging } from "./lib/http-error-diagnostics";
 
 // Ensure uploads dir exists
 const uploadsDir = path.join(process.cwd(), "uploads");
@@ -33,25 +33,7 @@ const allowedCorsOrigins = new Set(
     .filter(Boolean),
 );
 
-app.use(
-  pinoHttp({
-    logger,
-    serializers: {
-      req(req) {
-        return {
-          id: req.id,
-          method: req.method,
-          url: req.url?.split("?")[0],
-        };
-      },
-      res(res) {
-        return {
-          statusCode: res.statusCode,
-        };
-      },
-    },
-  }),
-);
+app.use(requestLogging(logger));
 
 app.use(CLERK_PROXY_PATH, clerkProxyMiddleware());
 
@@ -111,5 +93,9 @@ app.use(express.static(frontendDir));
 app.get("/{*splat}", (_req, res) => {
   res.sendFile(path.join(frontendDir, "index.html"));
 });
+
+// Must be last: handles rejected async routes, parser failures, and response
+// validation errors instead of Express's default HTML error page.
+app.use(apiErrorHandler);
 
 export default app;

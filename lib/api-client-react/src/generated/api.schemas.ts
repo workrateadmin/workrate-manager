@@ -840,6 +840,8 @@ export interface Diagnostics {
 
 export interface ApiError {
   error: string;
+  /** Correlation reference for an unexpected API failure. */
+  requestId?: string;
 }
 
 export interface HmrcConnectionInput {
