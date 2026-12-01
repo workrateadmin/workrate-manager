@@ -6,7 +6,6 @@ import { shadcn } from '@clerk/themes';
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect } from 'wouter';
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
-import { Toaster as MemphisToaster } from "@workspace/memphis-bold/components/ui/toaster";
 import { AppLayout } from "@/components/layout";
 
 import LandingPage from "./pages/landing";
@@ -383,7 +382,6 @@ export default function App() {
         </QueryClientProvider>
         <ClerkProviderWithRoutes />
         <Toaster />
-        <MemphisToaster />
       </WouterRouter>
     </>
   );

@@ -27,16 +27,16 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { Badge } from "@workspace/memphis-bold/components/ui/badge";
-import { Button } from "@workspace/memphis-bold/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@workspace/memphis-bold/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/memphis-bold/components/ui/dialog";
-import { Input } from "@workspace/memphis-bold/components/ui/input";
-import { Label } from "@workspace/memphis-bold/components/ui/label";
-import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@workspace/memphis-bold/components/ui/select";
-import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
-import { useToast } from "@workspace/memphis-bold/hooks/use-toast";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
