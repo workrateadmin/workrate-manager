@@ -15,6 +15,7 @@ import { useParams, Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DocumentBrandHeader, resolveDocumentBranding } from "@/components/invoice-document";
+import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -444,10 +445,10 @@ export default function QuoteEditor() {
       </div>
 
       {/* ── Two-column layout ───────────────────────────────────────────── */}
-      <div className="grid grid-cols-1 xl:grid-cols-[480px_1fr] gap-6 items-start">
+      <div className="grid min-w-0 grid-cols-1 xl:grid-cols-2 gap-8 items-start">
 
         {/* LEFT — Edit panel */}
-        <div className={cn("space-y-5 no-print", mobileTab === "preview" && "hidden xl:block")}>
+        <div className={cn("min-w-0 space-y-5 no-print", mobileTab === "preview" && "hidden xl:block")}>
           <Form {...form}>
             <form className="space-y-5">
 
@@ -661,23 +662,9 @@ export default function QuoteEditor() {
         </div>
 
         {/* RIGHT — PDF document preview */}
-        <div className={cn(mobileTab === "edit" && "hidden xl:block")}>
-          <QuoteDocument
-            quoteRef={`ENQ-${id}`}
-            date={quote.updatedAt ? formatDate(String(quote.updatedAt)) : formatDate(new Date().toISOString())}
-            company={company}
-            brandingSnapshot={(quote as any).brandingSnapshot}
-            customerDetails={form.watch("customerDetails") ?? ""}
-            projectDescription={form.watch("projectDescription") ?? ""}
-            total={total}
-            depositType={(quote as any).depositType ?? null}
-            depositPercent={(quote as any).depositPercent != null ? Number((quote as any).depositPercent) : null}
-            depositAmount={(quote as any).depositAmount != null ? Number((quote as any).depositAmount) : null}
-            remainingBalance={(quote as any).remainingBalance != null ? Number((quote as any).remainingBalance) : null}
-            notes={form.watch("notes") ?? ""}
-            assumptions={form.watch("assumptions") ?? ""}
-            status={form.watch("status") ?? "draft"}
-          />
+        <div className={cn("min-w-0 space-y-3", mobileTab === "edit" && "hidden xl:block")}>
+          <SavedQuotePreviewLabel />
+          <QuoteDocumentPreview quote={quote} company={company} />
         </div>
       </div>
       {/* Proposal link dialog */}

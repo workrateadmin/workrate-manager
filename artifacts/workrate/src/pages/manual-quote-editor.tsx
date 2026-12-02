@@ -1,10 +1,12 @@
 import {
   downloadManualQuotePdf,
+  getGetCompanyQueryKey,
   getGetManualQuoteQueryKey,
   getListQuotesQueryKey,
   useApproveAndSendManualProposal,
   useConvertManualQuoteToJob,
   useCreateManualQuote,
+  useGetCompany,
   useGetManualQuote,
   useMarkManualQuoteDepositPaid,
   useResendManualProposalEmail,
@@ -39,6 +41,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
+import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -126,6 +129,7 @@ export default function ManualQuoteEditor() {
   const { data: quote, isLoading, isError, refetch } = useGetManualQuote(id, {
     query: { enabled: !isNew && validId, queryKey: getGetManualQuoteQueryKey(id) },
   });
+  const { data: company } = useGetCompany({ query: { queryKey: getGetCompanyQueryKey() } });
 
   useEffect(() => {
     if (!isNew && quote && initializedForId.current !== id) {
@@ -385,7 +389,7 @@ export default function ManualQuoteEditor() {
   const emailStatus = quote?.emailDeliveryStatus;
 
   return (
-    <main className="mx-auto max-w-6xl space-y-6 pb-16">
+    <main className="mx-auto w-full min-w-0 max-w-6xl space-y-6 pb-16">
       <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Button asChild variant="outline" size="icon" aria-label="Back to quotes">
@@ -448,8 +452,8 @@ export default function ManualQuoteEditor() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="space-y-6">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-8 xl:grid-cols-2">
+        <div className="min-w-0 space-y-6">
           <Card>
             <CardHeader><CardTitle>Customer and project</CardTitle></CardHeader>
             <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -515,9 +519,7 @@ export default function ManualQuoteEditor() {
               <Field label="Terms and conditions"><Textarea rows={3} value={draft.termsAndConditions} onChange={(event) => update("termsAndConditions", event.target.value)} placeholder="Payment terms and quote validity." /></Field>
             </CardContent>
           </Card>
-        </div>
-
-        <aside className="space-y-4 lg:sticky lg:top-4">
+        <div className="space-y-4">
           <Card>
             <CardHeader><CardTitle>Quote total</CardTitle></CardHeader>
             <CardContent className="space-y-3">
@@ -549,6 +551,22 @@ export default function ManualQuoteEditor() {
                 )}
                 {!canConvert && !needsDeposit && <p className="text-sm text-muted-foreground">Issue the quote and wait for the customer to accept it before creating a job.</p>}
                 {quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
+              </CardContent>
+            </Card>
+          )}
+        </div>
+        </div>
+
+        <aside className="min-w-0 space-y-3 xl:sticky xl:top-4">
+          <SavedQuotePreviewLabel />
+          {quote ? (
+            <QuoteDocumentPreview quote={quote} company={company} />
+          ) : (
+            <Card>
+              <CardContent className="space-y-2 p-8 text-center">
+                <FileText className="mx-auto size-8 text-muted-foreground" />
+                <p className="font-semibold">No saved quote yet</p>
+                <p className="text-sm text-muted-foreground">Create the quote to see the customer-ready document here.</p>
               </CardContent>
             </Card>
           )}

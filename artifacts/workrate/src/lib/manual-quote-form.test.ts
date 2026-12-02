@@ -11,6 +11,9 @@ const harness = vi.hoisted(() => ({
   navigate: vi.fn(),
   mutationOptions: null as any,
   request: null as Promise<unknown> | null,
+  routeId: undefined as string | undefined,
+  savedQuote: undefined as any,
+  company: { name: "Synthetic Business", documentMode: "custom", logoUrl: "/objects/uploads/test.png" },
 }));
 
 vi.mock("react", async (importOriginal) => ({
@@ -29,21 +32,25 @@ vi.mock("react", async (importOriginal) => ({
   useRef: (value: unknown) => ({ current: value }),
 }));
 vi.mock("wouter", () => ({
-  useParams: () => ({}),
+  useParams: () => ({ id: harness.routeId }),
   useLocation: () => ["/quotes/new", harness.navigate],
   Link: "a",
 }));
 vi.mock("@/hooks/use-toast", () => ({ useToast: () => ({ toast: harness.toast }) }));
 vi.mock("@tanstack/react-query", async (importOriginal) => ({
   ...await importOriginal<typeof import("@tanstack/react-query")>(),
-  useQueryClient: () => ({ setQueryData: vi.fn(), invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({
+    setQueryData: (_key: unknown, quote: unknown) => { harness.savedQuote = quote; },
+    invalidateQueries: vi.fn(),
+  }),
 }));
 vi.mock("@workspace/api-client-react", async (importOriginal) => {
   const api = await importOriginal<typeof import("@workspace/api-client-react")>();
   const idle = () => ({ isPending: false });
   return {
     ...api,
-    useGetManualQuote: () => ({}),
+    useGetManualQuote: () => ({ data: harness.savedQuote }),
+    useGetCompany: () => ({ data: harness.company }),
     useCreateManualQuote: (options: any) => {
       harness.mutationOptions = options.mutation;
       return {
@@ -56,7 +63,17 @@ vi.mock("@workspace/api-client-react", async (importOriginal) => {
         },
       };
     },
-    useUpdateManualQuote: idle,
+    useUpdateManualQuote: (options: any) => {
+      const update = ({ id, data }: any) => {
+        const request = api.updateManualQuote(id, data).then(
+          options.mutation.onSuccess,
+          options.mutation.onError,
+        );
+        harness.request = request;
+        return request;
+      };
+      return { isPending: false, mutate: update, mutateAsync: update };
+    },
     useApproveAndSendManualProposal: idle,
     useResendManualProposalEmail: idle,
     useMarkManualQuoteDepositPaid: idle,
@@ -102,6 +119,8 @@ afterEach(() => {
   harness.states = [];
   harness.cursor = 0;
   harness.request = null;
+  harness.routeId = undefined;
+  harness.savedQuote = undefined;
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -174,4 +193,41 @@ test("blank visible customer and missing described items still block submission"
   save();
   expect(harness.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Check the quote items" }));
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+test("saved quote preview uses persisted data and refreshes after Save without using unsaved draft values", async () => {
+  harness.routeId = "19";
+  harness.savedQuote = {
+    id: 19, enquiryId: null, customerName: "Saved Customer",
+    customerDetails: "Saved Customer", projectDescription: "Saved work",
+    lineItems: [{ description: "Saved item", quantity: 1, unitPrice: 100, lineTotal: 100 }],
+    estimatedTotal: 100, vatRate: 20, vatAmount: 20, totalWithVat: 120,
+    depositType: "none", proposalStatus: "draft", status: "draft",
+    createdAt: "2026-12-02T10:00:00Z", updatedAt: "2026-12-02T10:00:00Z",
+  };
+  const saved = harness.savedQuote;
+  const preview = () => render().find((element) =>
+    element.props.quote === harness.savedQuote && element.props.company === harness.company);
+  expect(preview()).toBeDefined();
+  expect(preview()!.props.quote.totalWithVat).toBe(120);
+  enter("input-customer-name", "Updated Customer");
+  enter("input-item-description-0", "Updated item");
+  enter("input-item-unit-price-0", "200");
+  expect(preview()!.props.quote).toBe(saved);
+  expect(preview()!.props.quote.customerDetails).toBe("Saved Customer");
+
+  vi.stubGlobal("fetch", vi.fn(async (url, init) => {
+    expect(url).toBe("/api/quotes/19");
+    expect(init.method).toBe("PATCH");
+    const payload = JSON.parse(init.body);
+    return Response.json({ ...saved, ...payload, totalWithVat: 240, updatedAt: "2026-12-02T11:00:00Z" });
+  }));
+  const saveButton = render().find((element) => element.props.onClick
+    && JSON.stringify(element.props.children)?.includes("Save quote"));
+  expect(saveButton).toBeDefined();
+  saveButton!.props.onClick();
+  await harness.request;
+  expect(preview()!.props.quote.customerDetails).toBe("Updated Customer");
+  expect(preview()!.props.quote.totalWithVat).toBe(240);
+  expect(harness.toast).toHaveBeenCalledWith(expect.objectContaining({ title: "Quote saved" }));
 });
