@@ -234,11 +234,11 @@ export default function ManualQuoteEditor() {
           title: updated.emailDeliveryStatus === "sent" ? "Quote issued" : "Quote prepared",
           description: updated.emailDeliveryStatus === "sent"
             ? "The proposal link and PDF were emailed to the customer."
-            : updated.emailDeliveryStatus === "no_recipient"
+            : updated.emailError ?? (updated.emailDeliveryStatus === "no_recipient"
               ? "No customer email is saved. Add an email address and issue again."
               : updated.emailDeliveryStatus === "not_configured"
                 ? "Email is not configured. The customer proposal is ready to share."
-                : "The customer proposal is ready. Check email delivery status.",
+                : "The customer proposal is ready. Check email delivery status."),
           variant: updated.emailDeliveryStatus === "sent" ? "default" : "destructive",
         });
       },
@@ -252,7 +252,7 @@ export default function ManualQuoteEditor() {
         updateQuoteCache(updated);
         toast({
           title: updated.emailDeliveryStatus === "sent" ? "Proposal email resent" : "Proposal not sent",
-          description: updated.emailDeliveryStatus === "sent" ? "The customer has received the proposal again." : "Check the saved recipient and email delivery settings.",
+          description: updated.emailDeliveryStatus === "sent" ? "The email provider accepted the proposal for sending again." : updated.emailError ?? "Check the saved recipient and email delivery settings.",
           variant: updated.emailDeliveryStatus === "sent" ? "default" : "destructive",
         });
       },
@@ -435,6 +435,9 @@ export default function ManualQuoteEditor() {
                       emailStatus === "failed" ? "Last email delivery failed" : "Not issued to the customer yet"}
                 {quote.emailSentAt ? ` · ${formatDate(quote.emailSentAt)}` : ""}
               </p>
+              {emailStatus !== "sent" && quote.emailError && (
+                <p className="text-sm text-muted-foreground">{quote.emailError}</p>
+              )}
             </div>
             {proposalHref && (
               <Button asChild variant="outline">

@@ -106,7 +106,7 @@ export default function QuoteEditor() {
         if (status === "sent") {
           toast({ title: "📧 Proposal email resent successfully!" });
         } else if (status === "not_configured") {
-          toast({ title: "Email not sent — RESEND_API_KEY not configured", variant: "destructive" });
+          toast({ title: "Email sending is not configured", description: (data as any).emailError, variant: "destructive" });
         } else if (status === "no_recipient") {
           toast({ title: "No customer email address on file", variant: "destructive" });
         } else {

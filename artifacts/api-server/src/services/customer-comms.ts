@@ -12,6 +12,8 @@ import { eq } from "drizzle-orm";
 import { renderInvoicePdf, renderQuotePdf } from "./invoice-pdf";
 import { canSendCustomerEmail } from "../lib/runtime-environment";
 import { hydrateManualQuote } from "../lib/manual-quote-storage";
+import { randomUUID } from "node:crypto";
+import { logger } from "../lib/logger";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -61,7 +63,7 @@ async function sendViaResend(opts: {
   subject: string;
   html: string;
   attachments?: Array<{ filename: string; content: Buffer }>;
-}): Promise<{ ok: boolean; messageId?: string; error?: string }> {
+}): Promise<{ ok: boolean; messageId?: string; error?: string; providerCode?: string }> {
   if (!canSendCustomerEmail(opts.to)) {
     return {
       ok: false,
@@ -85,7 +87,16 @@ async function sendViaResend(opts: {
       attachments: opts.attachments,
     });
     if (result.error) {
-      return { ok: false, error: result.error.message ?? "Unknown Resend error" };
+      return {
+        ok: false,
+        error: result.error.message ?? "Unknown Resend error",
+        // Never log provider messages: they may contain addresses or credentials.
+        providerCode: [
+          "validation_error", "missing_api_key", "invalid_api_key", "restricted_api_key",
+          "rate_limit_exceeded", "daily_quota_exceeded", "monthly_quota_exceeded",
+          "application_error", "internal_server_error",
+        ].includes(result.error.name) ? result.error.name : "provider_rejected",
+      };
     }
     return { ok: true, messageId: result.data?.id };
   } catch (err: any) {
@@ -401,13 +412,31 @@ export async function sendProposalEmail(
 
   let emailStatus: CommStatus;
   let emailError: string | undefined;
+  const reference = randomUUID();
+  const failedDelivery = (stage: string, reason: string, message: string, providerCode?: string) => {
+    logger.warn({
+      event: "proposal_email_failed",
+      quoteId,
+      reference,
+      stage,
+      reason,
+      providerCode,
+    }, "Proposal email was not sent");
+    return `${message} Reference: ${reference}`;
+  };
 
   if (!(company.proposalEmailEnabled ?? true)) {
     emailStatus = "disabled";
+    emailError = failedDelivery("configuration", "company_disabled", "Proposal emails are disabled in company settings.");
   } else if (!params.customerEmail) {
     emailStatus = "no_recipient";
+    emailError = failedDelivery("configuration", "no_recipient", "Add a customer email address before resending this proposal.");
   } else if (!process.env.RESEND_API_KEY) {
     emailStatus = "not_configured";
+    emailError = failedDelivery("configuration", "missing_resend_api_key", "Email sending is not configured on this server. Ask the administrator to attach the existing RESEND_API_KEY secret.");
+  } else if (!canSendCustomerEmail(params.customerEmail)) {
+    emailStatus = "disabled";
+    emailError = failedDelivery("environment_policy", "recipient_blocked", "Email delivery is blocked by this environment's customer communication policy.");
   } else {
     const firstName = params.customerName?.split(" ")[0] ?? params.customerName ?? "there";
 
@@ -463,11 +492,16 @@ export async function sendProposalEmail(
       });
 
       emailStatus = sent.ok ? "sent" : "failed";
-      if (!sent.ok) emailError = sent.error;
-    } catch (err: any) {
-      console.error("[comms] proposal PDF/email preparation failed:", err);
+      if (!sent.ok) {
+        emailError = failedDelivery(
+          "provider_send", "resend_failed",
+          "The email provider did not confirm sending. Ask the administrator to check the existing Resend key, verified sending domain and account limits.",
+          sent.providerCode ?? "transport_error",
+        );
+      }
+    } catch {
       emailStatus = "failed";
-      emailError = "Could not prepare the proposal PDF";
+      emailError = failedDelivery("pdf_preparation", "preparation_failed", "Could not prepare the proposal PDF. Contact support with this reference.");
     }
   }
 
