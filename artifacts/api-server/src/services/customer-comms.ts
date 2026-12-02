@@ -11,6 +11,7 @@ import { db, enquiriesTable, quotesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { renderInvoicePdf, renderQuotePdf } from "./invoice-pdf";
 import { canSendCustomerEmail } from "../lib/runtime-environment";
+import { hydrateManualQuote } from "../lib/manual-quote-storage";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -360,11 +361,12 @@ export async function sendProposalEmail(
   },
   company: CompanyBranding
 ): Promise<{ emailStatus: CommStatus; emailError?: string }> {
-  const [quote] = await db
+  const [storedQuote] = await db
     .select()
     .from(quotesTable)
     .where(eq(quotesTable.id, quoteId))
     .limit(1);
+  const quote = storedQuote ? hydrateManualQuote(storedQuote) : undefined;
   if (!quote || quote.documentType !== "quote") {
     return { emailStatus: "failed", emailError: "Proposal record not found" };
   }

@@ -43,6 +43,12 @@ import {
   quotePipelineStatus,
 } from "../lib/manual-quote-financials";
 import { randomBytes } from "crypto";
+import {
+  hasBrandingSnapshot,
+  hydrateManualQuote,
+  readManualQuoteDetails,
+  storeManualQuoteDetails,
+} from "../lib/manual-quote-storage";
 
 const router: IRouter = Router();
 
@@ -75,7 +81,7 @@ function parseStoredLineItems(value: string | null | undefined) {
 
 function parseManualQuote(quote: typeof quotesTable.$inferSelect) {
   return {
-    ...quote,
+    ...hydrateManualQuote(quote),
     vatRate: Number(quote.vatRate ?? 20),
     lineItems: parseStoredLineItems(quote.lineItems),
     materialsAllowance: Number(quote.materialsAllowance ?? 0),
@@ -104,7 +110,7 @@ async function findOwnedManualQuote(id: number, userId: string) {
       ),
     )
     .limit(1);
-  return quote;
+  return quote ? hydrateManualQuote(quote) : undefined;
 }
 
 async function getCompany(userId: string) {
@@ -189,11 +195,13 @@ router.get("/", requireAuth, async (req, res): Promise<void> => {
     )
     .orderBy(desc(quotesTable.updatedAt));
 
-  const result = quotes.map(({ quote, enquiry }) => ({
+  const result = quotes.map(({ quote: storedQuote, enquiry }) => {
+    const quote = hydrateManualQuote(storedQuote);
+    return ({
     id: quote.id,
     enquiryId: quote.enquiryId,
     customerName:
-      quote.customerName ??
+      (quote.enquiryId == null ? quote.customerName : null) ??
       enquiry?.customerName ??
       quote.customerDetails?.split("\n")[0] ??
       "Customer",
@@ -212,7 +220,8 @@ router.get("/", requireAuth, async (req, res): Promise<void> => {
     proposalStatus: quote.proposalStatus,
     createdAt: quote.createdAt,
     updatedAt: quote.updatedAt,
-  }));
+    });
+  });
 
   res.json(ListQuotesResponse.parse(result));
 });
@@ -257,10 +266,13 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
       documentType: "quote",
       enquiryId: null,
       ownerUserId: userId!,
-      customerName: body.data.customerName.trim(),
-      customerPhone,
-      projectType: body.data.projectType?.trim() || null,
-      location: body.data.location?.trim() || null,
+      brandingSnapshot: storeManualQuoteDetails(null, {
+        customerName: body.data.customerName.trim(),
+        customerPhone,
+        projectType: body.data.projectType?.trim() || null,
+        location: body.data.location?.trim() || null,
+        termsAndConditions: body.data.termsAndConditions?.trim() || null,
+      }),
       customerDetails: customerDetails(body.data.customerName, customerEmail, customerPhone),
       emailRecipient: customerEmail,
       projectDescription: body.data.projectDescription?.trim() || null,
@@ -273,7 +285,6 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
       totalWithVat: String(totals.totalWithVat),
       notes: body.data.notes?.trim() || null,
       assumptions: body.data.assumptions?.trim() || null,
-      termsAndConditions: body.data.termsAndConditions?.trim() || null,
       status: "draft",
       proposalStatus: "draft",
       depositType: body.data.depositType,
@@ -357,9 +368,7 @@ router.patch("/:id", requireAuth, async (req, res): Promise<void> => {
       ? body.data.customerPhone.trim() || null
       : existing.customerPhone;
 
-  if (body.data.customerName !== undefined) updates.customerName = customerName;
   if (body.data.customerEmail !== undefined) updates.emailRecipient = customerEmail;
-  if (body.data.customerPhone !== undefined) updates.customerPhone = customerPhone;
   if (
     body.data.customerName !== undefined ||
     body.data.customerEmail !== undefined ||
@@ -369,16 +378,18 @@ router.patch("/:id", requireAuth, async (req, res): Promise<void> => {
   } else if (body.data.customerDetails !== undefined) {
     updates.customerDetails = body.data.customerDetails;
   }
-  if (body.data.projectType !== undefined) updates.projectType = body.data.projectType.trim() || null;
-  if (body.data.location !== undefined) updates.location = body.data.location.trim() || null;
   if (body.data.projectDescription !== undefined) {
     updates.projectDescription = body.data.projectDescription;
   }
   if (body.data.notes !== undefined) updates.notes = body.data.notes;
   if (body.data.assumptions !== undefined) updates.assumptions = body.data.assumptions;
-  if (body.data.termsAndConditions !== undefined) {
-    updates.termsAndConditions = body.data.termsAndConditions;
-  }
+  updates.brandingSnapshot = storeManualQuoteDetails(existing.brandingSnapshot, {
+    customerName,
+    customerPhone,
+    projectType: body.data.projectType !== undefined ? body.data.projectType.trim() || null : existing.projectType,
+    location: body.data.location !== undefined ? body.data.location.trim() || null : existing.location,
+    termsAndConditions: body.data.termsAndConditions !== undefined ? body.data.termsAndConditions : existing.termsAndConditions,
+  });
   if (body.data.depositType !== undefined) updates.depositType = body.data.depositType;
   if (body.data.depositPercent !== undefined) {
     updates.depositPercent = String(body.data.depositPercent);
@@ -452,7 +463,7 @@ router.get("/:id/pdf", requireAuth, async (req, res): Promise<void> => {
     termsAndConditions: quote.termsAndConditions,
     status: quote.status,
     proposalStatus: quote.proposalStatus,
-    brandingSnapshot: quote.brandingSnapshot,
+    brandingSnapshot: hasBrandingSnapshot(quote.brandingSnapshot) ? quote.brandingSnapshot : null,
     depositType: quote.depositType,
     depositPercent: quote.depositPercent,
     depositAmount: quote.depositAmount,
@@ -498,7 +509,10 @@ router.post("/:id/approve-and-send", requireAuth, async (req, res): Promise<void
     return;
   }
   const token = quoteToken();
-  const brandingSnapshot = await snapshotBranding(userId!, quote.termsAndConditions);
+  const brandingSnapshot = storeManualQuoteDetails(
+    await snapshotBranding(userId!, quote.termsAndConditions),
+    readManualQuoteDetails(quote),
+  );
   await db
     .update(quotesTable)
     .set({
@@ -623,7 +637,7 @@ router.post("/:id/convert-to-job", requireAuth, async (req, res): Promise<void> 
   }
 
   const result = await db.transaction(async (tx) => {
-    const [quote] = await tx
+    const [storedQuote] = await tx
       .select()
       .from(quotesTable)
       .where(
@@ -636,7 +650,8 @@ router.post("/:id/convert-to-job", requireAuth, async (req, res): Promise<void> 
       )
       .for("update")
       .limit(1);
-    if (!quote) return { error: "not_found" as const };
+    if (!storedQuote) return { error: "not_found" as const };
+    const quote = hydrateManualQuote(storedQuote);
     if (quote.status !== "accepted" && quote.proposalStatus !== "accepted" && quote.proposalStatus !== "deposit_paid") {
       return { error: "not_accepted" as const };
     }

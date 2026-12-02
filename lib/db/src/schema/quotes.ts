@@ -17,11 +17,6 @@ export const quotesTable = pgTable("quotes", {
   paidAt: timestamp("paid_at", { withTimezone: true }),
   // ── Core document fields ───────────────────────────────────────────────
   customerDetails: text("customer_details"),
-  customerName: text("customer_name"),
-  customerPhone: text("customer_phone"),
-  projectType: text("project_type"),
-  location: text("location"),
-  termsAndConditions: text("terms_and_conditions"),
   projectDescription: text("project_description"),
   materialsAllowance: numeric("materials_allowance", { precision: 10, scale: 2 }).notNull().default("0"),
   labourAllowance: numeric("labour_allowance", { precision: 10, scale: 2 }).notNull().default("0"),

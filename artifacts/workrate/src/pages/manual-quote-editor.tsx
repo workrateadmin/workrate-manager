@@ -38,6 +38,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
+import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -211,7 +212,7 @@ export default function ManualQuoteEditor() {
         toast({ title: "Quote saved" });
         navigate(`/quotes/manual/${created.id}`);
       },
-      onError: () => toast({ title: "Could not create quote", description: "Check the required customer and line item details.", variant: "destructive" }),
+      onError: (error) => toast({ title: "Could not create quote", description: manualQuoteErrorDescription(error), variant: "destructive" }),
     },
   });
 
@@ -221,7 +222,7 @@ export default function ManualQuoteEditor() {
         updateQuoteCache(updated);
         toast({ title: "Quote saved", description: "Your changes are up to date." });
       },
-      onError: () => toast({ title: "Could not save quote", variant: "destructive" }),
+      onError: (error) => toast({ title: "Could not save quote", description: manualQuoteErrorDescription(error), variant: "destructive" }),
     },
   });
 

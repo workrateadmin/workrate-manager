@@ -5,6 +5,7 @@
 import { Router, type IRouter } from "express";
 import { db, quotesTable, enquiriesTable, companiesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
+import { readManualQuoteDetails } from "../lib/manual-quote-storage";
 
 const router: IRouter = Router();
 
@@ -194,7 +195,7 @@ router.post("/proposals/:token/respond", async (req, res): Promise<void> => {
       depositPercent: quote.depositPercent ? Number(quote.depositPercent) : null,
       depositFixed: quote.depositFixed ? Number(quote.depositFixed) : null,
       projectDescription: quote.projectDescription,
-      customerName: quote.customerName,
+      customerName: readManualQuoteDetails(quote).customerName,
       customerDetails: quote.customerDetails,
       notes: quote.notes,
     });
