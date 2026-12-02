@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
 import { downloadBufferFromStorage, isStorageUrl, parseObjectPath } from "../lib/storageUpload";
+import { resolveDocumentBranding } from "../lib/document-branding";
 
 type PdfBranding = {
   documentMode?: string | null;
@@ -124,15 +125,7 @@ function isLight(hex: string): boolean {
 }
 
 function parseBranding(document: PdfDocumentInput): PdfBranding {
-  if (document.brandingSnapshot) {
-    try {
-      const snapshot = JSON.parse(document.brandingSnapshot);
-      if (snapshot && typeof snapshot === "object") return snapshot as PdfBranding;
-    } catch {
-      // Fall back to the company's current branding for draft invoices.
-    }
-  }
-  return document.company ?? {};
+  return resolveDocumentBranding(document.company ?? {}, document.brandingSnapshot);
 }
 
 function parseLines(value: unknown): PdfLine[] {

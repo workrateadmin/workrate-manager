@@ -14,7 +14,7 @@ export interface InvoiceLine {
   lineTotal: number | string;
 }
 
-interface BrandingData {
+export interface BrandingData {
   documentMode?: string | null;
   name?: string | null;
   address?: string | null;
@@ -30,7 +30,74 @@ interface BrandingData {
   paymentTerms?: string | null;
   termsAndConditions?: string | null;
   invoiceFooter?: string | null;
+  quoteFooter?: string | null;
   logoUrl?: string | null;
+}
+
+export function resolveDocumentBranding(company: BrandingData | null | undefined, snapshot?: string | null): BrandingData {
+  if (snapshot) {
+    try {
+      const parsed = JSON.parse(snapshot);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)
+        && Object.keys(parsed).some((key) => key !== "manualQuoteDetails")) return parsed;
+    } catch { /* Use the existing company branding for drafts. */ }
+  }
+  return company ?? {};
+}
+
+/** The existing invoice header, shared without changing its layout or logo. */
+export function DocumentBrandHeader({ branding: b, title, reference, paid = false, children }: {
+  branding: BrandingData;
+  title: string;
+  reference?: string;
+  paid?: boolean;
+  children?: React.ReactNode;
+}) {
+  const isCustom = (b.documentMode ?? "workrate") === "custom";
+  const companyName = b.name ?? "Your Trade Business";
+  const headerBg = isCustom && b.brandColourPrimary ? b.brandColourPrimary : "#1E293B";
+  const accentColour = isCustom && b.brandColourSecondary ? b.brandColourSecondary : "#0d9488";
+  const headerTextClass = isLight(headerBg) ? "text-gray-900" : "text-white";
+  const headerSubClass = isLight(headerBg) ? "text-gray-500" : "text-slate-400";
+  return (
+    <div className="px-10 py-8" style={{ backgroundColor: headerBg }}>
+      <div className="flex items-start justify-between gap-6">
+        <div>
+          <div className="flex items-center gap-3 mb-3">
+            {isCustom && b.logoUrl ? (
+              <img src={b.logoUrl} alt={companyName} className="h-12 max-w-[180px] object-contain" />
+            ) : (
+              <>
+                <div className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0" style={{ backgroundColor: accentColour }}>
+                  <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5}
+                      d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                  </svg>
+                </div>
+                <span className={`text-lg font-black tracking-tight ${headerTextClass}`}>{companyName}</span>
+              </>
+            )}
+          </div>
+          <div className={`text-xs space-y-0.5 ${headerSubClass}`}>
+            {b.address && <p>{b.address}</p>}
+            {b.phone && <p>{b.phone}</p>}
+            {b.email && <p>{b.email}</p>}
+            {b.website && <p>{b.website}</p>}
+            {isCustom && b.companyRegNumber && <p>Co. Reg: {b.companyRegNumber}</p>}
+            {isCustom && b.vatNumber && <p>VAT: {b.vatNumber}</p>}
+          </div>
+        </div>
+        <div className="text-right shrink-0">
+          <p className={`text-3xl font-black tracking-tight ${headerTextClass}`}>{title}</p>
+          {reference && <p className={`text-sm font-mono font-bold mt-1 ${headerSubClass}`}>{reference}</p>}
+          {children}
+          {paid && (
+            <div className="mt-2 inline-block px-3 py-1 rounded-full text-xs font-black uppercase tracking-widest" style={{ backgroundColor: accentColour, color: "#fff" }}>PAID</div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 interface InvoiceDocProps {
@@ -91,12 +158,7 @@ export function InvoiceDocument({
 }: InvoiceDocProps) {
   const isPaid = status === "paid";
 
-  const snapshotData: BrandingData | null = (() => {
-    if (!brandingSnapshot) return null;
-    try { return JSON.parse(brandingSnapshot); } catch { return null; }
-  })();
-
-  const b: BrandingData = snapshotData ?? (company as BrandingData) ?? {};
+  const b = resolveDocumentBranding(company, brandingSnapshot);
   const isCustom = (b.documentMode ?? "workrate") === "custom";
 
   const companyName = b.name ?? "Your Trade Business";
@@ -126,50 +188,7 @@ export function InvoiceDocument({
         style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
       >
         {/* ── Header ──────────────────────────────────────────────────────── */}
-        <div className="px-10 py-8" style={{ backgroundColor: headerBg }}>
-          <div className="flex items-start justify-between gap-6">
-            <div>
-              <div className="flex items-center gap-3 mb-3">
-                {isCustom && b.logoUrl ? (
-                  <img src={b.logoUrl} alt={companyName} className="h-12 max-w-[180px] object-contain" />
-                ) : (
-                  <>
-                    <div
-                      className="w-10 h-10 rounded-lg flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: accentColour }}
-                    >
-                      <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5}
-                          d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                      </svg>
-                    </div>
-                    <span className={`text-lg font-black tracking-tight ${headerTextClass}`}>{companyName}</span>
-                  </>
-                )}
-              </div>
-              <div className={`text-xs space-y-0.5 ${headerSubClass}`}>
-                {b.address && <p>{b.address}</p>}
-                {b.phone && <p>{b.phone}</p>}
-                {b.email && <p>{b.email}</p>}
-                {b.website && <p>{b.website}</p>}
-                {isCustom && b.companyRegNumber && <p>Co. Reg: {b.companyRegNumber}</p>}
-                {isCustom && b.vatNumber && <p>VAT: {b.vatNumber}</p>}
-              </div>
-            </div>
-            <div className="text-right shrink-0">
-              <p className={`text-3xl font-black tracking-tight ${headerTextClass}`}>INVOICE</p>
-              <p className={`text-sm font-mono font-bold mt-1 ${headerSubClass}`}>{invoiceNumber}</p>
-              {isPaid && (
-                <div
-                  className="mt-2 inline-block px-3 py-1 rounded-full text-xs font-black uppercase tracking-widest"
-                  style={{ backgroundColor: accentColour, color: "#fff" }}
-                >
-                  PAID
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
+        <DocumentBrandHeader branding={b} title="INVOICE" reference={invoiceNumber} paid={isPaid} />
 
         {/* ── Invoice metadata ─────────────────────────────────────────────── */}
         <div className="px-10 py-5 grid grid-cols-2 gap-6 border-b border-gray-100 bg-gray-50">

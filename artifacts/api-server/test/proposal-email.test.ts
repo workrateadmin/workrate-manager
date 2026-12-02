@@ -102,3 +102,24 @@ test("public URL is explicit outside development and never falls back to a Repli
   assert.equal(getWorkRatePublicUrl({ WORKRATE_ENV: "production", WORKRATE_PUBLIC_URL: `${liveUrl}/` }), liveUrl);
   assert.throws(() => getWorkRatePublicUrl({ WORKRATE_ENV: "production", REPLIT_DOMAINS: "old.replit.app" }), /WORKRATE_PUBLIC_URL/);
 });
+
+for (const enquiryId of [null, 23]) {
+  test(`proposal email and its PDF use the invoice-compatible frozen brand (${enquiryId ?? "manual"})`, async () => {
+    state.quote.enquiryId = enquiryId;
+    if (enquiryId) state.enquiry = { customerName: "Enquiry Customer", customerEmail: "enquiry@example.test" };
+    const brand = {
+      name: "Original Brand", email: "original@example.test", phone: "012345",
+      address: "Original address", documentMode: "custom",
+      logoUrl: "/objects/uploads/original.png", brandColourPrimary: "#123456",
+    };
+    state.quote.brandingSnapshot = JSON.stringify(brand);
+    const result = await sendProposalEmail(100, params, { ...company, name: "Renamed Company", logoUrl: "/new.png" });
+    assert.equal(result.emailStatus, "sent");
+    assert.match(state.sends[0].html, /Original Brand/);
+    assert.ok(state.sends[0].html.includes(`${liveUrl}${brand.logoUrl}`));
+    assert.ok(!state.sends[0].html.includes("Renamed Company"));
+    assert.equal(state.pdfs[0].company.name, brand.name);
+    assert.equal(state.pdfs[0].company.logoUrl, brand.logoUrl);
+    assert.equal(state.sends[0].replyTo, brand.email);
+  });
+}

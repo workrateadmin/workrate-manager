@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/utils";
+import { DocumentBrandHeader } from "@/components/invoice-document";
 
 const basePath = (import.meta.env.BASE_URL ?? "").replace(/\/$/, "");
 
@@ -49,7 +50,10 @@ type ProposalData = {
     address?: string | null;
     website?: string | null;
     vatNumber?: string | null;
+    documentMode?: string | null;
+    companyRegNumber?: string | null;
     brandColourPrimary?: string | null;
+    brandColourSecondary?: string | null;
     paymentTerms?: string | null;
     termsAndConditions?: string | null;
     bankPaymentDetails?: string | null;
@@ -184,15 +188,9 @@ export default function ProposalPage() {
         <div className="max-w-lg mx-auto">
           <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
             {/* Header */}
-            <div style={{ background: primaryColor }} className="px-8 py-8 text-white text-center">
-              {company.logoUrl && (
-                <img src={company.logoUrl} alt={company.name} className="h-10 object-contain mx-auto mb-4 opacity-90 brightness-0 invert" />
-              )}
-              <div className="text-4xl mb-3">✅</div>
-              <h1 className="text-2xl font-black mb-1">Proposal Accepted!</h1>
-              <p className="opacity-80 font-medium">{company.name}</p>
-            </div>
+            <DocumentBrandHeader branding={company} title="PROPOSAL" />
             <div className="p-8 space-y-6">
+              <h1 className="text-2xl font-black mb-1">Proposal Accepted!</h1>
               <div className="bg-green-50 border border-green-200 rounded-xl p-5 text-center">
                 <p className="text-2xl font-black text-green-800">{formatCurrency(proposal.totalWithVat)}</p>
                 <p className="text-sm text-green-700 font-semibold mt-1">Total Project Value</p>
@@ -253,6 +251,7 @@ export default function ProposalPage() {
       <div className="min-h-screen bg-gray-50 py-12 px-4">
         <div className="max-w-lg mx-auto">
           <div className="bg-white rounded-2xl shadow-xl overflow-hidden">
+            <DocumentBrandHeader branding={company} title="PROPOSAL" />
             <div style={{ background: "#6b7280" }} className="px-8 py-8 text-white text-center">
               <div className="text-4xl mb-3">📋</div>
               <h1 className="text-2xl font-black mb-1">Proposal Declined</h1>
@@ -274,6 +273,7 @@ export default function ProposalPage() {
     return (
       <div className="min-h-screen bg-gray-50 py-12 px-4">
         <div className="max-w-lg mx-auto bg-white rounded-2xl shadow-xl overflow-hidden">
+          <DocumentBrandHeader branding={company} title="PROPOSAL" />
           <div style={{ background: primaryColor }} className="px-8 py-6 text-white">
             <button onClick={() => setScreen("view")} className="text-white/70 hover:text-white text-sm font-semibold mb-3 flex items-center gap-1">
               ← Back to Proposal
@@ -321,6 +321,7 @@ export default function ProposalPage() {
     return (
       <div className="min-h-screen bg-gray-50 py-12 px-4">
         <div className="max-w-lg mx-auto bg-white rounded-2xl shadow-xl overflow-hidden">
+          <DocumentBrandHeader branding={company} title="PROPOSAL" />
           <div style={{ background: primaryColor }} className="px-8 py-6 text-white">
             <button onClick={() => setScreen("view")} className="text-white/70 hover:text-white text-sm font-semibold mb-3 flex items-center gap-1">
               ← Back to Proposal
@@ -370,28 +371,8 @@ export default function ProposalPage() {
       <div className="max-w-3xl mx-auto space-y-6">
         {/* Company header */}
         <div className="bg-white rounded-2xl shadow-sm overflow-hidden print:shadow-none print:rounded-none">
-          <div style={{ background: primaryColor }} className="px-8 py-8 text-white">
-            <div className="flex items-center justify-between flex-wrap gap-4">
-              <div>
-                {company.logoUrl ? (
-                  <img src={company.logoUrl} alt={company.name} className="h-10 object-contain mb-3 brightness-0 invert opacity-90" />
-                ) : (
-                  <h1 className="text-2xl font-black mb-1">{company.name}</h1>
-                )}
-                <div className="text-white/80 text-sm font-medium space-y-0.5">
-                  {company.address && <p>{company.address}</p>}
-                  {company.phone && <p>{company.phone}</p>}
-                  {company.email && <p>{company.email}</p>}
-                </div>
-              </div>
-              <div className="text-right">
-                <p className="text-4xl font-black opacity-20 tracking-tight">PROPOSAL</p>
-                <p className="text-white/70 text-sm font-semibold mt-1">
-                  {new Date(proposal.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}
-                </p>
-              </div>
-            </div>
-          </div>
+          <DocumentBrandHeader branding={company} title="PROPOSAL"
+            reference={new Date(proposal.createdAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })} />
 
           <div className="px-8 py-6">
             <StatusBanner status={proposal.proposalStatus} />

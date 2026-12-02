@@ -44,7 +44,7 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       await pool.query(`CREATE TABLE ${name} (${Object.values(getTableColumns(table))
         .map((column) => `"${column.name}" ${column.getSQLType()}`).join(", ")})`);
     }
-    await pool.query("INSERT INTO companies (id, owner_user_id, name, terms_and_conditions) VALUES (1, 'synthetic-owner', 'Synthetic Business', 'Company terms')");
+    await pool.query("INSERT INTO companies (id, owner_user_id, name, terms_and_conditions, document_mode, logo_url, brand_colour_primary, brand_colour_secondary, company_reg_number, bank_payment_details, deposit_payment_instructions) VALUES (1, 'synthetic-owner', 'Synthetic Business', 'Company terms', 'custom', '/objects/uploads/test.png', '#123456', '#abcdef', '12345678', 'Private bank details', 'Private deposit instructions')");
     const actual = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'quotes' ORDER BY column_name");
     assert.deepEqual(Object.values(getTableColumns(quotesTable)).map((column) => column.name).sort(),
       actual.rows.map((row) => row.column_name));
@@ -128,7 +128,23 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       assert.equal(publicProposal.status, 200, JSON.stringify(publicProposal.body));
       assert.equal(publicProposal.body.company.name, "Synthetic Business");
       assert.equal(publicProposal.body.company.termsAndConditions, "Updated terms");
+      assert.equal(publicProposal.body.company.logoUrl, "/objects/uploads/test.png");
+      assert.equal(publicProposal.body.company.documentMode, "custom");
+      assert.equal(publicProposal.body.company.brandColourSecondary, "#abcdef");
+      assert.equal(publicProposal.body.company.companyRegNumber, "12345678");
+      assert.equal(publicProposal.body.company.bankPaymentDetails, undefined);
+      assert.equal(publicProposal.body.company.depositPaymentInstructions, undefined);
       assert.equal(JSON.stringify(publicProposal.body).includes("manualQuoteDetails"), false);
+      // A metadata-only legacy/manual snapshot must fall back to the very same
+      // tenant company used for invoice branding, without exposing payment data.
+      await pool!.query("UPDATE quotes SET branding_snapshot=$1 WHERE id=$2", [
+        JSON.stringify({ manualQuoteDetails: snapshot.manualQuoteDetails }), id!,
+      ]);
+      const fallback = await request(`/api/proposals/${token}`);
+      assert.equal(fallback.body.company.name, "Synthetic Business");
+      assert.equal(fallback.body.company.logoUrl, "/objects/uploads/test.png");
+      assert.equal(fallback.body.company.bankPaymentDetails, undefined);
+      await pool!.query("UPDATE quotes SET branding_snapshot=$1 WHERE id=$2", [JSON.stringify(snapshot), id!]);
       const accepted = await request(`/api/proposals/${token}/respond`, "POST", {
         action: "accept", name: "Synthetic Customer",
       });

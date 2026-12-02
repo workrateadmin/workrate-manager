@@ -6,6 +6,7 @@ import { Router, type IRouter } from "express";
 import { db, quotesTable, enquiriesTable, companiesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { readManualQuoteDetails } from "../lib/manual-quote-storage";
+import { resolveDocumentBranding } from "../lib/document-branding";
 
 const router: IRouter = Router();
 
@@ -26,7 +27,10 @@ function toPublicProposal(quote: any, company?: any) {
         address: company.address ?? null,
         website: company.website ?? null,
         vatNumber: company.vatNumber ?? null,
+        documentMode: company.documentMode ?? "workrate",
+        companyRegNumber: company.companyRegNumber ?? null,
         brandColourPrimary: company.brandColourPrimary ?? null,
+        brandColourSecondary: company.brandColourSecondary ?? null,
         paymentTerms: company.paymentTerms ?? null,
         termsAndConditions: company.termsAndConditions ?? null,
         ...(paymentStepAvailable
@@ -92,9 +96,8 @@ router.get("/proposals/:token", async (req, res): Promise<void> => {
 
   // Load company branding (from snapshot if available, else live)
   let companyData: any = {};
-  if (quote.brandingSnapshot) {
-    try { companyData = JSON.parse(quote.brandingSnapshot); } catch {}
-  } else {
+  companyData = resolveDocumentBranding(companyData, quote.brandingSnapshot);
+  if (!Object.keys(companyData).length) {
     // Fall back to live company data (shouldn't happen post-approve, but safe)
     const [company] = await db
       .select()
@@ -110,7 +113,10 @@ router.get("/proposals/:token", async (req, res): Promise<void> => {
         address: company.address,
         website: company.website,
         vatNumber: company.vatNumber,
+        documentMode: company.documentMode,
+        companyRegNumber: company.companyRegNumber,
         brandColourPrimary: company.brandColourPrimary,
+        brandColourSecondary: company.brandColourSecondary,
         paymentTerms: company.paymentTerms,
         termsAndConditions: company.termsAndConditions,
         bankPaymentDetails: company.bankPaymentDetails,

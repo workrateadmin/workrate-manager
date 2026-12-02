@@ -14,6 +14,7 @@ import { canSendCustomerEmail } from "../lib/runtime-environment";
 import { hydrateManualQuote } from "../lib/manual-quote-storage";
 import { randomUUID } from "node:crypto";
 import { logger } from "../lib/logger";
+import { resolveDocumentBranding } from "../lib/document-branding";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -381,6 +382,11 @@ export async function sendProposalEmail(
   if (!quote || quote.documentType !== "quote") {
     return { emailStatus: "failed", emailError: "Proposal record not found" };
   }
+  // Reuse the same persisted company identity as the PDF/invoice renderer, but
+  // keep delivery preferences live (they are not part of a branding snapshot).
+  const proposalEmailEnabled = company.proposalEmailEnabled;
+  company = resolveDocumentBranding(company, quote.brandingSnapshot);
+  company = { ...company, proposalEmailEnabled };
   const enquiry =
     quote.enquiryId == null
       ? null
@@ -446,7 +452,13 @@ export async function sendProposalEmail(
       totalWithVat: params.totalWithVat,
       depositAmount: params.depositAmount,
       proposalUrl,
-      company,
+      company: {
+        ...company,
+        // Email clients need an absolute URL; retain the same uploaded logo.
+        logoUrl: company.logoUrl?.startsWith("/")
+          ? `${params.proposalBaseUrl}${company.logoUrl}`
+          : company.logoUrl,
+      },
     });
 
     try {

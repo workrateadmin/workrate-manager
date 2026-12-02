@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
+import { resolveDocumentBranding } from "../src/lib/document-branding";
 import {
   isAllowedInvoiceLogoObjectPath,
   renderInvoicePdf,
@@ -29,6 +30,45 @@ const company = {
   termsAndConditions: "Materials remain our property until paid in full.",
   invoiceFooter: "Thank you for choosing Oak & Hammer.",
 };
+
+test("invoice and both quote origins use the same saved logo and header identity", async () => {
+  const branding = {
+    ...company,
+    logoUrl: "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png",
+  };
+  const snapshot = JSON.stringify(branding);
+  const currentCompany = { ...company, name: "Later company settings" };
+  const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-branding-"));
+  try {
+    const outputs = [
+      await renderInvoicePdf(baseInvoice({ company: currentCompany, brandingSnapshot: snapshot })),
+      await renderQuotePdf({ quoteRef: "QUOTE-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
+      await renderQuotePdf({ quoteRef: "ENQ-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
+      // An unsent manual quote carries details but has no frozen company identity.
+      await renderQuotePdf({ quoteRef: "QUOTE-2", company: branding,
+        brandingSnapshot: JSON.stringify({ manualQuoteDetails: { customerName: "Synthetic Customer" } }), totalWithVat: 120 }),
+    ];
+    for (const [index, pdf] of outputs.entries()) {
+      const filename = path.join(directory, `${index}.pdf`);
+      await writeFile(filename, pdf);
+      const extracted = execFileSync("pdftotext", [filename, "-"], { encoding: "utf8" });
+      for (const value of [company.name, company.email, company.phone, company.website]) {
+        assert.ok(extracted.includes(value), `${index}: missing ${value}`);
+      }
+      assert.ok(!extracted.includes("Later company settings"));
+      const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
+      assert.match(images, /\bimage\b/, `${index}: uploaded logo not embedded`);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("branding resolution treats manual metadata as details, not a second branding system", () => {
+  assert.equal(resolveDocumentBranding(company, JSON.stringify({ manualQuoteDetails: {} })), company);
+  assert.equal(resolveDocumentBranding(company, "not-json"), company);
+  assert.deepEqual(resolveDocumentBranding(company, JSON.stringify({ ...company, name: "Frozen brand" })).name, "Frozen brand");
+});
 
 function baseInvoice(overrides: Partial<InvoicePdfInput> = {}): InvoicePdfInput {
   return {

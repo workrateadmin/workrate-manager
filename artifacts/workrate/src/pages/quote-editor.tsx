@@ -14,6 +14,7 @@ import {
 import { useParams, Link } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DocumentBrandHeader, resolveDocumentBranding } from "@/components/invoice-document";
 import { useToast } from "@/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -1067,7 +1068,7 @@ interface DocProps {
   status: string;
 }
 
-function QuoteDocument({
+export function QuoteDocument({
   quoteRef,
   date,
   company,
@@ -1087,13 +1088,7 @@ function QuoteDocument({
 
   // Use historical snapshot for sent/accepted quotes so they always
   // render with the branding they had when they were sent.
-  const snapshotData: BrandingData | null = (() => {
-    if (!brandingSnapshot) return null;
-    try { return JSON.parse(brandingSnapshot); } catch { return null; }
-  })();
-
-  // Effective branding: snapshot (for sent quotes) → current company
-  const b: BrandingData = snapshotData ?? (company as BrandingData) ?? {};
+  const b: BrandingData = resolveDocumentBranding(company, brandingSnapshot);
   const isCustom = (b.documentMode ?? "workrate") === "custom";
 
   const companyName = b.name ?? "Your Trade Business";
@@ -1130,49 +1125,7 @@ function QuoteDocument({
         style={{ fontFamily: "'Inter', system-ui, sans-serif" }}
       >
         {/* ── Header ───────────────────────────────────────────────── */}
-        <div
-          className="px-10 py-8 flex items-start justify-between gap-6"
-          style={{ backgroundColor: headerBg }}
-        >
-          <div>
-            <div className="flex items-center gap-3 mb-3">
-              {/* Logo: show company logo if custom mode and logo exists, otherwise WorkRate icon */}
-              {isCustom && b.logoUrl ? (
-                <img
-                  src={b.logoUrl}
-                  alt={companyName}
-                  className="h-12 max-w-[160px] object-contain"
-                  style={{ filter: isLight(headerBg) ? "none" : "brightness(0) invert(1)" }}
-                />
-              ) : (
-                <>
-                  <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center shadow-lg"
-                    style={{ backgroundColor: accentColour }}
-                  >
-                    <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                    </svg>
-                  </div>
-                  <span className={`text-2xl font-black tracking-tight ${headerTextClass}`}>{companyName}</span>
-                </>
-              )}
-              {isCustom && b.logoUrl && (
-                <span className={`text-2xl font-black tracking-tight ${headerTextClass}`}>{companyName}</span>
-              )}
-            </div>
-            <div className={`text-sm space-y-0.5 font-medium ${headerSubTextClass}`}>
-              {b.address && <p>{b.address}</p>}
-              {b.phone && <p>{b.phone}</p>}
-              {b.email && <p>{b.email}</p>}
-              {isCustom && b.website && <p>{b.website}</p>}
-              {isCustom && b.companyRegNumber && <p>Co. Reg: {b.companyRegNumber}</p>}
-              {isCustom && b.vatNumber && <p>VAT: {b.vatNumber}</p>}
-            </div>
-          </div>
-
-          <div className="text-right shrink-0">
-            <p className={`text-3xl font-black tracking-tight mb-3 ${headerTextClass}`}>QUOTATION</p>
+        <DocumentBrandHeader branding={b} title="QUOTATION">
             <div className={`text-sm space-y-1 ${headerSubTextClass}`}>
               <p>
                 <span className="font-medium">Ref:</span>{" "}
@@ -1192,8 +1145,7 @@ function QuoteDocument({
                 <span className="text-xs font-bold text-violet-300 uppercase tracking-widest">Sent</span>
               </div>
             )}
-          </div>
-        </div>
+        </DocumentBrandHeader>
 
         <div className="px-10 py-8 space-y-8">
 
