@@ -7,8 +7,9 @@ import { CreateEnquiryBody } from "@workspace/api-zod";
 import { manualQuoteDraftValues } from "../../lib/manual-quote-draft";
 import { hydrateManualQuote, storeManualQuoteDetails } from "../../lib/manual-quote-storage";
 import { calculateManualQuoteTotals, calculateManualQuoteDeposit, normalizeManualQuoteLineItems } from "../../lib/manual-quote-financials";
-import { AssistantError, mergeMeasurements, parseTool, type Measurement, type ToolName } from "./contracts";
+import { AssistantError, parseTool, type Measurement, type ToolName } from "./contracts";
 import { evidenceState, finiteNonNegative } from "../jobCostEvidence";
+import { capturedContacts, correctCapturedDimensions, quoteCaptureDescription, quoteMeasurements } from "./quote-capture";
 
 export type AssistantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number }> };
@@ -127,9 +128,13 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "create_draft_quote": {
       const { measurements, ...fields } = args;
+      for (const [key, value] of Object.entries(capturedContacts(transcript))) if (fields[key] === undefined) fields[key] = value;
       const lines = (fields.lineItems as Array<Record<string, unknown>>).map(({ unit, ...item }) => ({ ...item, ...(unit == null ? {} : { unit }) }));
-      const values = manualQuoteDraftValues({ ...fields, lineItems: lines }, userId);
-      const merged = mergeMeasurements([], (measurements ?? []) as Measurement[], transcript);
+      const merged = quoteMeasurements([], (measurements ?? []) as Measurement[], transcript);
+      const values = manualQuoteDraftValues({
+        ...fields, lineItems: lines,
+        projectDescription: quoteCaptureDescription(fields.projectDescription as string | undefined, transcript, [], merged) || undefined,
+      }, userId);
       if (merged.length) {
         values.brandingSnapshot = withMeasurements(values.brandingSnapshot, merged);
         values.notes = measurementNotes(values.notes, merged);
@@ -148,6 +153,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       assertEditableDraft(stored);
       const q = hydrateManualQuote(stored);
       const { id: _id, measurements, ...fields } = args;
+      for (const [key, value] of Object.entries(capturedContacts(transcript))) if (fields[key] === undefined) fields[key] = value;
       const sourceLines = fields.lineItems ?? (stored.lineItems ? JSON.parse(stored.lineItems) : null);
       const lines = sourceLines ? normalizeManualQuoteLineItems(sourceLines as Parameters<typeof normalizeManualQuoteLineItems>[0]) : null;
       const vatRate = Number(fields.vatRate ?? stored.vatRate);
@@ -161,7 +167,10 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       const depositPercent = fields.depositPercent === undefined ? stored.depositPercent : String(fields.depositPercent);
       const depositFixed = fields.depositFixed === undefined ? stored.depositFixed : String(fields.depositFixed);
       calculateManualQuoteDeposit(totals.totalWithVat, depositType, depositPercent == null ? null : Number(depositPercent), depositFixed == null ? null : Number(depositFixed));
-      const merged = mergeMeasurements(measurementsFrom(stored.brandingSnapshot), (measurements ?? []) as Measurement[], transcript);
+      const previousMeasurements = measurementsFrom(stored.brandingSnapshot);
+      const merged = quoteMeasurements(previousMeasurements, (measurements ?? []) as Measurement[], transcript);
+      const dimensionsChanged = previousMeasurements.some(old => merged.some(next => next.label.toLowerCase() === old.label.toLowerCase() && (next.value !== old.value || next.unit !== old.unit)));
+      const correctedLines = lines?.map(line => ({ ...line, description: correctCapturedDimensions(line.description, previousMeasurements, merged) }));
       const customerName = String(fields.customerName ?? q.customerName ?? stored.customerDetails?.split("\n")[0] ?? "");
       if (!customerName.trim()) throw new AssistantError("A customer name is required.");
       const email = String(fields.customerEmail ?? stored.emailRecipient ?? "");
@@ -177,12 +186,17 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       const changesMetadata = changesCustomer || ["projectType", "location", "termsAndConditions"].some(key => fields[key] !== undefined);
       if (changesCustomer) updates.customerDetails = [customerName, email, phone].filter(Boolean).join("\n");
       if (fields.customerEmail !== undefined) updates.emailRecipient = email || null;
-      if (fields.projectDescription !== undefined) updates.projectDescription = String(fields.projectDescription);
-      if (fields.assumptions !== undefined) updates.assumptions = String(fields.assumptions);
-      if (fields.notes !== undefined || measurements !== undefined) updates.notes = measurementNotes(String(fields.notes ?? stored.notes ?? ""), merged) || null;
-      if (changesMetadata || measurements !== undefined) updates.brandingSnapshot = measurements !== undefined ? withMeasurements(branding, merged) : branding;
-      if (fields.lineItems !== undefined || fields.vatRate !== undefined) {
-        updates.lineItems = lines ? JSON.stringify(lines) : null;
+      if (fields.projectDescription !== undefined || transcript.trim()) {
+        updates.projectDescription = quoteCaptureDescription(
+          fields.projectDescription === undefined ? stored.projectDescription : String(fields.projectDescription),
+          transcript, previousMeasurements, merged,
+        );
+      }
+      if (fields.assumptions !== undefined || dimensionsChanged) updates.assumptions = correctCapturedDimensions(String(fields.assumptions ?? stored.assumptions ?? ""), previousMeasurements, merged) || null;
+      if (fields.notes !== undefined || merged.length) updates.notes = measurementNotes(correctCapturedDimensions(String(fields.notes ?? stored.notes ?? ""), previousMeasurements, merged), merged) || null;
+      if (changesMetadata || merged.length) updates.brandingSnapshot = merged.length ? withMeasurements(branding, merged) : branding;
+      if (fields.lineItems !== undefined || fields.vatRate !== undefined || dimensionsChanged) {
+        updates.lineItems = correctedLines ? JSON.stringify(correctedLines) : null;
         updates.vatRate = String(vatRate); updates.estimatedTotal = String(totals.subtotal);
         updates.vatAmount = String(totals.vatAmount); updates.totalWithVat = String(totals.totalWithVat);
       }

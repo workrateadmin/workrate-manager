@@ -1,94 +1,99 @@
 import { useState } from "react";
 import { Link } from "wouter";
-import { Check, Pencil, X, ExternalLink } from "lucide-react";
+import { Check, Pencil, X, ExternalLink, AlertCircle } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
+import { Input } from "@/components/ui/input";
 import type { AssistantAction } from "@/lib/assistant-api";
-import { safeInternalHref, validateJsonPayload } from "./assistant-state";
+import { actionPresentation, FIELD_LABELS, publicFields, publicReply, resultFields } from "./action-presentation";
 
-const statusVariant: Record<AssistantAction["status"], "default" | "secondary" | "destructive" | "outline"> = {
-  pending: "default", approved: "secondary", succeeded: "secondary", cancelled: "outline", failed: "destructive",
-};
-
-export function ActionCard({ action, busy, onDecide }: {
+export function ActionCard({ action, history = [], busy, onDecide, onOpen }: {
   action: AssistantAction;
+  history?: AssistantAction[];
   busy: boolean;
   onDecide: (decision: "approve" | "cancel", input?: Record<string, unknown>) => void;
+  onOpen?: () => void;
 }) {
   const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState(() => JSON.stringify(action.input, null, 2));
-  const validation = validateJsonPayload(draft);
-  const href = safeInternalHref(action.result?.href);
+  const [draft, setDraft] = useState<Record<string, unknown>>(() => structuredClone(action.input));
+  const view = actionPresentation(action, history);
   const pending = action.status === "pending";
-
+  const saved = action.status === "succeeded";
+  const rows = publicFields(action.input);
+  const lines = Array.isArray(draft.lineItems) ? draft.lineItems as Record<string, unknown>[] : [];
+  const proposedLines = Array.isArray(action.input.lineItems) ? action.input.lineItems as Record<string, unknown>[] : [];
+  const measurements = Array.isArray(action.input.measurements) ? action.input.measurements as Record<string, unknown>[] : [];
+  const invalid = Object.values(draft).some(v => typeof v === "number" && !Number.isFinite(v))
+    || lines.some(line => !String(line.description ?? "").trim() || !(Number(line.quantity) > 0) || !(Number(line.unitPrice) >= 0));
+  const set = (key: string, value: unknown) => setDraft(previous => ({ ...previous, [key]: value }));
+  const setLine = (index: number, key: string, value: unknown) =>
+    set("lineItems", lines.map((line, i) => i === index ? { ...line, [key]: value } : line));
   return (
-    <Card data-testid={`card-action-${action.id}`} className={pending ? "border-primary/40" : undefined}>
+    <Card data-testid={`card-action-${action.id}`} className={saved ? "border-primary/40" : undefined}>
       <CardHeader className="p-4 pb-2">
-        <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <CardTitle className="text-sm font-semibold leading-snug">{action.title}</CardTitle>
-            <p className="text-xs text-muted-foreground font-mono mt-1 truncate">{action.tool}</p>
-          </div>
-          <Badge variant={statusVariant[action.status]} data-testid={`status-action-${action.id}`} className="capitalize shrink-0">
-            {pending ? "Needs approval" : action.status}
-          </Badge>
-        </div>
+        <CardTitle className="flex items-center gap-2 text-sm font-semibold">
+          {saved && <Check className="h-4 w-4" aria-hidden />}{view.title}
+        </CardTitle>
       </CardHeader>
-      <CardContent className="p-4 pt-0 space-y-3">
+      <CardContent className="space-y-3 p-4 pt-0">
+        {view.customer && <div><p className="font-semibold">{view.customer}</p>{view.summary && <p className="text-sm text-muted-foreground">{view.summary}</p>}</div>}
         {editing ? (
-          <div className="space-y-2">
-            <label className="field-label" htmlFor={`payload-${action.id}`}>Edit values (JSON)</label>
-            <Textarea
-              id={`payload-${action.id}`}
-              data-testid={`input-action-payload-${action.id}`}
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              className="font-mono text-xs min-h-40"
-              spellCheck={false}
-            />
-            {!validation.ok && <p className="text-xs text-destructive" role="alert">{validation.error}</p>}
+          <div className="space-y-3">
+            {Object.entries(draft).filter(([key, value]) => FIELD_LABELS[key] && (typeof value === "string" || typeof value === "number")).map(([key, value]) => (
+              <label key={key} className="block space-y-1 text-xs font-medium">
+                <span>{FIELD_LABELS[key]}</span>
+                {typeof value === "number" ? (
+                  <Input type="number" step="any" value={Number.isFinite(value) ? value : ""} onChange={e => set(key, e.target.value === "" ? NaN : Number(e.target.value))} />
+                ) : <Textarea value={value as string} onChange={e => set(key, e.target.value)} rows={key === "projectDescription" || key === "notes" ? 4 : 2} />}
+              </label>
+            ))}
+            {lines.map((line, i) => (
+              <fieldset key={i} className="space-y-2 rounded-xl border p-3">
+                <legend className="px-1 text-xs font-medium">Item {i + 1}</legend>
+                <label className="block text-xs">Description<Input value={String(line.description ?? "")} onChange={e => setLine(i, "description", e.target.value)} /></label>
+                <div className="grid grid-cols-2 gap-2">
+                  <label className="text-xs">Quantity<Input type="number" step="any" value={Number.isFinite(Number(line.quantity)) ? String(line.quantity) : ""} onChange={e => setLine(i, "quantity", e.target.value === "" ? NaN : Number(e.target.value))} /></label>
+                  <label className="text-xs">Unit price (£)<Input type="number" step="any" value={Number.isFinite(Number(line.unitPrice)) ? String(line.unitPrice) : ""} onChange={e => setLine(i, "unitPrice", e.target.value === "" ? NaN : Number(e.target.value))} /></label>
+                </div>
+                <label className="block text-xs">Unit<Input value={String(line.unit ?? "")} onChange={e => setLine(i, "unit", e.target.value)} /></label>
+                <Button size="sm" variant="ghost" onClick={() => set("lineItems", lines.filter((_, index) => index !== i))}>Remove item</Button>
+              </fieldset>
+            ))}
+            {Array.isArray(draft.lineItems) && <Button size="sm" variant="outline" onClick={() => set("lineItems", [...lines, { description: "", quantity: 1, unitPrice: 0, unit: "item" }])}>Add item</Button>}
+            <p className="text-xs text-muted-foreground">To correct a measurement, change your captured note or use the Quote editor.</p>
           </div>
-        ) : (
-          <pre className="text-xs font-mono bg-muted rounded-md p-3 overflow-x-auto whitespace-pre-wrap break-words max-h-60" data-testid={`text-action-input-${action.id}`}>
-            {JSON.stringify(action.input, null, 2)}
-          </pre>
-        )}
-
-        {action.result && (
-          <div className="text-sm rounded-md border p-3 space-y-1">
-            <p className="whitespace-pre-wrap">{action.result.text}</p>
-            {href && (
-              <Link href={href} className="inline-flex items-center gap-1 text-primary font-semibold text-sm hover:underline" data-testid={`link-action-result-${action.id}`}>
-                Open <ExternalLink className="w-3.5 h-3.5" />
-              </Link>
-            )}
+        ) : pending ? (
+          <div className="space-y-3">
+            <dl className="space-y-2 text-sm">{rows.map(([label, value]) => <div key={label}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-words">{value}</dd></div>)}</dl>
+            {measurements.map((item, index) => <p key={index} className="text-sm">{String(item.label)}: {String(item.value)} {String(item.unit)}</p>)}
+            {proposedLines.map((line, index) => (
+              <div key={index} className="rounded-xl border p-3 text-sm">
+                <p>{String(line.description ?? "")}</p>
+                <p className="text-xs text-muted-foreground">{String(line.quantity ?? "")} {String(line.unit ?? "item")} × £{Number(line.unitPrice ?? 0).toFixed(2)}</p>
+              </div>
+            ))}
           </div>
+        ) : saved ? (
+          <>
+            {!view.customer && publicReply(action.result?.text) && <p className="whitespace-pre-wrap break-words text-sm">{publicReply(action.result?.text)}</p>}
+            {view.checks.map(text => <p key={text} className="flex items-center gap-2 text-sm"><Check className="h-3.5 w-3.5 shrink-0" />{text}</p>)}
+            {view.pricingRequired && <p className="flex items-center gap-2 text-sm text-muted-foreground"><AlertCircle className="h-4 w-4 shrink-0" />Pricing still required</p>}
+            {!view.customer && <dl className="space-y-2 text-sm">{[...rows, ...resultFields(action.result?.text)].map(([label, value], i) => <div key={`${label}-${i}`}><dt className="text-xs text-muted-foreground">{label}</dt><dd className="whitespace-pre-wrap break-words">{value}</dd></div>)}</dl>}
+          </>
+        ) : action.status === "failed" ? (
+          <p role="alert" className="text-sm text-destructive">{publicReply(action.result?.text) || "No changes were saved. Review your note and try again."}</p>
+        ) : null}
+        {saved && view.href && (
+          <Link href={view.href} onClick={onOpen} className="inline-flex items-center gap-1 text-sm font-semibold underline" data-testid={`link-action-result-${action.id}`}>
+            Open {view.kind === "Information" ? "record" : view.kind}<ExternalLink className="h-3.5 w-3.5" />
+          </Link>
         )}
-
         {pending && (
           <div className="flex flex-wrap gap-2">
-            <Button
-              size="sm"
-              disabled={busy || (editing && !validation.ok)}
-              onClick={() => onDecide("approve", editing && validation.ok ? validation.value : undefined)}
-              data-testid={`button-approve-${action.id}`}
-            >
-              <Check className="w-4 h-4 mr-1" /> {editing ? "Approve edited" : "Approve"}
-            </Button>
-            {editing ? (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(false); setDraft(JSON.stringify(action.input, null, 2)); }} data-testid={`button-discard-edit-${action.id}`}>
-                Discard edits
-              </Button>
-            ) : (
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(true)} data-testid={`button-edit-${action.id}`}>
-                <Pencil className="w-4 h-4 mr-1" /> Edit
-              </Button>
-            )}
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("cancel")} data-testid={`button-cancel-${action.id}`}>
-              <X className="w-4 h-4 mr-1" /> Cancel
-            </Button>
+            <Button size="sm" disabled={busy || (editing && invalid)} onClick={() => onDecide("approve", editing ? draft : undefined)} data-testid={`button-approve-${action.id}`}><Check className="mr-1 h-4 w-4" />{editing ? "Approve changes" : "Approve"}</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(!editing); setDraft(structuredClone(action.input)); }} data-testid={`button-edit-${action.id}`}><Pencil className="mr-1 h-4 w-4" />{editing ? "Discard edits" : "Edit"}</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("cancel")} data-testid={`button-cancel-${action.id}`}><X className="mr-1 h-4 w-4" />Cancel</Button>
           </div>
         )}
       </CardContent>

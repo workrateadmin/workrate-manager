@@ -18,6 +18,7 @@ import { useVoiceRecorder } from "./use-voice-recorder";
 import { ActionCard } from "./action-card";
 import { ModeSelector } from "./mode-selector";
 import { MODE_LABEL, MODE_PLACEHOLDER, type CaptureMode } from "./capture-modes";
+import { publicReply } from "./action-presentation";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
 type Op =
@@ -209,9 +210,13 @@ export function AskWorkRate() {
   const pending = session ? pendingActions(session.actions) : [];
   const decided = session ? session.actions.filter((a) => a.status !== "pending") : [];
   const lastReply = session ? [...session.messages].reverse().find((m) => m.role !== "user") : undefined;
+  const latestCompleted = decided.at(-1);
+  const resultShown = latestCompleted?.result?.text && lastReply?.content.includes(latestCompleted.result.text);
+  const reply = resultShown ? "" : publicReply(lastReply?.content);
   const recording = recorder.state === "recording";
   const capture = !!session?.capture;
   const hasText = !!composer.trim();
+  const confirmation = latestCompleted && (latestCompleted.status !== "succeeded" || (!hasText && recorder.state === "idle" && busy !== "message")) ? latestCompleted : undefined;
 
   let status: { text: string; tone: "muted" | "destructive"; testId: string } | null = null;
   if (recording) status = { text: capture ? "Recording. Tap the mic to stop and save this clip to your draft." : "Listening. Tap the mic to stop and transcribe.", tone: "destructive", testId: "status-recording" };
@@ -379,15 +384,16 @@ export function AskWorkRate() {
                 )}
                 {recorder.error && <p className="text-xs text-destructive" role="alert" data-testid="text-mic-error">{recorder.error}</p>}
                 {busy === "message" && <Skeleton className="h-10 w-2/3 rounded-xl" />}
-                {lastReply && busy !== "message" && (
-                  <p className="whitespace-pre-wrap break-words rounded-xl bg-muted p-3 text-xs text-muted-foreground" data-testid="text-assistant-reply">{lastReply.content}</p>
+                {reply && busy !== "message" && (
+                  <p className="whitespace-pre-wrap break-words rounded-xl bg-muted p-3 text-xs text-muted-foreground" data-testid="text-assistant-reply">{reply}</p>
                 )}
+                {confirmation && <ActionCard action={confirmation} history={session?.actions} busy onDecide={() => undefined} onOpen={() => setOpen(false)} />}
 
                 <Collapsible open={actionsOpen} onOpenChange={setActionsOpen}>
                   <div className="flex items-center justify-between">
                     <CollapsibleTrigger asChild>
                       <Button variant="ghost" size="sm" className="-ml-2 gap-1" data-testid="button-toggle-actions">
-                        <span className="field-label">Actions{pending.length > 0 ? ` (${pending.length} waiting for approval)` : ""}</span>
+                        <span className="field-label">Review and activity{pending.length > 0 ? ` (${pending.length} to review)` : ""}</span>
                         <ChevronDown className={cn("h-4 w-4 transition-transform", actionsOpen && "rotate-180")} />
                       </Button>
                     </CollapsibleTrigger>
@@ -416,10 +422,10 @@ export function AskWorkRate() {
                       </CardContent>
                     </Card>
                     {pending.map((a) => (
-                      <ActionCard key={a.id} action={a} busy={busy !== null} onDecide={(decision, input) => void run({ kind: "decide", actionId: a.id, decision, input })} />
+                      <ActionCard key={a.id} action={a} history={session?.actions} busy={busy !== null} onDecide={(decision, input) => void run({ kind: "decide", actionId: a.id, decision, input })} onOpen={() => setOpen(false)} />
                     ))}
                     {decided.length > 0 && <p className="field-label pt-2">Completed actions</p>}
-                    {decided.map((a) => <ActionCard key={a.id} action={a} busy onDecide={() => undefined} />)}
+                    {decided.filter(a => a.id !== confirmation?.id).map((a) => <ActionCard key={a.id} action={a} history={session?.actions} busy onDecide={() => undefined} onOpen={() => setOpen(false)} />)}
                   </CollapsibleContent>
                 </Collapsible>
               </>

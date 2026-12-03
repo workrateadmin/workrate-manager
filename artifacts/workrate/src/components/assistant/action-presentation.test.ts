@@ -1,0 +1,53 @@
+import { beforeEach, describe, it, expect, vi } from "vitest";
+import * as React from "react";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { Router } from "wouter";
+import type { AssistantAction } from "@/lib/assistant-api";
+import { ActionCard } from "./action-card";
+import { actionPresentation, publicReply } from "./action-presentation";
+const quote: AssistantAction = {
+  id: "internal-action-secret", tool: "create_draft_quote", status: "succeeded", title: "create_draft_quote succeeded",
+  input: { customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates, 2.6 metres wide and 1.8 metres high. Frameless and brace style. Painted white.", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }] },
+  result: { text: 'Saved.\n\n{"internal":"do not display"}', href: "/quotes/manual/123" },
+};
+beforeEach(() => vi.stubGlobal("React", React));
+function html(action: AssistantAction) {
+  return renderToStaticMarkup(createElement(Router, { ssrPath: "/" }, createElement(ActionCard, { action, busy: false, onDecide: () => undefined })));
+}
+describe("customer-facing confirmations", () => {
+  it("shows a useful saved quote summary, not execution output", () => {
+    const output = html(quote);
+    for (const text of ["Draft quote saved", "James Clark", "Gates", "Watford", "Measurements captured", "Specification captured", "Pricing still required", "Open Quote"]) expect(output).toContain(text);
+    expect(output).not.toContain("create_draft_quote");
+    expect(output).not.toContain("succeeded");
+    expect(output).not.toContain("do not display");
+    expect(output).not.toContain("<pre");
+    expect(output).not.toContain("Edit values");
+  });
+  it("uses the same clean cards for enquiries and invoices", () => {
+    for (const tool of ["create_enquiry", "read_unpaid_invoices"]) {
+      const output = html({ ...quote, tool, result: { text: 'Found records.\n\n[{"invoiceNumber":"INV-2026-1","total":"900.00","ownerUserId":"private-owner"}]', href: tool.includes("invoice") ? "/invoices" : "/enquiries/2" } });
+      expect(output).not.toContain(tool);
+      expect(output).not.toContain("succeeded");
+      expect(output).not.toContain("private-owner");
+      expect(output).not.toContain("<pre");
+    }
+  });
+  it("does not show technical model replies and preserves safe clarifications", () => {
+    expect(publicReply('create_draft_quote succeeded {"id":1}')).toBe("");
+    expect(publicReply("What finish would you like?")).toBe("What finish would you like?");
+  });
+  it("uses friendly error wording without changing the action status", () => {
+    expect(actionPresentation({ ...quote, status: "failed" }).title).toBe("Not saved");
+  });
+  it("keeps proposals awaiting explicit approval with human-readable item values", () => {
+    const output = html({ ...quote, status: "pending", input: { ...quote.input, lineItems: [{ description: "Garage gates", quantity: 2, unitPrice: 450, unit: "item" }] } });
+    expect(output).toContain("Approve");
+    expect(output).toContain("Garage gates");
+    expect(output).toContain("450.00");
+    expect(output).not.toContain("unitPrice");
+    expect(output).not.toContain("create_draft_quote");
+    expect(output).not.toContain("<pre");
+  });
+});

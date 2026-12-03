@@ -285,6 +285,45 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(cancelled.body.actions.at(-1).status, "cancelled");
       assert.ok(!(await pool.query("select notes from jobs where id=$1", [jobId])).rows[0].notes.includes("A proposed note"));
     });
+    await t.test("saved quote preserves the entire capture even when model dimension/specification fields are omitted", async () => {
+      const fresh = (await request("/sessions", "POST", { requestId: randomUUID() })).body;
+      const source = "James Clark, Watford. Pair of garage gates. Width: 2.6 metres. Height: 1.8 metres. Frameless and brace style. Painted white. Material: timber. Hardware: black hinges. Access: side passage. Customer prefers a morning visit. Labour estimate: two days, materials estimate £400. Email james@example.test, Phone: 07700 900123";
+      plannedTurns.push({ reply: "Ready to save.", tool: "create_draft_quote", input: { ...quoteInput, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates", lineItems: [{ description: "Garage gates, width 2.6 metres", quantity: 1, unitPrice: 0 }] } });
+      const proposal = await request(`/sessions/${fresh.id}/messages`, "POST", { requestId: randomUUID(), text: source, context: { type: "page" } });
+      assert.equal(proposal.status, 200, JSON.stringify(proposal.body));
+      const action = proposal.body.actions.at(-1);
+      const saved = await request(`/sessions/${fresh.id}/actions/${action.id}`, "POST", { decision: "approve" });
+      assert.equal(saved.body.actions.at(-1).status, "succeeded");
+      const savedId = Number(saved.body.actions.at(-1).result.href.split("/").at(-1));
+      const row = (await pool.query("select * from quotes where id=$1", [savedId])).rows[0];
+      for (const detail of ["James Clark", "Watford", "2.6 metres", "1.8 metres", "Frameless and brace style", "Painted white", "timber", "black hinges", "side passage", "morning visit", "two days", "£400"]) {
+        assert.ok(row.project_description.includes(detail), `Missing captured detail: ${detail}`);
+      }
+      assert.equal(row.enquiry_id, null);
+      assert.ok(row.customer_details.includes("james@example.test")); assert.ok(row.customer_details.includes("07700 900123"));
+      assert.equal(row.total_with_vat, "0.00", "Unpriced draft must never invent a price");
+      const details = JSON.parse(row.branding_snapshot).manualQuoteDetails;
+      assert.equal(details.location, "Watford"); assert.equal(details.projectType, "Gates");
+      assert.equal(details.assistantMeasurements.find((m: any) => m.label === "Width").value, 2.6);
+      // A correction that omits the model's measurements array still amends the same quote.
+      plannedTurns.push({ reply: "Width corrected.", tool: "update_draft_quote", input: { id: savedId } });
+      const correction = await request(`/sessions/${fresh.id}/messages`, "POST", { requestId: randomUUID(), text: "Actually width: 3.1 metres", context: { type: "quote", id: savedId } });
+      const amended = await request(`/sessions/${fresh.id}/actions/${correction.body.actions.at(-1).id}`, "POST", { decision: "approve" });
+      assert.equal(amended.body.actions.at(-1).status, "succeeded");
+      const updated = (await pool.query("select * from quotes where id=$1", [savedId])).rows[0];
+      assert.ok(updated.project_description.includes("3.1 m")); assert.ok(!updated.project_description.includes("2.6"));
+      assert.ok(!updated.project_description.includes("Actually width"), "A dimension correction must not append repeated correction blocks");
+      assert.ok(!updated.line_items.includes("2.6")); assert.ok(updated.line_items.includes("3.1 m"));
+      for (const retained of ["1.8 metres", "Painted white", "black hinges", "side passage", "two days"]) assert.ok(updated.project_description.includes(retained));
+      assert.ok(updated.notes.includes("3.1 m")); assert.ok(updated.notes.includes("1.8 m"));
+      const reopened = await db.transaction(tx => executeTool(tx, "owner-a", "read_quote", { id: savedId }));
+      assert.equal((reopened.data as any).projectDescription, updated.project_description);
+      // Existing editor fields remain normal editable fields; no special capture-only record type.
+      await db.transaction(tx => executeTool(tx, "owner-a", "update_draft_quote", { id: savedId, projectDescription: updated.project_description.replace("Painted white", "Painted black") }));
+      const edited = (await pool.query("select project_description from quotes where id=$1", [savedId])).rows[0];
+      assert.ok(edited.project_description.includes("Painted black")); assert.ok(!edited.project_description.includes("Painted white"));
+      await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "read_quote", { id: savedId })), /not found/);
+    });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");
       const before = calls.plan;
