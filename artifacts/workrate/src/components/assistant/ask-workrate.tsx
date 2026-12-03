@@ -2,19 +2,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useUser } from "@clerk/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Sparkles, Mic, Square, Send, Plus, History, ArrowLeft, RotateCw, FileText, Loader2 } from "lucide-react";
-import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet";
+import { Sparkles, Mic, Plus, History, ArrowLeft, RotateCw, ChevronDown, Pencil, X } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent } from "@/components/ui/card";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { assistantApi, assistantPageContext, type AssistantContext, type AssistantSession } from "@/lib/assistant-api";
 import { createEpoch, isAssistantRoute, transcriptRoute, describeAssistantError, newRequestId, pendingActions, type FriendlyError } from "./assistant-state";
 import { useVoiceRecorder } from "./use-voice-recorder";
 import { ActionCard } from "./action-card";
+import { ModeSelector } from "./mode-selector";
+import { MODE_LABEL, MODE_PLACEHOLDER, type CaptureMode } from "./capture-modes";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
 type Op =
@@ -38,17 +41,20 @@ export function AskWorkRate() {
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"chat" | "sessions">("chat");
+  const [view, setView] = useState<"chat" | "review" | "sessions">("chat");
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [session, setSession] = useState<AssistantSession | null>(null);
   const [composer, setComposer] = useState("");
   const [busy, setBusy] = useState<Op["kind"] | null>(null);
   const [error, setError] = useState<{ info: FriendlyError; op: Op } | null>(null);
+  // Presentation-only state: never sent to the API.
+  const [mode, setMode] = useState<CaptureMode>("quotes");
+  const [transcriptOpen, setTranscriptOpen] = useState(true);
+  const [actionsOpen, setActionsOpen] = useState(false);
 
   const epochRef = useRef(createEpoch());
   const createReqRef = useRef<string | null>(null);
   const messageReqRef = useRef<{ text: string; id: string } | null>(null);
-  const bottomRef = useRef<HTMLDivElement>(null);
 
   const context = useMemo(() => assistantPageContext(location), [location]);
 
@@ -147,6 +153,7 @@ export function AskWorkRate() {
           if (route === "composer") {
             const t = text.trim();
             setComposer((c) => (c.trim() ? `${c.trimEnd()} ${t}` : t));
+            setTranscriptOpen(true);
           } else if (route === "autosave") {
             // Capture on: save this clip to the draft now. Same requestId so a retry cannot duplicate.
             // Composer text is left untouched; proposals still wait for approval.
@@ -173,15 +180,14 @@ export function AskWorkRate() {
 
   useEffect(() => { if (!open) abortRecRef.current(); }, [open]);
 
-  // Mounted once across routes; leaving the authenticated app closes the drawer and releases the mic.
+  // Mounted once across routes; leaving the authenticated app closes the panel and releases the mic.
   const allowed = isAssistantRoute(location);
   useEffect(() => {
     if (!allowed) { abortRecRef.current(); setOpen(false); }
   }, [allowed]);
 
-  useEffect(() => { bottomRef.current?.scrollIntoView({ block: "end" }); }, [session?.messages.length, session?.actions.length]);
-
-  const send = () => {
+  // Original send handler, relabelled Save in the UI.
+  const save = () => {
     const text = composer.trim();
     if (!text || busy) return;
     // Reuse the same requestId while the text is unchanged so retries never duplicate.
@@ -202,88 +208,97 @@ export function AskWorkRate() {
 
   const pending = session ? pendingActions(session.actions) : [];
   const decided = session ? session.actions.filter((a) => a.status !== "pending") : [];
-  const contextLabel = context.type === "page" ? (context.page ?? "/") : `${context.type} #${context.id}`;
+  const lastReply = session ? [...session.messages].reverse().find((m) => m.role !== "user") : undefined;
+  const recording = recorder.state === "recording";
+  const capture = !!session?.capture;
+  const hasText = !!composer.trim();
+
+  let status: { text: string; tone: "muted" | "destructive"; testId: string } | null = null;
+  if (recording) status = { text: capture ? "Recording. Tap the mic to stop and save this clip to your draft." : "Listening. Tap the mic to stop and transcribe.", tone: "destructive", testId: "status-recording" };
+  else if (recorder.state === "starting") status = { text: "Waiting for microphone access.", tone: "muted", testId: "status-mic-starting" };
+  else if (busy === "transcribe") status = { text: capture ? "Transcribing and saving to your draft." : "Transcribing. Review the text before saving.", tone: "muted", testId: "status-transcribing" };
+  else if (busy === "message") status = { text: "Saving.", tone: "muted", testId: "status-saving" };
 
   if (!userId || !allowed) return null;
 
+  const iconBtn = "h-10 w-10 rounded-full";
+
   return (
     <>
-      <Button
-        onClick={() => setOpen(true)}
-        className="fixed bottom-4 right-4 z-40 shadow-lg rounded-full gap-2"
-        data-testid="button-open-assistant"
-      >
+      <Button onClick={() => setOpen(true)} className="fixed bottom-4 right-4 z-40 shadow-lg rounded-full gap-2" data-testid="button-open-assistant">
         <Sparkles className="w-4 h-4" /> Ask WorkRate
       </Button>
 
-      <Sheet open={open} onOpenChange={setOpen}>
-        <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col gap-0" data-testid="panel-assistant">
-          <SheetHeader className="px-4 py-3 border-b text-left space-y-1 pr-12">
-            <SheetTitle className="flex items-center gap-2 text-base">
-              <Sparkles className="w-4 h-4 text-primary" /> Ask WorkRate
-            </SheetTitle>
-            <SheetDescription className="text-xs">
-              Context: <span className="font-mono" data-testid="text-assistant-context">{contextLabel}</span>.{" "}
-              {session?.capture
-                ? "Draft capture is on: notes save to a draft quote automatically. Everything else waits for your approval."
-                : "Nothing changes until you approve it, unless you turn on draft capture."}
-            </SheetDescription>
-            <div className="flex gap-2 pt-1">
-              <Button size="sm" variant={view === "sessions" ? "secondary" : "outline"} disabled={busy !== null} onClick={() => { setView(view === "sessions" ? "chat" : "sessions"); if (view === "chat") void run({ kind: "list" }); }} data-testid="button-assistant-sessions">
-                {view === "sessions" ? <ArrowLeft className="w-4 h-4 mr-1" /> : <History className="w-4 h-4 mr-1" />}
-                {view === "sessions" ? "Back" : "Conversations"}
-              </Button>
-              <Button size="sm" variant="outline" onClick={startNew} disabled={busy !== null} data-testid="button-assistant-new">
-                <Plus className="w-4 h-4 mr-1" /> New
-              </Button>
-              {session && view === "chat" && (
-                <Button size="sm" variant="ghost" onClick={() => void run({ kind: "load", id: session.id })} disabled={busy !== null} data-testid="button-assistant-reload" title="Reload this conversation from WorkRate">
-                  <RotateCw className="w-4 h-4 mr-1" /> Reload
-                </Button>
-              )}
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent
+          className="flex h-[100dvh] max-h-[100dvh] w-full max-w-none flex-col gap-0 overflow-hidden rounded-none border-0 bg-background p-0 sm:h-[85dvh] sm:max-h-[85dvh] sm:max-w-lg sm:rounded-2xl sm:border [&>button.absolute]:hidden"
+          data-testid="panel-assistant"
+        >
+          <header className="flex items-start gap-3 px-4 pb-3 pt-[max(1rem,env(safe-area-inset-top))]">
+            <span className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary/15">
+              <Sparkles className="h-4 w-4 text-foreground" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <DialogTitle className="text-base font-bold">Ask WorkRate</DialogTitle>
+              <DialogDescription className="text-xs text-muted-foreground">
+                {capture
+                  ? "Draft capture is on: notes save to a draft quote automatically. Everything else waits for your approval."
+                  : "Nothing changes until you approve it, unless you turn on draft capture."}
+              </DialogDescription>
             </div>
-          </SheetHeader>
+            <div className="flex shrink-0 items-center">
+              <Button size="icon" variant="ghost" className={iconBtn} disabled={busy !== null} aria-label={view === "sessions" ? "Back" : "Conversations"}
+                onClick={() => { if (view === "sessions") setView("chat"); else { setView("sessions"); void run({ kind: "list" }); } }} data-testid="button-assistant-sessions">
+                {view === "sessions" ? <ArrowLeft className="h-4 w-4" /> : <History className="h-4 w-4" />}
+              </Button>
+              <Button size="icon" variant="ghost" className={cn(iconBtn, "hidden min-[360px]:inline-flex")} onClick={startNew} disabled={busy !== null} aria-label="New conversation" data-testid="button-assistant-new">
+                <Plus className="h-4 w-4" />
+              </Button>
+              <Button size="icon" variant="ghost" className={iconBtn} onClick={() => setOpen(false)} aria-label="Close" data-testid="button-close-assistant">
+                <X className="h-4 w-4" />
+              </Button>
+            </div>
+          </header>
 
-          <div className="flex-1 overflow-y-auto px-4 py-4 space-y-4">
+          <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4">
             {error && (
-              <Alert variant="destructive" data-testid="alert-assistant-error">
-                <AlertTitle>{error.info.title}</AlertTitle>
-                <AlertDescription className="space-y-2">
-                  <p>{error.info.detail}</p>
-                  {error.info.reference && <p className="text-xs font-mono">Reference: {error.info.reference}</p>}
+              <Card className="border-destructive/30" role="alert" data-testid="alert-assistant-error">
+                <CardContent className="space-y-2 p-3">
+                  <p className="text-sm font-semibold">{error.info.title}</p>
+                  <p className="text-xs text-muted-foreground">{error.info.detail}</p>
+                  {error.info.reference && <p className="font-mono text-xs text-muted-foreground">Reference: {error.info.reference}</p>}
                   <div className="flex gap-2">
                     {error.info.retryable && (
                       <Button size="sm" variant="outline" onClick={() => void run(error.op)} disabled={busy !== null} data-testid="button-assistant-retry">
-                        <RotateCw className="w-4 h-4 mr-1" /> Retry
+                        <RotateCw className="mr-1 h-4 w-4" /> Retry
                       </Button>
                     )}
                     <Button size="sm" variant="ghost" onClick={() => setError(null)} data-testid="button-assistant-dismiss-error">Dismiss</Button>
                   </div>
-                </AlertDescription>
-              </Alert>
+                </CardContent>
+              </Card>
             )}
 
             {view === "sessions" ? (
               <div className="space-y-2" data-testid="list-assistant-sessions">
+                <div className="flex items-center justify-between">
+                  <p className="field-label">Conversations</p>
+                  <Button size="sm" variant="outline" onClick={startNew} disabled={busy !== null} data-testid="button-assistant-new-list"><Plus className="mr-1 h-4 w-4" /> New</Button>
+                </div>
                 {sessions === null || busy === "list" ? (
-                  [0, 1, 2].map((i) => <Skeleton key={i} className="h-14 w-full" />)
+                  [0, 1, 2].map((i) => <Skeleton key={i} className="h-14 w-full rounded-xl" />)
                 ) : sessions.length === 0 ? (
-                  <Card><CardContent className="p-6 text-center space-y-2">
-                    <History className="w-6 h-6 mx-auto text-muted-foreground" />
+                  <Card className="rounded-2xl"><CardContent className="space-y-2 p-6 text-center">
+                    <History className="mx-auto h-6 w-6 text-muted-foreground" />
                     <p className="text-sm font-semibold">No conversations yet</p>
-                    <p className="text-xs text-muted-foreground">Start one to ask about jobs, quotes or invoices.</p>
-                    <Button size="sm" onClick={startNew} data-testid="button-assistant-new-empty"><Plus className="w-4 h-4 mr-1" /> New conversation</Button>
+                    <p className="text-xs text-muted-foreground">Capture a note to start one.</p>
+                    <Button size="sm" onClick={startNew} data-testid="button-assistant-new-empty"><Plus className="mr-1 h-4 w-4" /> New conversation</Button>
                   </CardContent></Card>
                 ) : (
                   sessions.map((s) => (
-                    <button
-                      key={s.id}
-                      onClick={() => void run({ kind: "load", id: s.id })}
-                      disabled={busy !== null}
-                      className="w-full text-left rounded-lg border bg-card p-3 hover:bg-accent transition-colors"
-                      data-testid={`button-session-${s.id}`}
-                    >
-                      <p className="text-sm font-semibold truncate">{s.title || "Untitled conversation"}</p>
+                    <button key={s.id} onClick={() => void run({ kind: "load", id: s.id })} disabled={busy !== null}
+                      className="w-full rounded-xl border bg-card p-3 text-left transition-colors hover:bg-accent" data-testid={`button-session-${s.id}`}>
+                      <p className="truncate text-sm font-semibold">{s.title || "Untitled conversation"}</p>
                       <p className="text-xs text-muted-foreground">{formatWhen(s.updatedAt)}</p>
                       {session?.id === s.id && <Badge variant="secondary" className="mt-1">Open</Badge>}
                     </button>
@@ -291,107 +306,153 @@ export function AskWorkRate() {
                 )}
               </div>
             ) : busy === "load" || busy === "create" ? (
-              <div className="space-y-3">
-                <Skeleton className="h-12 w-3/4" /><Skeleton className="h-16 w-5/6 ml-auto" /><Skeleton className="h-12 w-2/3" />
+              <div className="space-y-3 pt-8">
+                <Skeleton className="mx-auto h-32 w-32 rounded-full" /><Skeleton className="h-24 w-full rounded-2xl" />
               </div>
             ) : (
               <>
-                <Card>
-                  <CardContent className="p-3 space-y-2">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-sm font-semibold">Draft capture</p>
-                        <p className="text-xs text-muted-foreground">Off by default. When on, each voice clip is transcribed and saved to your draft quote as soon as you press stop, and typed messages also update the draft. Only drafts autosave; anything else the assistant proposes still needs your approval. When off, transcripts appear in the box below and are only sent when you press Send.</p>
-                      </div>
-                      <Switch
-                        checked={!!session?.capture}
-                        disabled={busy !== null}
-                        onCheckedChange={toggleCapture}
-                        aria-label="Draft capture"
-                        data-testid="switch-draft-capture"
-                      />
-                    </div>
-                    {session?.capture && <Badge data-testid="status-capture-on">Capturing to draft</Badge>}
-                    {session?.activeQuoteId != null && (
-                      <Link href={`/quotes/manual/${session.activeQuoteId}`} className="inline-flex items-center gap-1 text-sm font-semibold text-primary hover:underline" data-testid="link-active-draft">
-                        <FileText className="w-4 h-4" /> Open active draft quote #{session.activeQuoteId}
-                      </Link>
-                    )}
-                  </CardContent>
-                </Card>
-
-                {!session || session.messages.length === 0 ? (
-                  <div className="text-center py-8 space-y-2" data-testid="empty-assistant">
-                    <Sparkles className="w-6 h-6 mx-auto text-muted-foreground" />
-                    <p className="text-sm font-semibold">How can WorkRate help?</p>
-                    <p className="text-xs text-muted-foreground max-w-xs mx-auto">Type or record a note, for example what you measured on site. You review every change before it is made.</p>
-                  </div>
-                ) : (
-                  <div className="space-y-3" data-testid="list-assistant-messages">
-                    {session.messages.map((m) => (
-                      <div key={m.id} className={m.role === "user" ? "flex justify-end" : "flex justify-start"}>
-                        <div
-                          className={m.role === "user" ? "max-w-[85%] rounded-lg px-3 py-2 text-sm bg-primary text-primary-foreground whitespace-pre-wrap break-words" : "max-w-[85%] rounded-lg px-3 py-2 text-sm bg-muted whitespace-pre-wrap break-words"}
-                          data-testid={`text-message-${m.id}`}
-                        >
-                          {m.content}
+                {view === "chat" ? (
+                  <>
+                    <div className="flex flex-col items-center gap-3 py-6" data-testid="visual-listening">
+                      <div className="relative flex h-32 w-32 items-center justify-center">
+                        <span className={cn("absolute inset-0 rounded-full bg-primary/15 transition-transform duration-700", recording ? "scale-110 animate-pulse" : "scale-90")} />
+                        <span className={cn("absolute inset-4 rounded-full bg-primary/25 transition-transform duration-500", recording ? "scale-105" : "scale-95")} />
+                        <div className="relative flex h-14 items-end gap-1" aria-hidden>
+                          {[3, 6, 9, 6, 3].map((h, i) => (
+                            <span key={i} className={cn("w-1.5 rounded-full bg-foreground/70", recording && "animate-pulse")} style={{ height: `${h * 4}px`, animationDelay: `${i * 120}ms` }} />
+                          ))}
                         </div>
                       </div>
-                    ))}
+                      <p className="text-xs text-muted-foreground">{recording ? "Listening" : "Tap the mic to start"}</p>
+                    </div>
+
+                    <Collapsible open={transcriptOpen} onOpenChange={setTranscriptOpen}>
+                      <div className="flex items-center justify-between">
+                        <CollapsibleTrigger asChild>
+                          <Button variant="ghost" size="sm" className="-ml-2 gap-1" data-testid="button-toggle-transcript">
+                            <span className="field-label">Live transcript</span>
+                            <ChevronDown className={cn("h-4 w-4 transition-transform", transcriptOpen && "rotate-180")} />
+                          </Button>
+                        </CollapsibleTrigger>
+                        <Button variant="ghost" size="sm" onClick={() => setView("review")} data-testid="button-open-review">
+                          <Pencil className="mr-1 h-4 w-4" /> {hasText ? "Edit" : "Type"}
+                        </Button>
+                      </div>
+                      <CollapsibleContent>
+                        <Card className="mt-2 rounded-2xl">
+                          <CardContent className="p-4">
+                            {hasText ? (
+                              <p className="whitespace-pre-wrap break-words text-sm leading-relaxed" data-testid="text-transcript">{composer}</p>
+                            ) : (
+                              <p className="text-sm text-muted-foreground" data-testid="empty-transcript">
+                                {capture ? "Draft capture is on: each clip saves to your draft quote when you stop recording." : "Your words appear here after each recording. You can edit them before saving."}
+                              </p>
+                            )}
+                          </CardContent>
+                        </Card>
+                      </CollapsibleContent>
+                    </Collapsible>
+                  </>
+                ) : (
+                  <div className="space-y-2 pt-2">
+                    <div className="flex items-center justify-between">
+                      <h2 className="text-lg font-bold">Review and edit · {MODE_LABEL[mode]}</h2>
+                      <Button variant="ghost" size="sm" onClick={() => setView("chat")} data-testid="button-back-capture"><ArrowLeft className="mr-1 h-4 w-4" /> Capture</Button>
+                    </div>
+                    <Textarea
+                      value={composer}
+                      onChange={(e) => setComposer(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); } }}
+                      placeholder={MODE_PLACEHOLDER[mode]}
+                      aria-label="Note"
+                      className="min-h-56 resize-none rounded-2xl bg-card p-4 text-base leading-relaxed"
+                      data-testid="input-assistant-message"
+                    />
                   </div>
                 )}
 
-                {pending.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="field-label">Waiting for your approval ({pending.length})</p>
+                {status && (
+                  <p role="status" aria-live="polite" data-testid={status.testId}
+                    className={cn("text-sm", status.tone === "destructive" ? "text-destructive" : "text-muted-foreground")}>
+                    {status.text}
+                  </p>
+                )}
+                {recorder.error && <p className="text-xs text-destructive" role="alert" data-testid="text-mic-error">{recorder.error}</p>}
+                {busy === "message" && <Skeleton className="h-10 w-2/3 rounded-xl" />}
+                {lastReply && busy !== "message" && (
+                  <p className="whitespace-pre-wrap break-words rounded-xl bg-muted p-3 text-xs text-muted-foreground" data-testid="text-assistant-reply">{lastReply.content}</p>
+                )}
+
+                <Collapsible open={actionsOpen} onOpenChange={setActionsOpen}>
+                  <div className="flex items-center justify-between">
+                    <CollapsibleTrigger asChild>
+                      <Button variant="ghost" size="sm" className="-ml-2 gap-1" data-testid="button-toggle-actions">
+                        <span className="field-label">Actions{pending.length > 0 ? ` (${pending.length} waiting for approval)` : ""}</span>
+                        <ChevronDown className={cn("h-4 w-4 transition-transform", actionsOpen && "rotate-180")} />
+                      </Button>
+                    </CollapsibleTrigger>
+                    {session && (
+                      <Button size="icon" variant="ghost" className={iconBtn} onClick={() => void run({ kind: "load", id: session.id })} disabled={busy !== null} aria-label="Reload conversation" data-testid="button-assistant-reload">
+                        <RotateCw className="h-4 w-4" />
+                      </Button>
+                    )}
+                  </div>
+                  <CollapsibleContent className="space-y-2 pt-2">
+                    <Card className="rounded-2xl">
+                      <CardContent className="space-y-2 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold">Draft capture</p>
+                            <p className="text-xs text-muted-foreground">Off by default. When on, each voice clip is transcribed and saved to your draft quote as soon as you press stop, and typed notes also update the draft. Only drafts autosave; anything else still needs your approval. When off, transcripts stay in the note until you press Save.</p>
+                          </div>
+                          <Switch checked={capture} disabled={busy !== null} onCheckedChange={toggleCapture} aria-label="Draft capture" data-testid="switch-draft-capture" />
+                        </div>
+                        {capture && <Badge data-testid="status-capture-on">Capturing to draft</Badge>}
+                        {session?.activeQuoteId != null && (
+                          <Link href={`/quotes/manual/${session.activeQuoteId}`} className="inline-flex items-center gap-1 text-sm font-semibold underline" data-testid="link-active-draft">
+                            Open active draft quote #{session.activeQuoteId}
+                          </Link>
+                        )}
+                      </CardContent>
+                    </Card>
                     {pending.map((a) => (
                       <ActionCard key={a.id} action={a} busy={busy !== null} onDecide={(decision, input) => void run({ kind: "decide", actionId: a.id, decision, input })} />
                     ))}
-                  </div>
-                )}
-                {decided.length > 0 && (
-                  <div className="space-y-2">
-                    <p className="field-label">Completed actions</p>
+                    {decided.length > 0 && <p className="field-label pt-2">Completed actions</p>}
                     {decided.map((a) => <ActionCard key={a.id} action={a} busy onDecide={() => undefined} />)}
-                  </div>
-                )}
-                {busy === "message" && <Skeleton className="h-10 w-2/3" />}
-                <div ref={bottomRef} />
+                  </CollapsibleContent>
+                </Collapsible>
               </>
             )}
           </div>
 
-          {view === "chat" && (
-            <div className="border-t p-3 space-y-2">
-              {recorder.error && <p className="text-xs text-destructive" role="alert" data-testid="text-mic-error">{recorder.error}</p>}
-              {recorder.state === "recording" && <p className="text-xs font-semibold text-destructive" data-testid="status-recording">{session?.capture ? "Recording. Press stop to save this clip to your draft." : "Recording. Press stop to transcribe."}</p>}
-              {busy === "transcribe" && <p className="text-xs text-muted-foreground flex items-center gap-1"><Loader2 className="w-3 h-3 animate-spin" /> {session?.capture ? "Transcribing and saving to your draft." : "Transcribing. Review the text before sending."}</p>}
-              <Textarea
-                value={composer}
-                onChange={(e) => setComposer(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }}
-                placeholder="Ask about this job, or describe work for a draft quote"
-                className="min-h-20 resize-none"
-                data-testid="input-assistant-message"
-              />
-              <div className="flex items-center justify-between gap-2">
-                {recorder.state === "recording" ? (
-                  <Button variant="destructive" size="sm" onClick={recorder.stop} data-testid="button-stop-recording">
-                    <Square className="w-4 h-4 mr-1" /> Stop
-                  </Button>
-                ) : (
-                  <Button variant="outline" size="sm" onClick={() => void recorder.start()} disabled={busy !== null || recorder.state === "starting"} data-testid="button-start-recording">
-                    <Mic className="w-4 h-4 mr-1" /> {recorder.state === "starting" ? "Waiting for microphone" : composer.trim() ? "Record more" : "Record"}
-                  </Button>
-                )}
-                <Button size="sm" onClick={send} disabled={!composer.trim() || busy !== null || recorder.state !== "idle"} data-testid="button-send-message">
-                  <Send className="w-4 h-4 mr-1" /> Send
-                </Button>
-              </div>
-            </div>
+          {view !== "sessions" && (
+            <footer className="flex items-center gap-1.5 border-t bg-card px-2 pt-3 min-[361px]:gap-2 min-[361px]:px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+              <Button
+                size="icon"
+                variant={recording ? "destructive" : "outline"}
+                className="h-11 w-11 shrink-0 rounded-full min-[361px]:h-12 min-[361px]:w-12"
+                onClick={() => { if (recording) recorder.stop(); else void recorder.start(); }}
+                disabled={!recording && (busy !== null || recorder.state === "starting")}
+                aria-label={recording ? "Stop recording" : "Start recording"}
+                aria-pressed={recording}
+                data-testid={recording ? "button-stop-recording" : "button-start-recording"}
+              >
+                <Mic className="h-5 w-5" />
+              </Button>
+              <ModeSelector mode={mode} onChange={setMode} disabled={busy !== null} />
+              <Button
+                className="h-11 shrink-0 rounded-full px-3 min-[361px]:h-12 min-[361px]:px-4"
+                onClick={save}
+                disabled={!hasText || busy !== null || recorder.state !== "idle"}
+                data-testid="button-send-message"
+              >
+                Save
+              </Button>
+            </footer>
           )}
-        </SheetContent>
-      </Sheet>
+        </DialogContent>
+      </Dialog>
     </>
   );
 }
