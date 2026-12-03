@@ -65,10 +65,32 @@ export function quoteCaptureDescription(description: string | null | undefined, 
   if (base && dimensionsOnly(captured)) return base;
   const value = !captured || base.includes(captured) ? base : [base, `Captured job details:\n${captured}`].filter(Boolean).join("\n\n");
   if (value.length > 12000) throw new AssistantError("These job details are too long for one quote. Shorten the note or use the Quote editor; nothing has been discarded.");
-  return value;
+  const described = withCapturedMeasurements(value, current);
+  if (described.length > 12000) throw new AssistantError("These job details are too long for one quote. Shorten the note or use the Quote editor; nothing has been discarded.");
+  return described;
 }
 
 export function quoteMeasurements(previous: Measurement[], proposed: Measurement[], source: string): Measurement[] {
   // Explicit dimensions in the latest capture win over an older value selected by a model.
   return mergeMeasurements(previous, [...proposed, ...capturedMeasurements(source)], source);
+}
+
+function measurementSummary(measurements: Measurement[]) {
+  const suffix: Record<string, string> = { width: "wide", height: "high", length: "long", depth: "deep" };
+  const ordered = [...measurements].sort((a, b) => {
+    const rank = (label: string) => {
+      const value = ["width", "height", "length", "depth"].indexOf(label.toLowerCase());
+      return value < 0 ? 4 : value;
+    };
+    return rank(a.label) - rank(b.label);
+  });
+  if (!ordered.length) return "";
+  const values = ordered.map(item => `${item.value}${item.unit}${suffix[item.label.toLowerCase()] ? ` ${suffix[item.label.toLowerCase()]}` : ` ${item.label.toLowerCase()}`}`);
+  return `[Captured measurements]\n${values.join(" × ")}\n[/Captured measurements]`;
+}
+
+export function withCapturedMeasurements(description: string, measurements: Measurement[]) {
+  const clean = description.replace(/\n*\[Captured measurements\][\s\S]*?\[\/Captured measurements\]/g, "").trim();
+  const summary = measurementSummary(measurements);
+  return [clean, summary].filter(Boolean).join("\n\n");
 }

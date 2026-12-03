@@ -55,7 +55,8 @@ export function assertEditableDraft(quote: { documentType: string; status: strin
 function safeQuote(quote: typeof quotesTable.$inferSelect) {
   const q = hydrateManualQuote(quote);
   return {
-    id: q.id, enquiryId: q.enquiryId, documentType: q.documentType, customerDetails: q.customerDetails,
+    id: q.id, enquiryId: q.enquiryId, documentType: q.documentType, customerName: q.customerName,
+    customerPhone: q.customerPhone, projectType: q.projectType, location: q.location, customerDetails: q.customerDetails,
     projectDescription: q.projectDescription, notes: q.notes, assumptions: q.assumptions,
     lineItems: q.lineItems ? JSON.parse(q.lineItems) : null, vatRate: q.vatRate, totalWithVat: q.totalWithVat,
     status: q.status, proposalStatus: q.proposalStatus, depositType: q.depositType, depositPercent: q.depositPercent,
@@ -140,7 +141,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         values.notes = measurementNotes(values.notes, merged);
       }
       const [row] = await tx.insert(quotesTable).values(values).returning();
-      return { text: `Saved draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id };
+      return { text: `Saved draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id, data: safeQuote(row) };
     }
     case "read_quote": {
       const row = await ownedQuote(tx, userId, Number(args.id));
@@ -205,8 +206,8 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         updates.depositPercent = depositType === "percentage" ? depositPercent : null;
         updates.depositFixed = depositType === "fixed" ? depositFixed : null;
       }
-      await tx.update(quotesTable).set(updates).where(eq(quotesTable.id, stored.id));
-      return { text: "Saved the draft quote. Open the Quote editor to review pricing or issue it.", href: quoteHref(stored), recordType: "quote", recordId: stored.id };
+      const [updated] = await tx.update(quotesTable).set(updates).where(eq(quotesTable.id, stored.id)).returning();
+      return { text: "Saved the draft quote. Open the Quote editor to review pricing or issue it.", href: quoteHref(updated), recordType: "quote", recordId: updated.id, data: safeQuote(updated) };
     }
     case "read_job": {
       const row = await ownedJob(tx, userId, Number(args.id));

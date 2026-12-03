@@ -9,7 +9,7 @@ import { actionPresentation, publicReply } from "./action-presentation";
 const quote: AssistantAction = {
   id: "internal-action-secret", tool: "create_draft_quote", status: "succeeded", title: "create_draft_quote succeeded",
   input: { customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates, 2.6 metres wide and 1.8 metres high. Frameless and brace style. Painted white.", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }] },
-  result: { text: 'Saved.\n\n{"internal":"do not display"}', href: "/quotes/manual/123" },
+  result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates. Dimensions: 2.6m wide × 1.8m high. Frameless and brace style. Painted white.", notes: "", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }] })}`, href: "/quotes/manual/123" },
 };
 beforeEach(() => vi.stubGlobal("React", React));
 function html(action: AssistantAction) {
@@ -40,6 +40,12 @@ describe("customer-facing confirmations", () => {
   });
   it("uses friendly error wording without changing the action status", () => {
     expect(actionPresentation({ ...quote, status: "failed" }).title).toBe("Not saved");
+  });
+  it("does not claim saved measurements when they exist only in the proposal", () => {
+    const withoutDimensions = { ...quote, result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates.", notes: "", lineItems: [] })}`, href: "/quotes/manual/123" } };
+    const output = html(withoutDimensions);
+    expect(output).not.toContain("Measurements captured");
+    expect(output).toContain("Specification captured");
   });
   it("keeps proposals awaiting explicit approval with human-readable item values", () => {
     const output = html({ ...quote, status: "pending", input: { ...quote.input, lineItems: [{ description: "Garage gates", quantity: 2, unitPrice: 450, unit: "item" }] } });

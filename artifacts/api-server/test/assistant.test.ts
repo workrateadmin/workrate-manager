@@ -21,6 +21,7 @@ import { mergeMeasurements, mayAutosave, parseTool, type SessionState, type Acti
 import { executeTool } from "../src/services/assistant/tools";
 import { assertActionTarget } from "../src/services/assistant/sessions";
 import assistantRouter from "../src/routes/assistant";
+import manualQuotesRouter from "../src/routes/manual-quotes";
 import { hasBrandingSnapshot } from "../src/lib/manual-quote-storage";
 
 test("tool schemas deny unrestricted/risky operations and invalid prices/fields", () => {
@@ -96,7 +97,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await db.insert(companiesTable).values([
       { ownerUserId: "owner-a", name: "Synthetic A" }, { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
-    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter);
+    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter);
     app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(500).json({ error: err.message }); });
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -106,6 +107,12 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       return { status: res.status, body: await res.json() };
+    };
+    const readQuoteThroughEditorApi = async (quoteId: number) => {
+      const response = await fetch(`http://127.0.0.1:${address.port}/api/quotes/${quoteId}`, {
+        headers: { "x-test-owner": "owner-a" },
+      });
+      return { status: response.status, body: await response.json() };
     };
     const createId = randomUUID();
     const created = await request("/sessions", "POST", { requestId: createId });
@@ -323,6 +330,39 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const edited = (await pool.query("select project_description from quotes where id=$1", [savedId])).rows[0];
       assert.ok(edited.project_description.includes("Painted black")); assert.ok(!edited.project_description.includes("Painted white"));
       await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "read_quote", { id: savedId })), /not found/);
+    });
+    await t.test("separate capture and Save turns persist dimensions in the editor-read quote record", async () => {
+      const fresh = (await request("/sessions", "POST", { requestId: randomUUID() })).body;
+      const captured = "Customer: James Clark\nLocation: Watford\nProject: Gates\nDescription: Pair of garage gates\nWidth: 2.6 metres\nHeight: 1.8 metres\nStyle: frameless and brace style\nFinish: painted white";
+      plannedTurns.push({ reply: "I have the quote details ready.", tool: null });
+      const captureTurn = await request(`/sessions/${fresh.id}/messages`, "POST", {
+        requestId: randomUUID(), text: captured, context: { type: "page" },
+      });
+      assert.equal(captureTurn.status, 200, JSON.stringify(captureTurn.body));
+      plannedTurns.push({
+        reply: "I’ll save the draft quote.", tool: "create_draft_quote",
+        input: { ...quoteInput, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates", lineItems: [{ description: "Garage gates", quantity: 1, unitPrice: 0 }] },
+      });
+      const saveTurn = await request(`/sessions/${fresh.id}/messages`, "POST", {
+        requestId: randomUUID(), text: "Save", context: { type: "page" },
+      });
+      const proposal = saveTurn.body.actions.at(-1);
+      const approved = await request(`/sessions/${fresh.id}/actions/${proposal.id}`, "POST", { decision: "approve" });
+      const action = approved.body.actions.at(-1);
+      assert.equal(action.status, "succeeded");
+      const id = Number(action.result.href.split("/").at(-1));
+      const stored = (await pool!.query("SELECT project_description FROM quotes WHERE id=$1", [id])).rows[0].project_description as string;
+      assert.ok(stored.includes("2.6m wide × 1.8m high"), stored);
+      assert.ok(stored.includes("frameless and brace style"), stored);
+      assert.ok(stored.includes("painted white"), stored);
+      assert.ok(action.result.text.includes("2.6m wide × 1.8m high"), "Successful confirmation response must include the persisted quote record");
+      const editorRead = await readQuoteThroughEditorApi(id);
+      assert.equal(editorRead.status, 200, JSON.stringify(editorRead.body));
+      assert.ok(editorRead.body.projectDescription.includes("2.6m wide × 1.8m high"));
+      assert.ok(editorRead.body.projectDescription.includes("frameless and brace style"));
+      assert.ok(editorRead.body.projectDescription.includes("painted white"));
+      const refreshed = await readQuoteThroughEditorApi(id);
+      assert.equal(refreshed.body.projectDescription, editorRead.body.projectDescription);
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

@@ -22,12 +22,26 @@ export function publicReply(value: unknown): string {
 export function quoteAction(action: AssistantAction): boolean {
   return action.tool === "create_draft_quote" || action.tool === "update_draft_quote";
 }
+function persistedQuote(action: AssistantAction): Record<string, unknown> | undefined {
+  if (action.status !== "succeeded" || !quoteAction(action)) return undefined;
+  const text = action.result?.text;
+  if (!text) return undefined;
+  const start = text.search(/\n\s*[\[{]/);
+  if (start < 0) return undefined;
+  try {
+    const value: unknown = JSON.parse(text.slice(start).trim());
+    return value && typeof value === "object" && !Array.isArray(value) &&
+      typeof (value as Record<string, unknown>).projectDescription === "string"
+      ? value as Record<string, unknown> : undefined;
+  } catch { return undefined; }
+}
 export function actionPresentation(action: AssistantAction, history: AssistantAction[] = []) {
   const href = safeInternalHref(action.result?.href);
   const prior = history.filter(a => a.status === "succeeded" && a.result?.href === href);
-  const fields = Object.assign({}, ...prior.map(a => a.input), action.input) as Record<string, unknown>;
+  const stored = persistedQuote(action);
+  const fields = (stored ?? Object.assign({}, ...prior.map(a => a.input), action.input)) as Record<string, unknown>;
   const source = (action as AssistantAction & { sourceText?: string }).sourceText ?? "";
-  const description = [fields.projectDescription, fields.notes, source].filter(v => typeof v === "string").join("\n");
+  const description = [fields.projectDescription, fields.notes, stored ? "" : source].filter(v => typeof v === "string").join("\n");
   const kind = action.tool.includes("invoice") ? "Invoice" : action.tool.includes("enquiry") ? "Enquiry"
     : action.tool.includes("quote") ? "Quote" : action.tool.includes("job") ? "Job" : "Information";
   const draft = kind === "Quote" && quoteAction(action);
@@ -35,15 +49,17 @@ export function actionPresentation(action: AssistantAction, history: AssistantAc
     : action.status === "failed" ? "Not saved"
     : action.status === "cancelled" ? "Dismissed"
     : action.status === "approved" ? "Saving"
-    : draft ? "Draft quote saved"
+    : draft ? stored ? "Draft quote saved" : "Quote details"
     : action.tool.startsWith("create_") || action.tool.startsWith("update_") || action.tool.startsWith("add_") ? `${kind} saved`
     : action.tool === "draft_payment_reminder" ? "Reminder ready to review" : `${kind} details`;
   const items = Array.isArray(fields.lineItems) ? fields.lineItems as Array<Record<string, unknown>> : [];
-  const pricingRequired = draft && Array.isArray(action.input.lineItems) && items.some(i => !(Number(i.unitPrice) > 0));
+  const pricingRequired = draft && (stored ? items.some(i => !(Number(i.unitPrice) > 0)) : action.status === "pending" && items.some(i => !(Number(i.unitPrice) > 0)));
   const checks = [
     fields.customerName ? "Customer details captured" : "",
-    Array.isArray(fields.measurements) && fields.measurements.length || /\d\s*(?:mm|cm|m\b|metres?|feet|ft|inches?)/i.test(description) ? "Measurements captured" : "",
-    description.trim() ? "Specification captured" : "",
+    stored
+      ? /\d+(?:\.\d+)?\s*(?:mm|cm|m\b|metres?|meters?|feet|ft|inches?)/i.test(description) ? "Measurements captured" : ""
+      : action.status === "pending" && (Array.isArray(fields.measurements) && fields.measurements.length || /\d\s*(?:mm|cm|m\b|metres?|feet|ft|inches?)/i.test(description)) ? "Measurements captured" : "",
+    (stored || action.status === "pending") && description.trim() ? "Specification captured" : "",
   ].filter(Boolean);
   return { title, kind, fields, href, pricingRequired, checks: /^(?:create_|update_|add_)/.test(action.tool) ? checks : [],
     customer: typeof fields.customerName === "string" ? fields.customerName : "",

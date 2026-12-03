@@ -80,6 +80,26 @@ async function currentRecord(tx: AssistantTx, owner: string, context: PageContex
   const tool = context.type === "quote" || context.type === "invoice" ? "read_quote" : context.type === "job" ? "read_job" : "read_enquiry";
   return (await executeTool(tx, owner, tool, { id: context.id })).data;
 }
+function quoteSourceForAction(state: SessionState) {
+  const previous = [...state.actions].reverse().find(action =>
+    (action.tool === "create_draft_quote" || action.tool === "update_draft_quote") &&
+    action.status === "succeeded" && action.result?.text,
+  );
+  let start = 0;
+  const previousResult = previous?.result?.text;
+  if (previousResult) {
+    let savedAt = -1;
+    for (let index = 0; index < state.messages.length; index++) {
+      const message = state.messages[index];
+      if (message.role === "assistant" && message.content.startsWith(previousResult)) savedAt = index;
+    }
+    if (savedAt >= 0) start = savedAt + 1;
+  }
+  return state.messages.slice(start).filter(message => message.role === "user")
+    .map(message => message.content.trim())
+    .filter(text => text && !/^(?:please\s+)?(?:save|save it|save this|create quote|make quote|draft it)[.! ]*$/i.test(text))
+    .join("\n");
+}
 function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
   return result.text + (result.data ? `\n\n${JSON.stringify(result.data, null, 2)}` : "");
 }
@@ -121,11 +141,13 @@ export async function processMessage(owner: string, id: string, input: { request
       ];
       if (plan.tool) {
         const parsed = parseTool(plan.tool, plan.input ?? {});
-        const action: Action = { id: randomUUID(), ...parsed, title: plan.title || parsed.tool.replaceAll("_", " "), status: "pending", sourceText: input.text };
+        const sourceText = parsed.tool === "create_draft_quote" || parsed.tool === "update_draft_quote"
+          ? quoteSourceForAction(state) : input.text;
+        const action: Action = { id: randomUUID(), ...parsed, title: plan.title || parsed.tool.replaceAll("_", " "), status: "pending", sourceText };
         assertActionTarget(state, action, input.text, input.context, record);
         action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);
         if (!writeTools.has(action.tool) || mayAutosave(state, action)) {
-          const result = await executeTool(tx, owner, action.tool, action.input, input.text, action.recordVersion);
+          const result = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion);
           action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
           action.candidates = result.candidates;
           messages[1].content += `\n\n${formatResult(result)}`;
@@ -171,8 +193,8 @@ export async function decideAction(owner: string, id: string, actionId: string, 
     if (next.input.id !== action.input.id) throw new AssistantError("The target record cannot be changed in an approval. Ask for a new action.");
     try {
       const result = await tx.transaction(savepoint => executeTool(savepoint, owner, action.tool, next.input, action.sourceText ?? "", action.recordVersion));
-      action.input = next.input; action.status = "succeeded"; action.result = { text: result.text, href: result.href };
-      state.messages.push({ id: randomUUID(), role: "assistant", content: result.text });
+      action.input = next.input; action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
+      state.messages.push({ id: randomUUID(), role: "assistant", content: action.result.text });
     } catch (error) {
       action.status = "failed";
       action.result = { text: error instanceof AssistantError ? error.message : "The action could not be completed. No changes were saved. Ask again to prepare a new action." };
