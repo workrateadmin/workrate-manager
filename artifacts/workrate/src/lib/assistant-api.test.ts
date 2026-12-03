@@ -1,0 +1,41 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { assistantApi, assistantPageContext } from "./assistant-api";
+
+afterEach(() => vi.unstubAllGlobals());
+describe("assistant request contract", () => {
+  it("distinguishes manual quote IDs from enquiry quote URLs", () => {
+    expect(assistantPageContext("/quotes/manual/42")).toEqual({ type: "quote", id: 42, page: "/quotes/manual/42" });
+    expect(assistantPageContext("/quotes/7")).toEqual({ type: "enquiry", id: 7, page: "/quotes/7" });
+    expect(assistantPageContext("/quotes/new")).toEqual({ type: "page", page: "/quotes/new" });
+    expect(assistantPageContext("/jobs/3")).toEqual({ type: "job", id: 3, page: "/jobs/3" });
+  });
+  it("sends reviewed text, context and stable retry identity, and returns the actual state", async () => {
+    const state = { id: "session", messages: [], actions: [], capture: false };
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(state), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    const input = { requestId: "same-on-retry", text: "Add wardrobes", context: assistantPageContext("/quotes/manual/42") };
+    expect(await assistantApi.message("session", input)).toEqual(state);
+    const [url, request] = fetch.mock.calls[0];
+    expect(String(url)).toContain("/api/assistant/sessions/session/messages");
+    expect(JSON.parse(request.body)).toEqual(input);
+    expect(request.method).toBe("POST");
+  });
+  it("approval is a separate explicit request with the edited proposal, not an auto-save", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: "session", messages: [], actions: [], capture: false }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    await assistantApi.decide("session", "action", "approve", { id: 42, notes: "Approved" });
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ decision: "approve", input: { id: 42, notes: "Approved" } });
+    expect(String(fetch.mock.calls[0][0])).toContain("/actions/action");
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+  it("uploads voice bytes only to the authenticated backend and preserves the retry ID", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ text: "Width 2460 mm" }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await assistantApi.transcribe("session", new Blob(["audio"], { type: "audio/mp4" }), "audio-id")).toEqual({ text: "Width 2460 mm" });
+    const [url, request] = fetch.mock.calls[0];
+    expect(String(url)).toContain("/api/assistant/sessions/session/transcribe");
+    expect(request.body).toBeInstanceOf(FormData);
+    expect(request.body.get("requestId")).toBe("audio-id");
+    expect(request.body.get("audio").name).toBe("capture.mp4");
+  });
+});

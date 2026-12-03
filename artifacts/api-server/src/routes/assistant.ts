@@ -1,0 +1,75 @@
+import { randomUUID } from "node:crypto";
+import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
+import { getAuth } from "@clerk/express";
+import multer from "multer";
+import { z } from "zod/v4";
+import { AssistantError, pageContextSchema } from "../services/assistant/contracts";
+import { createSession, readSession, listSessions, processMessage, decideAction, setCapture, transcribe } from "../services/assistant/sessions";
+
+const router: IRouter = Router();
+const uuid = z.string().uuid();
+const sessionId = z.string().regex(/^[a-f0-9]{64}$/);
+const messageSchema = z.object({ requestId: uuid, text: z.string().trim().min(1).max(12000), context: pageContextSchema }).strict();
+const decisionSchema = z.object({ decision: z.enum(["approve", "cancel"]), input: z.record(z.string(), z.unknown()).optional() }).strict();
+const captureSchema = z.object({ enabled: z.boolean(), quoteId: z.number().int().positive().optional() }).strict();
+const audioTypes = new Set(["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav"]);
+const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 1 } });
+
+router.use((req, res, next) => {
+  if (!getAuth(req).userId) { res.status(401).json({ error: "Sign in to use WorkRate Assistant." }); return; }
+  if (req.method !== "GET" && req.get("sec-fetch-site") === "cross-site") {
+    res.status(403).json({ error: "Use WorkRate Assistant from the WorkRate website." }); return;
+  }
+  res.setHeader("Cache-Control", "no-store");
+  next();
+});
+const safe = (fn: (req: Request, res: Response, owner: string) => Promise<void>) => async (req: Request, res: Response, _next: NextFunction) => {
+  try { await fn(req, res, getAuth(req).userId!); }
+  catch (error) {
+    const reference = String(req.id ?? randomUUID());
+    const code = error && typeof error === "object" && "code" in error ? String(error.code) : undefined;
+    const causeCode = error && typeof error === "object" && "cause" in error && error.cause && typeof error.cause === "object" && "code" in error.cause ? String(error.cause.code) : code;
+    const invalid = error instanceof z.ZodError;
+    const known = error instanceof AssistantError;
+    const notReady = causeCode === "42P01";
+    // No model prompts, transcripts, credentials, raw DB SQL or provider bodies in operational logs.
+    req.log?.error({ event: "assistant_request_failed", reference, code: causeCode, errorType: error instanceof Error ? error.name : "unknown" }, "WorkRate Assistant request failed");
+    res.status(invalid ? 400 : known ? error.status : notReady ? 503 : 502).json({
+      error: invalid ? `Check the details: ${error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`
+        : known ? error.message : notReady ? "WorkRate Assistant is not available until its database setup has been applied. Existing WorkRate features are unaffected."
+          : "WorkRate Assistant could not confirm completion. Reload this conversation and check the record before retrying.",
+      reference,
+    });
+  }
+};
+router.get("/sessions", safe(async (_req, res, owner) => { res.json(await listSessions(owner)); }));
+router.post("/sessions", safe(async (req, res, owner) => {
+  const body = z.object({ requestId: uuid }).strict().parse(req.body);
+  res.status(201).json(await createSession(owner, body.requestId));
+}));
+router.get("/sessions/:id", safe(async (req, res, owner) => { res.json(await readSession(owner, sessionId.parse(req.params.id))); }));
+router.post("/sessions/:id/messages", safe(async (req, res, owner) => {
+  res.json(await processMessage(owner, sessionId.parse(req.params.id), messageSchema.parse(req.body)));
+}));
+router.post("/sessions/:id/actions/:actionId", safe(async (req, res, owner) => {
+  const body = decisionSchema.parse(req.body);
+  res.json(await decideAction(owner, sessionId.parse(req.params.id), uuid.parse(req.params.actionId), body.decision, body.input));
+}));
+router.patch("/sessions/:id/capture", safe(async (req, res, owner) => {
+  const body = captureSchema.parse(req.body);
+  res.json(await setCapture(owner, sessionId.parse(req.params.id), body.enabled, body.quoteId));
+}));
+router.post("/sessions/:id/transcribe", (req, res, next) => {
+  upload.single("audio")(req, res, (error: unknown) => {
+    if (error) { res.status(413).json({ error: "Record a shorter audio clip, up to 8 MB.", reference: String(req.id ?? randomUUID()) }); return; }
+    next();
+  });
+}, safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const requestId = uuid.parse(req.body.requestId);
+  const mime = req.file?.mimetype?.split(";")[0] ?? "";
+  if (!req.file?.buffer.length || !audioTypes.has(mime)) throw new AssistantError("Record an audio clip in WebM, MP4, Ogg or WAV format.");
+  res.json(await transcribe(owner, id, requestId, req.file.buffer, mime));
+}));
+
+export default router;

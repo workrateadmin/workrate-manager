@@ -6,6 +6,7 @@ import { shadcn } from '@clerk/themes';
 import { Switch, Route, useLocation, Router as WouterRouter, Redirect } from 'wouter';
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
+import { AskWorkRate } from "@/components/assistant/ask-workrate";
 import { AppLayout } from "@/components/layout";
 
 import LandingPage from "./pages/landing";
@@ -353,6 +354,7 @@ function ClerkProviderWithRoutes() {
 
           <Route><NotFound /></Route>
         </Switch>
+        <AskWorkRate />
       </QueryClientProvider>
     </ClerkProvider>
   );

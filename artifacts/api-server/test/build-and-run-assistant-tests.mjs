@@ -1,0 +1,36 @@
+import { rm } from "node:fs/promises";
+import { spawnSync } from "node:child_process";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { createRequire } from "node:module";
+import { build } from "esbuild";
+
+const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const out = path.join(dir, ".assistant-test-dist");
+const context = path.join(dir, "test/assistant-postgres-context.ts");
+const dbRequire = createRequire(path.resolve(dir, "../../lib/db/package.json"));
+try {
+  await build({
+    entryPoints: [path.join(dir, "test/assistant.test.ts")], bundle: true, platform: "node",
+    format: "esm", target: "node24", packages: "external", outdir: out,
+    plugins: [{
+      name: "isolated-assistant-dependencies",
+      setup(builder) {
+        builder.onResolve({ filter: /^@workspace\/db$/ }, () => ({ path: context }));
+        builder.onResolve({ filter: /^drizzle-zod$/ }, () => ({ path: dbRequire.resolve("drizzle-zod"), external: true }));
+        builder.onResolve({ filter: /^@workspace\/api-zod$/ }, () => ({ path: path.resolve(dir, "../../lib/api-zod/src/index.ts") }));
+        builder.onResolve({ filter: /^@clerk\/express$/ }, () => ({ path: "auth", namespace: "assistant-test" }));
+        builder.onResolve({ filter: /^\.\/provider$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: context } : undefined);
+        builder.onResolve({ filter: /^\.\.\/billing\/authorization$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: "billing", namespace: "assistant-test" } : undefined);
+        builder.onLoad({ filter: /.*/, namespace: "assistant-test" }, args => ({
+          contents: args.path === "auth"
+            ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'
+            : 'export const tenantEntitlements = async owner => ({access: owner === "unpaid" ? "none" : "legacy"});',
+          resolveDir: dir,
+        }));
+      },
+    }],
+  });
+  const result = spawnSync(process.execPath, ["--test", path.join(out, "assistant.test.js")], { cwd: dir, env: process.env, stdio: "inherit" });
+  process.exitCode = result.status ?? 1;
+} finally { await rm(out, { recursive: true, force: true }); }

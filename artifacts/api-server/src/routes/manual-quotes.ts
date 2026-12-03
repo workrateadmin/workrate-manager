@@ -36,6 +36,7 @@ import {
 import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { getWorkRatePublicUrl } from "../lib/public-url";
+import { manualQuoteDraftValues } from "../lib/manual-quote-draft";
 import {
   calculateManualQuoteDeposit,
   calculateManualQuoteTotals,
@@ -247,56 +248,18 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  let lineItems;
-  let totals;
+  let draftValues;
   try {
-    lineItems = normalizeManualQuoteLineItems(body.data.lineItems);
-    totals = calculateManualQuoteTotals(lineItems, body.data.vatRate);
+    draftValues = manualQuoteDraftValues(body.data, userId!);
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Invalid quote." });
     return;
   }
 
-  const customerEmail = body.data.customerEmail?.trim() || null;
-  const customerPhone = body.data.customerPhone?.trim() || null;
   res.locals.quoteCreationStage = "database_insert";
   const [quote] = await db
     .insert(quotesTable)
-    .values({
-      documentType: "quote",
-      enquiryId: null,
-      ownerUserId: userId!,
-      brandingSnapshot: storeManualQuoteDetails(null, {
-        customerName: body.data.customerName.trim(),
-        customerPhone,
-        projectType: body.data.projectType?.trim() || null,
-        location: body.data.location?.trim() || null,
-        termsAndConditions: body.data.termsAndConditions?.trim() || null,
-      }),
-      customerDetails: customerDetails(body.data.customerName, customerEmail, customerPhone),
-      emailRecipient: customerEmail,
-      projectDescription: body.data.projectDescription?.trim() || null,
-      lineItems: JSON.stringify(lineItems),
-      materialsAllowance: "0",
-      labourAllowance: "0",
-      estimatedTotal: String(totals.subtotal),
-      vatRate: String(body.data.vatRate),
-      vatAmount: String(totals.vatAmount),
-      totalWithVat: String(totals.totalWithVat),
-      notes: body.data.notes?.trim() || null,
-      assumptions: body.data.assumptions?.trim() || null,
-      status: "draft",
-      proposalStatus: "draft",
-      depositType: body.data.depositType,
-      depositPercent:
-        body.data.depositType === "percentage" && body.data.depositPercent != null
-          ? String(body.data.depositPercent)
-          : null,
-      depositFixed:
-        body.data.depositType === "fixed" && body.data.depositFixed != null
-          ? String(body.data.depositFixed)
-          : null,
-    })
+    .values(draftValues)
     .returning();
 
   res.locals.createdQuoteId = quote.id;

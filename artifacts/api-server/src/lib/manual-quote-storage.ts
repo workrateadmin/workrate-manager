@@ -38,7 +38,12 @@ export function readManualQuoteDetails(quote: Pick<StoredQuote, "brandingSnapsho
 }
 
 export function storeManualQuoteDetails(snapshot: string | null, details: ManualQuoteDetails): string {
-  return JSON.stringify({ ...snapshotObject(snapshot), manualQuoteDetails: details });
+  const value = snapshotObject(snapshot);
+  const previous = value.manualQuoteDetails;
+  return JSON.stringify({ ...value, manualQuoteDetails: {
+    ...(previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {}),
+    ...details,
+  } });
 }
 
 export function hydrateManualQuote<T extends Pick<StoredQuote, "brandingSnapshot" | "customerDetails">>(quote: T): T & ManualQuoteDetails {

@@ -1,0 +1,121 @@
+import { z } from "zod/v4";
+
+const text = z.string().trim().min(1).max(12000);
+const id = z.number().int().positive();
+const money = z.number().finite().min(0).max(9999999);
+export const pageContextSchema = z.object({
+  type: z.enum(["page", "quote", "enquiry", "job", "invoice"]),
+  id: id.optional(), page: z.string().max(300).optional(),
+}).strict();
+export type PageContext = z.infer<typeof pageContextSchema>;
+export const lineSchema = z.object({
+  description: text, quantity: z.number().finite().positive().max(1000000),
+  unitPrice: money, unit: z.string().trim().max(40).nullish(),
+}).strict();
+const quoteFields = {
+  customerName: z.string().trim().min(1).max(300).optional(),
+  customerEmail: z.string().trim().email().or(z.literal("")).optional(),
+  customerPhone: z.string().trim().max(100).optional(),
+  projectType: z.string().max(200).optional(), location: z.string().max(500).optional(),
+  projectDescription: text.optional(), notes: z.string().max(12000).optional(),
+  assumptions: z.string().max(12000).optional(), termsAndConditions: z.string().max(12000).optional(),
+  lineItems: z.array(lineSchema).min(1).max(150).optional(),
+  vatRate: z.number().min(0).max(100).optional(),
+  depositType: z.enum(["none", "fixed", "percentage"]).optional(),
+  depositPercent: z.number().min(0).max(100).optional(), depositFixed: money.optional(),
+};
+export const measurementSchema = z.object({
+  label: z.string().trim().min(1).max(120).regex(/^[^\r\n:[\]]+$/), value: z.number().finite().positive().max(1000000),
+  unit: z.enum(["mm", "cm", "m", "ft", "in"]),
+  source: z.string().trim().min(1).max(500),
+}).strict();
+export type Measurement = z.infer<typeof measurementSchema>;
+export const toolSchemas = {
+  search_customers: z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+  read_enquiry: z.object({ id }).strict(),
+  create_enquiry: z.object({
+    customerName: z.string().trim().min(1).max(300), customerEmail: z.string().email().optional(),
+    customerPhone: z.string().max(100).optional(), projectType: z.string().max(300).optional(),
+    location: z.string().max(500).optional(), description: text.optional(),
+    budget: z.string().max(500).optional(), timescale: z.string().max(500).optional(),
+  }).strict(),
+  update_enquiry: z.object({
+    id, customerName: z.string().trim().min(1).max(300).optional(),
+    customerEmail: z.string().email().optional(), customerPhone: z.string().max(100).optional(),
+    location: z.string().max(500).optional(), description: text.optional(),
+  }).strict(),
+  create_draft_quote: z.object({
+    ...quoteFields, customerName: z.string().trim().min(1).max(300),
+    lineItems: z.array(lineSchema).min(1).max(150),
+    vatRate: z.number().min(0).max(100), depositType: z.enum(["none", "fixed", "percentage"]),
+    measurements: z.array(measurementSchema).max(50).optional(),
+  }).strict(),
+  update_draft_quote: z.object({
+    ...quoteFields, id, measurements: z.array(measurementSchema).max(50).optional(),
+  }).strict(),
+  read_quote: z.object({ id }).strict(),
+  read_job: z.object({ id }).strict(),
+  add_job_note: z.object({ id, note: text }).strict(),
+  add_job_cost: z.object({
+    id, kind: z.enum(["labour", "materials", "direct"]), description: text,
+    amount: money, workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }).strict(),
+  read_unpaid_invoices: z.object({}).strict(),
+  draft_payment_reminder: z.object({ id }).strict(),
+  read_schedule: z.object({}).strict(),
+  business_summary: z.object({}).strict(),
+} as const;
+export type ToolName = keyof typeof toolSchemas;
+export const writeTools = new Set<ToolName>(["create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote", "add_job_note", "add_job_cost"]);
+export const captureTools = new Set<ToolName>(["create_draft_quote", "update_draft_quote"]);
+export type Action = {
+  id: string; tool: ToolName; title: string; input: Record<string, unknown>;
+  status: "pending" | "approved" | "cancelled" | "succeeded" | "failed";
+  result?: { text: string; href?: string };
+  recordVersion?: string;
+  sourceText?: string;
+  candidates?: Array<{ type: string; id: number }>;
+};
+export type SessionState = {
+  id: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string }>;
+  actions: Action[]; capture: boolean; activeQuoteId?: number;
+  requests: string[]; transcriptions: Record<string, string>;
+};
+export class AssistantError extends Error {
+  constructor(message: string, public status = 400) { super(message); }
+}
+export function parseTool(name: string, input: unknown): { tool: ToolName; input: Record<string, unknown> } {
+  if (!Object.hasOwn(toolSchemas, name)) throw new AssistantError("That action is not supported. Open the record to continue.");
+  const tool = name as ToolName;
+  const parsed = toolSchemas[tool].safeParse(input);
+  if (!parsed.success) throw new AssistantError(`Check the action details: ${parsed.error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`);
+  return { tool, input: parsed.data };
+}
+
+export function mayAutosave(state: Pick<SessionState, "capture" | "activeQuoteId">, action: Pick<Action, "tool" | "input">) {
+  if (!state.capture || !captureTools.has(action.tool)) return false;
+  return action.tool === "create_draft_quote" ? state.activeQuoteId == null : state.activeQuoteId === action.input.id;
+}
+
+/** Exact source-backed values; unit conversion never depends on model arithmetic. */
+export function mergeMeasurements(previous: Measurement[], incoming: Measurement[], transcript: string): Measurement[] {
+  const result = new Map(previous.map(item => [item.label.toLowerCase(), item]));
+  for (const raw of incoming) {
+    const item = measurementSchema.parse(raw);
+    if (!transcript.toLowerCase().includes(item.source.toLowerCase())) throw new AssistantError("Please repeat the measurement with its unit.");
+    const aliases: Record<Measurement["unit"], string> = {
+      mm: "(?:mm|millimet(?:er|re)s?)", cm: "(?:cm|centimet(?:er|re)s?)",
+      m: "(?:m|met(?:er|re)s?)", ft: "(?:ft|feet|foot|')", in: '(?:in|inches|inch|")',
+    };
+    const escaped = String(item.value).replace(".", "\\.");
+    const pattern = new RegExp(`(?:^|[^\\d.])${escaped}\\s*${aliases[item.unit]}(?=\\W|$)`, "i");
+    const source = item.source.replace(/(\d),(?=\d{3}(?:\D|$))/g, "$1");
+    const previous = result.get(item.label.toLowerCase());
+    const reusesKnownUnit = previous?.unit === item.unit &&
+      new RegExp(`(?:^|[^\\d.])${escaped}(?=\\D|$)`).test(source) &&
+      !/\d\s*(?:(?:mm|cm|m|ft|in|feet|foot|inches|inch|metres?|meters?|millimetres?|centimetres?)\b|['"])/i.test(source);
+    if (!pattern.test(source) && !reusesKnownUnit) throw new AssistantError("Please give the measurement as a number followed by mm, cm, metres, feet or inches.");
+    result.set(item.label.toLowerCase(), item);
+  }
+  return [...result.values()];
+}

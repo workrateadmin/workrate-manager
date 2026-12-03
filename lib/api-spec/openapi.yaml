@@ -27,6 +27,115 @@ tags:
   - name: runtime
     description: Server-owned runtime identity and diagnostics
 paths:
+  /assistant/sessions:
+    get:
+      operationId: listAssistantSessions
+      tags: [assistant]
+      summary: List the authenticated owner's assistant conversations
+      responses:
+        "200":
+          description: Conversations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/AssistantSessionSummary"
+    post:
+      operationId: createAssistantSession
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantSessionInput" }
+      responses:
+        "201":
+          description: Conversation created or resumed idempotently
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
+  /assistant/sessions/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    get:
+      operationId: getAssistantSession
+      tags: [assistant]
+      responses:
+        "200":
+          description: Owner-scoped conversation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
+  /assistant/sessions/{id}/messages:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: sendAssistantMessage
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantTurnInput" }
+      responses:
+        "200":
+          description: Saved conversation and proposed or completed actions
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
+  /assistant/sessions/{id}/actions/{actionId}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+      - { name: actionId, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: decideAssistantAction
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantDecisionInput" }
+      responses:
+        "200":
+          description: Approved action executed once, or cancelled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
+  /assistant/sessions/{id}/capture:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    patch:
+      operationId: setAssistantCapture
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantCaptureInput" }
+      responses:
+        "200":
+          description: Explicit draft-only capture preference
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
+  /assistant/sessions/{id}/transcribe:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: transcribeAssistantAudio
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: "#/components/schemas/AssistantAudioInput" }
+      responses:
+        "200":
+          description: Transcript for review, no business record changes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantTranscript" }
   /healthz:
     get:
       operationId: healthCheck
@@ -2570,6 +2679,87 @@ components:
         type: string
         format: date
   schemas:
+    AssistantSessionSummary:
+      type: object
+      required: [id, title, updatedAt]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        updatedAt: { type: string }
+    AssistantSessionInput:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string }
+    AssistantPageContext:
+      type: object
+      required: [type]
+      properties:
+        type: { type: string, enum: [page, quote, enquiry, job, invoice] }
+        id: { type: number }
+        page: { type: string }
+    AssistantTurnInput:
+      type: object
+      required: [requestId, text, context]
+      properties:
+        requestId: { type: string }
+        text: { type: string, minLength: 1, maxLength: 12000 }
+        context: { $ref: "#/components/schemas/AssistantPageContext" }
+    AssistantDecisionInput:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, cancel] }
+        input: { type: object, additionalProperties: true }
+    AssistantCaptureInput:
+      type: object
+      required: [enabled]
+      properties:
+        enabled: { type: boolean }
+        quoteId: { type: number }
+    AssistantAudioInput:
+      type: object
+      required: [audio, requestId]
+      properties:
+        audio: { type: string, format: binary }
+        requestId: { type: string }
+    AssistantTranscript:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string }
+        session: { $ref: "#/components/schemas/AssistantSessionState" }
+    AssistantMessage:
+      type: object
+      required: [id, role, content]
+      properties:
+        id: { type: string }
+        role: { type: string, enum: [user, assistant] }
+        content: { type: string }
+    AssistantAction:
+      type: object
+      required: [id, tool, title, input, status]
+      properties:
+        id: { type: string }
+        tool: { type: string }
+        title: { type: string }
+        input: { type: object, additionalProperties: true }
+        status: { type: string, enum: [pending, approved, cancelled, succeeded, failed] }
+        result:
+          type: object
+          required: [text]
+          properties:
+            text: { type: string }
+            href: { type: string }
+    AssistantSessionState:
+      type: object
+      required: [id, messages, actions, capture]
+      properties:
+        id: { type: string }
+        messages: { type: array, items: { $ref: "#/components/schemas/AssistantMessage" } }
+        actions: { type: array, items: { $ref: "#/components/schemas/AssistantAction" } }
+        capture: { type: boolean }
+        activeQuoteId: { type: number }
     HmrcFraudValidationStatus:
       type: object
       required: [code, status, message, checkedAt, issues]

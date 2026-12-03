@@ -9,6 +9,212 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary List the authenticated owner's assistant conversations
+ */
+export const ListAssistantSessionsResponseItem = zod.object({
+  "id": zod.string(),
+  "title": zod.string(),
+  "updatedAt": zod.string()
+})
+export const ListAssistantSessionsResponse = zod.array(ListAssistantSessionsResponseItem)
+
+
+export const CreateAssistantSessionBody = zod.object({
+  "requestId": zod.string()
+})
+
+export const CreateAssistantSessionResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+})
+
+
+export const GetAssistantSessionParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const GetAssistantSessionResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+})
+
+
+export const SendAssistantMessageParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const sendAssistantMessageBodyTextMax = 12000;
+
+
+
+export const SendAssistantMessageBody = zod.object({
+  "requestId": zod.string(),
+  "text": zod.string().min(1).max(sendAssistantMessageBodyTextMax),
+  "context": zod.object({
+  "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),
+  "id": zod.number().optional(),
+  "page": zod.string().optional()
+})
+})
+
+export const SendAssistantMessageResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+})
+
+
+export const DecideAssistantActionParams = zod.object({
+  "id": zod.coerce.string(),
+  "actionId": zod.coerce.string()
+})
+
+export const DecideAssistantActionBody = zod.object({
+  "decision": zod.enum(['approve', 'cancel']),
+  "input": zod.record(zod.string(), zod.unknown()).optional()
+})
+
+export const DecideAssistantActionResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+})
+
+
+export const SetAssistantCaptureParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const SetAssistantCaptureBody = zod.object({
+  "enabled": zod.boolean(),
+  "quoteId": zod.number().optional()
+})
+
+export const SetAssistantCaptureResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+})
+
+
+export const TranscribeAssistantAudioParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const TranscribeAssistantAudioBody = zod.object({
+  "audio": zod.instanceof(File),
+  "requestId": zod.string()
+})
+
+export const TranscribeAssistantAudioResponse = zod.object({
+  "text": zod.string(),
+  "session": zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+}).optional()
+})
+
+
+/**
  * Returns server health status
  * @summary Health check
  */

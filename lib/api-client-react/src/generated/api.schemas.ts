@@ -5,6 +5,122 @@
  * WorkRate API specification
  * OpenAPI spec version: 0.1.0
  */
+export interface AssistantSessionSummary {
+  id: string;
+  title: string;
+  updatedAt: string;
+}
+
+export interface AssistantSessionInput {
+  requestId: string;
+}
+
+export type AssistantPageContextType = typeof AssistantPageContextType[keyof typeof AssistantPageContextType];
+
+
+export const AssistantPageContextType = {
+  page: 'page',
+  quote: 'quote',
+  enquiry: 'enquiry',
+  job: 'job',
+  invoice: 'invoice',
+} as const;
+
+export interface AssistantPageContext {
+  type: AssistantPageContextType;
+  id?: number;
+  page?: string;
+}
+
+export interface AssistantTurnInput {
+  requestId: string;
+  /**
+     * @minLength 1
+     * @maxLength 12000
+     */
+  text: string;
+  context: AssistantPageContext;
+}
+
+export type AssistantDecisionInputDecision = typeof AssistantDecisionInputDecision[keyof typeof AssistantDecisionInputDecision];
+
+
+export const AssistantDecisionInputDecision = {
+  approve: 'approve',
+  cancel: 'cancel',
+} as const;
+
+export type AssistantDecisionInputInput = { [key: string]: unknown };
+
+export interface AssistantDecisionInput {
+  decision: AssistantDecisionInputDecision;
+  input?: AssistantDecisionInputInput;
+}
+
+export interface AssistantCaptureInput {
+  enabled: boolean;
+  quoteId?: number;
+}
+
+export interface AssistantAudioInput {
+  audio: Blob;
+  requestId: string;
+}
+
+export type AssistantMessageRole = typeof AssistantMessageRole[keyof typeof AssistantMessageRole];
+
+
+export const AssistantMessageRole = {
+  user: 'user',
+  assistant: 'assistant',
+} as const;
+
+export interface AssistantMessage {
+  id: string;
+  role: AssistantMessageRole;
+  content: string;
+}
+
+export type AssistantActionStatus = typeof AssistantActionStatus[keyof typeof AssistantActionStatus];
+
+
+export const AssistantActionStatus = {
+  pending: 'pending',
+  approved: 'approved',
+  cancelled: 'cancelled',
+  succeeded: 'succeeded',
+  failed: 'failed',
+} as const;
+
+export type AssistantActionInput = { [key: string]: unknown };
+
+export type AssistantActionResult = {
+  text: string;
+  href?: string;
+};
+
+export interface AssistantAction {
+  id: string;
+  tool: string;
+  title: string;
+  input: AssistantActionInput;
+  status: AssistantActionStatus;
+  result?: AssistantActionResult;
+}
+
+export interface AssistantSessionState {
+  id: string;
+  messages: AssistantMessage[];
+  actions: AssistantAction[];
+  capture: boolean;
+  activeQuoteId?: number;
+}
+
+export interface AssistantTranscript {
+  text: string;
+  session?: AssistantSessionState;
+}
+
 export type HmrcFraudValidationStatusStatus = typeof HmrcFraudValidationStatusStatus[keyof typeof HmrcFraudValidationStatusStatus];
 
 

@@ -26,6 +26,14 @@ import type {
   AiReceptionistSettings,
   AiReceptionistSettingsUpdate,
   ApiError,
+  AssistantAudioInput,
+  AssistantCaptureInput,
+  AssistantDecisionInput,
+  AssistantSessionInput,
+  AssistantSessionState,
+  AssistantSessionSummary,
+  AssistantTranscript,
+  AssistantTurnInput,
   BillingCatalog,
   BillingHostedUrl,
   BillingOverview,
@@ -164,6 +172,488 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getListAssistantSessionsUrl = () => {
+
+
+
+
+  return `/api/assistant/sessions`
+}
+
+/**
+ * @summary List the authenticated owner's assistant conversations
+ */
+export const listAssistantSessions = async ( options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionSummary[]> => {
+
+  return customFetch<AssistantSessionSummary[]>(getListAssistantSessionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAssistantSessionsQueryKey = () => {
+    return [
+    `/api/assistant/sessions`
+    ] as const;
+    }
+
+
+export const getListAssistantSessionsQueryOptions = <TData = Awaited<ReturnType<typeof listAssistantSessions>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAssistantSessions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAssistantSessionsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAssistantSessions>>> = ({ signal }) => listAssistantSessions({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAssistantSessions>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListAssistantSessionsQueryResult = NonNullable<Awaited<ReturnType<typeof listAssistantSessions>>>
+export type ListAssistantSessionsQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary List the authenticated owner's assistant conversations
+ */
+
+export function useListAssistantSessions<TData = Awaited<ReturnType<typeof listAssistantSessions>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listAssistantSessions>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListAssistantSessionsQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateAssistantSessionUrl = () => {
+
+
+
+
+  return `/api/assistant/sessions`
+}
+
+export const createAssistantSession = async (assistantSessionInput: AssistantSessionInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getCreateAssistantSessionUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantSessionInput)
+  }
+);}
+
+
+
+
+
+export const getCreateAssistantSessionMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssistantSession>>, TError,{data: BodyType<AssistantSessionInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAssistantSession>>, TError,{data: BodyType<AssistantSessionInput>}, TContext> => {
+
+const mutationKey = ['createAssistantSession'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAssistantSession>>, {data: BodyType<AssistantSessionInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAssistantSession(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAssistantSessionMutationResult = NonNullable<Awaited<ReturnType<typeof createAssistantSession>>>
+    export type CreateAssistantSessionMutationBody = BodyType<AssistantSessionInput>
+    export type CreateAssistantSessionMutationError = ErrorType<unknown>
+
+    export const useCreateAssistantSession = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAssistantSession>>, TError,{data: BodyType<AssistantSessionInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createAssistantSession>>,
+        TError,
+        {data: BodyType<AssistantSessionInput>},
+        TContext
+      > => {
+      return useMutation(getCreateAssistantSessionMutationOptions(options));
+    }
+
+export const getGetAssistantSessionUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}`
+}
+
+export const getAssistantSession = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getGetAssistantSessionUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssistantSessionQueryKey = (id: string,) => {
+    return [
+    `/api/assistant/sessions/${id}`
+    ] as const;
+    }
+
+
+export const getGetAssistantSessionQueryOptions = <TData = Awaited<ReturnType<typeof getAssistantSession>>, TError = ErrorType<unknown>>(id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssistantSession>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssistantSessionQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssistantSession>>> = ({ signal }) => getAssistantSession(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssistantSession>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssistantSessionQueryResult = NonNullable<Awaited<ReturnType<typeof getAssistantSession>>>
+export type GetAssistantSessionQueryError = ErrorType<unknown>
+
+
+
+export function useGetAssistantSession<TData = Awaited<ReturnType<typeof getAssistantSession>>, TError = ErrorType<unknown>>(
+ id: string, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssistantSession>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssistantSessionQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getSendAssistantMessageUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/messages`
+}
+
+export const sendAssistantMessage = async (id: string,
+    assistantTurnInput: AssistantTurnInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getSendAssistantMessageUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantTurnInput)
+  }
+);}
+
+
+
+
+
+export const getSendAssistantMessageMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{id: string;data: BodyType<AssistantTurnInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{id: string;data: BodyType<AssistantTurnInput>}, TContext> => {
+
+const mutationKey = ['sendAssistantMessage'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendAssistantMessage>>, {id: string;data: BodyType<AssistantTurnInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  sendAssistantMessage(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendAssistantMessageMutationResult = NonNullable<Awaited<ReturnType<typeof sendAssistantMessage>>>
+    export type SendAssistantMessageMutationBody = BodyType<AssistantTurnInput>
+    export type SendAssistantMessageMutationError = ErrorType<unknown>
+
+    export const useSendAssistantMessage = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantMessage>>, TError,{id: string;data: BodyType<AssistantTurnInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendAssistantMessage>>,
+        TError,
+        {id: string;data: BodyType<AssistantTurnInput>},
+        TContext
+      > => {
+      return useMutation(getSendAssistantMessageMutationOptions(options));
+    }
+
+export const getDecideAssistantActionUrl = (id: string,
+    actionId: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/actions/${actionId}`
+}
+
+export const decideAssistantAction = async (id: string,
+    actionId: string,
+    assistantDecisionInput: AssistantDecisionInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getDecideAssistantActionUrl(id,actionId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantDecisionInput)
+  }
+);}
+
+
+
+
+
+export const getDecideAssistantActionMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideAssistantAction>>, TError,{id: string;actionId: string;data: BodyType<AssistantDecisionInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof decideAssistantAction>>, TError,{id: string;actionId: string;data: BodyType<AssistantDecisionInput>}, TContext> => {
+
+const mutationKey = ['decideAssistantAction'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof decideAssistantAction>>, {id: string;actionId: string;data: BodyType<AssistantDecisionInput>}> = (props) => {
+          const {id,actionId,data} = props ?? {};
+
+          return  decideAssistantAction(id,actionId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DecideAssistantActionMutationResult = NonNullable<Awaited<ReturnType<typeof decideAssistantAction>>>
+    export type DecideAssistantActionMutationBody = BodyType<AssistantDecisionInput>
+    export type DecideAssistantActionMutationError = ErrorType<unknown>
+
+    export const useDecideAssistantAction = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof decideAssistantAction>>, TError,{id: string;actionId: string;data: BodyType<AssistantDecisionInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof decideAssistantAction>>,
+        TError,
+        {id: string;actionId: string;data: BodyType<AssistantDecisionInput>},
+        TContext
+      > => {
+      return useMutation(getDecideAssistantActionMutationOptions(options));
+    }
+
+export const getSetAssistantCaptureUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/capture`
+}
+
+export const setAssistantCapture = async (id: string,
+    assistantCaptureInput: AssistantCaptureInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getSetAssistantCaptureUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantCaptureInput)
+  }
+);}
+
+
+
+
+
+export const getSetAssistantCaptureMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAssistantCapture>>, TError,{id: string;data: BodyType<AssistantCaptureInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof setAssistantCapture>>, TError,{id: string;data: BodyType<AssistantCaptureInput>}, TContext> => {
+
+const mutationKey = ['setAssistantCapture'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof setAssistantCapture>>, {id: string;data: BodyType<AssistantCaptureInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  setAssistantCapture(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SetAssistantCaptureMutationResult = NonNullable<Awaited<ReturnType<typeof setAssistantCapture>>>
+    export type SetAssistantCaptureMutationBody = BodyType<AssistantCaptureInput>
+    export type SetAssistantCaptureMutationError = ErrorType<unknown>
+
+    export const useSetAssistantCapture = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof setAssistantCapture>>, TError,{id: string;data: BodyType<AssistantCaptureInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof setAssistantCapture>>,
+        TError,
+        {id: string;data: BodyType<AssistantCaptureInput>},
+        TContext
+      > => {
+      return useMutation(getSetAssistantCaptureMutationOptions(options));
+    }
+
+export const getTranscribeAssistantAudioUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/transcribe`
+}
+
+export const transcribeAssistantAudio = async (id: string,
+    assistantAudioInput: AssistantAudioInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantTranscript> => {
+    const formData = new FormData();
+formData.append(`audio`, assistantAudioInput.audio);
+formData.append(`requestId`, assistantAudioInput.requestId);
+
+  return customFetch<AssistantTranscript>(getTranscribeAssistantAudioUrl(id),
+  {
+    ...options,
+    method: 'POST'
+    ,
+    body: formData
+  }
+);}
+
+
+
+
+
+export const getTranscribeAssistantAudioMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transcribeAssistantAudio>>, TError,{id: string;data: BodyType<AssistantAudioInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof transcribeAssistantAudio>>, TError,{id: string;data: BodyType<AssistantAudioInput>}, TContext> => {
+
+const mutationKey = ['transcribeAssistantAudio'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof transcribeAssistantAudio>>, {id: string;data: BodyType<AssistantAudioInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  transcribeAssistantAudio(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type TranscribeAssistantAudioMutationResult = NonNullable<Awaited<ReturnType<typeof transcribeAssistantAudio>>>
+    export type TranscribeAssistantAudioMutationBody = BodyType<AssistantAudioInput>
+    export type TranscribeAssistantAudioMutationError = ErrorType<unknown>
+
+    export const useTranscribeAssistantAudio = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof transcribeAssistantAudio>>, TError,{id: string;data: BodyType<AssistantAudioInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof transcribeAssistantAudio>>,
+        TError,
+        {id: string;data: BodyType<AssistantAudioInput>},
+        TContext
+      > => {
+      return useMutation(getTranscribeAssistantAudioMutationOptions(options));
+    }
 
 export const getHealthCheckUrl = () => {
 
