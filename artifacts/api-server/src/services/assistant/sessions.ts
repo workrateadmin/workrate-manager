@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, assistantSessionsTable as sessions, assistantActionsTable as audit, companiesTable, quotesTable } from "@workspace/db";
 import { tenantEntitlements } from "../billing/authorization";
-import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext, type SaveMode } from "./contracts";
+import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext } from "./contracts";
 import { executeTool, targetVersion, ownedQuote, assertEditableDraft, type AssistantTx } from "./tools";
 import { planTurn, transcribeChunk, type AssistantPlan } from "./provider";
 
@@ -77,7 +77,7 @@ async function currentRecord(tx: AssistantTx, owner: string, context: PageContex
       .where(and(eq(quotesTable.enquiryId, context.id), eq(quotesTable.documentType, "quote"))).limit(1);
     if (quote) return (await executeTool(tx, owner, "read_quote", { id: quote.id })).data;
   }
-  const tool = context.type === "invoice" ? "read_invoice" : context.type === "quote" ? "read_quote" : context.type === "job" ? "read_job" : "read_enquiry";
+  const tool = context.type === "quote" || context.type === "invoice" ? "read_quote" : context.type === "job" ? "read_job" : "read_enquiry";
   return (await executeTool(tx, owner, tool, { id: context.id })).data;
 }
 function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
@@ -85,7 +85,7 @@ function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
 }
 export function assertActionTarget(state: SessionState, action: Action, text: string, context: PageContext, current: unknown) {
   if (!writeTools.has(action.tool) || action.input.id == null) return;
-  const type = action.tool.includes("invoice") ? "invoice" : action.tool.includes("quote") ? "quote" : action.tool.includes("enquiry") ? "enquiry" : "job";
+  const type = action.tool.includes("quote") ? "quote" : action.tool.includes("enquiry") ? "enquiry" : "job";
   const target = Number(action.input.id);
   if (type === "quote" && state.capture && state.activeQuoteId === target) return;
   const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
@@ -98,15 +98,13 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
   if (matches.length === 1 && matches[0].id === target) return;
   throw new AssistantError(`Please open the intended ${type}, or state its ${type} number. I will not guess which record to change.`);
 }
-export async function processMessage(owner: string, id: string, input: { requestId: string; text: string; context: PageContext; saveMode?: SaveMode }, provider: AssistantProviders = providers) {
+export async function processMessage(owner: string, id: string, input: { requestId: string; text: string; context: PageContext }, provider: AssistantProviders = providers) {
   const old = await readSession(owner, id);
   if (old.requests.includes(input.requestId)) return old;
   if (old.messages.length >= 500) throw new AssistantError("This conversation is full. Start a new conversation; your quote data is already saved.", 409);
   // Keep captured text even if the model times out or the browser loses signal.
   // A saved user message is not an executed business action.
   await locked(owner, id, async (_tx, state) => {
-    // Capture/review UI always prepares for an explicit Save, even in old opted-in sessions.
-    if (input.saveMode) state.capture = false;
     if (!state.messages.some(m => m.id === input.requestId)) state.messages.push({ id: input.requestId, role: "user", content: input.text });
   });
   const reservation = `model:${input.requestId}`;
@@ -116,24 +114,13 @@ export async function processMessage(owner: string, id: string, input: { request
       if (state.requests.includes(input.requestId)) return state;
       const record = await currentRecord(tx, owner, input.context, state);
       if (JSON.stringify(record ?? null).length > 60000) throw new AssistantError("This record is too large for the assistant to review safely. Use its normal WorkRate editor.");
-      const plan: AssistantPlan = await provider.plan({ ...state, messages: state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`) }, input.text, input.context, record, input.saveMode);
+      const plan: AssistantPlan = await provider.plan({ ...state, messages: state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`) }, input.text, input.context, record);
       const messages = [
         { id: input.requestId, role: "user" as const, content: input.text },
         { id: randomUUID(), role: "assistant" as const, content: plan.reply },
       ];
       if (plan.tool) {
         const parsed = parseTool(plan.tool, plan.input ?? {});
-        if (input.saveMode && writeTools.has(parsed.tool)) {
-          const allowed: Record<SaveMode, string[]> = {
-            quotes: ["create_draft_quote", "update_draft_quote"],
-            enquiries: ["create_enquiry", "update_enquiry"],
-            invoices: ["create_draft_invoice", "update_draft_invoice"],
-          };
-          if (!allowed[input.saveMode].includes(parsed.tool)) throw new AssistantError(`This note is set to ${input.saveMode}. Choose that section's draft action, or change the selected mode.`);
-          const row = record && typeof record === "object" ? record as Record<string, unknown> : null;
-          const sameDestination = row?.id && (input.saveMode === "enquiries" ? !row.documentType && input.context.type === "enquiry" : row.documentType === (input.saveMode === "quotes" ? "quote" : "invoice"));
-          if (sameDestination && parsed.tool.startsWith("create_")) throw new AssistantError("This capture already targets a saved record. Update that record, or start a new capture to create another.");
-        }
         const action: Action = { id: randomUUID(), ...parsed, title: plan.title || parsed.tool.replaceAll("_", " "), status: "pending", sourceText: input.text };
         assertActionTarget(state, action, input.text, input.context, record);
         action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);

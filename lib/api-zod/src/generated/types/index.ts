@@ -30,7 +30,6 @@ export * from './assistantSessionState';
 export * from './assistantSessionSummary';
 export * from './assistantTranscript';
 export * from './assistantTurnInput';
-export * from './assistantTurnInputSaveMode';
 export * from './billingAddOn';
 export * from './billingAddOnIncludedAllowance';
 export * from './billingAddOnOveragePolicy';

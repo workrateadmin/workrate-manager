@@ -2705,7 +2705,6 @@ components:
         requestId: { type: string }
         text: { type: string, minLength: 1, maxLength: 12000 }
         context: { $ref: "#/components/schemas/AssistantPageContext" }
-        saveMode: { type: string, enum: [quotes, enquiries, invoices] }
     AssistantDecisionInput:
       type: object
       required: [decision]

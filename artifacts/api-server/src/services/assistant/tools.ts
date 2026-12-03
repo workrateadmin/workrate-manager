@@ -41,15 +41,14 @@ async function ownedEnquiry(tx: AssistantTx, userId: string, id: number) {
 export async function targetVersion(tx: AssistantTx, userId: string, tool: ToolName, input: Record<string, unknown>) {
   if (!input.id) return undefined;
   const id = Number(input.id);
-  const row = tool.includes("quote") || tool.includes("invoice") ? await ownedQuote(tx, userId, id)
+  const row = tool.includes("quote") ? await ownedQuote(tx, userId, id)
     : tool.includes("enquiry") ? await ownedEnquiry(tx, userId, id)
     : tool.includes("job") ? await ownedJob(tx, userId, id) : undefined;
   return row?.updatedAt.toISOString();
 }
-export function assertEditableDraft(quote: { documentType: string; status: string; proposalStatus: string; acceptedAt: Date | null; paidAt?: Date | null; depositPaidAt?: Date | null; depositPaidAmount?: string | null; emailSentAt?: Date | null }, kind: "quote" | "invoice" = "quote") {
-  if (quote.documentType !== kind || quote.status !== "draft" || quote.proposalStatus !== "draft" || quote.acceptedAt ||
-      (kind === "invoice" && (quote.emailSentAt || quote.paidAt || quote.depositPaidAt || Number(quote.depositPaidAmount ?? 0) > 0))) {
-    throw new AssistantError(kind === "quote" ? "The assistant can only edit unsent draft quotes. Open this document to continue." : "The assistant can only edit unsent, unpaid draft invoices. Open this document to continue.", 409);
+export function assertEditableDraft(quote: { documentType: string; status: string; proposalStatus: string; acceptedAt: Date | null }) {
+  if (quote.documentType !== "quote" || quote.status !== "draft" || quote.proposalStatus !== "draft" || quote.acceptedAt) {
+    throw new AssistantError("The assistant can only edit unsent draft quotes. Open this document to continue.", 409);
   }
 }
 function safeQuote(quote: typeof quotesTable.$inferSelect) {
@@ -59,7 +58,7 @@ function safeQuote(quote: typeof quotesTable.$inferSelect) {
     projectDescription: q.projectDescription, notes: q.notes, assumptions: q.assumptions,
     lineItems: q.lineItems ? JSON.parse(q.lineItems) : null, vatRate: q.vatRate, totalWithVat: q.totalWithVat,
     status: q.status, proposalStatus: q.proposalStatus, depositType: q.depositType, depositPercent: q.depositPercent,
-    invoiceNumber: q.invoiceNumber, invoiceDate: q.invoiceDate, dueDate: q.dueDate,
+    invoiceNumber: q.invoiceNumber, dueDate: q.dueDate,
   };
 }
 function quoteHref(quote: typeof quotesTable.$inferSelect) {
@@ -82,11 +81,11 @@ function measurementNotes(notes: string | null | undefined, measurements: Measur
 /** Only this allow-listed layer can be called by the model; never accepts SQL or arbitrary record fields. */
 export async function executeTool(tx: AssistantTx, userId: string, name: string, raw: unknown, transcript = "", expectedVersion?: string): Promise<ToolResult> {
   const { tool, input: args } = parseTool(name, raw);
-  if (["update_draft_quote", "update_draft_invoice", "update_enquiry", "add_job_note", "add_job_cost"].includes(tool)) {
+  if (["update_draft_quote", "update_enquiry", "add_job_note", "add_job_cost"].includes(tool)) {
     // Establish ownership before locking, then hold the business record lock through
     // the version check and write. Ordinary editors also wait for PostgreSQL row locks.
     await targetVersion(tx, userId, tool, args);
-    if (tool === "update_draft_quote" || tool === "update_draft_invoice") await tx.select({ id: quotesTable.id }).from(quotesTable).where(eq(quotesTable.id, Number(args.id))).for("update");
+    if (tool === "update_draft_quote") await tx.select({ id: quotesTable.id }).from(quotesTable).where(eq(quotesTable.id, Number(args.id))).for("update");
     else if (tool === "update_enquiry") await tx.select({ id: enquiriesTable.id }).from(enquiriesTable).where(eq(enquiriesTable.id, Number(args.id))).for("update");
     else await tx.select({ id: jobsTable.id }).from(jobsTable).where(eq(jobsTable.id, Number(args.id))).for("update");
   }
@@ -126,11 +125,8 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       await tx.update(enquiriesTable).set({ ...updates, updatedAt: new Date() }).where(and(eq(enquiriesTable.id, Number(id)), owner(userId)));
       return { text: "Updated enquiry customer details.", href: `/enquiries/${id}`, recordType: "enquiry", recordId: Number(id) };
     }
-    case "create_draft_quote":
-    case "create_draft_invoice": {
-      const invoice = tool === "create_draft_invoice";
-      const { measurements, invoiceDate, dueDate, ...fields } = args;
-      if (invoice && fields.depositPercent !== undefined) fields.depositPercent = Math.round((Number(fields.depositPercent) + Number.EPSILON) * 100) / 100;
+    case "create_draft_quote": {
+      const { measurements, ...fields } = args;
       const lines = (fields.lineItems as Array<Record<string, unknown>>).map(({ unit, ...item }) => ({ ...item, ...(unit == null ? {} : { unit }) }));
       const values = manualQuoteDraftValues({ ...fields, lineItems: lines }, userId);
       const merged = mergeMeasurements([], (measurements ?? []) as Measurement[], transcript);
@@ -138,32 +134,18 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         values.brandingSnapshot = withMeasurements(values.brandingSnapshot, merged);
         values.notes = measurementNotes(values.notes, merged);
       }
-      if (invoice) {
-        values.documentType = "invoice";
-        values.invoiceDate = String(invoiceDate ?? new Date().toISOString().slice(0, 10));
-        values.dueDate = dueDate == null ? null : String(dueDate);
-        const deposit = calculateManualQuoteDeposit(Number(values.totalWithVat), String(values.depositType), values.depositPercent == null ? null : Number(values.depositPercent), null);
-        values.depositAmount = String(deposit.depositAmount);
-        values.remainingBalance = String(deposit.remainingBalance);
-        values.notes = [values.notes, values.assumptions].filter(Boolean).join("\n\n") || null;
-      }
       const [row] = await tx.insert(quotesTable).values(values).returning();
-      if (invoice) await tx.update(quotesTable).set({ invoiceNumber: `INV-${new Date().getFullYear()}-${String(row.id).padStart(4, "0")}` }).where(eq(quotesTable.id, row.id));
-      return { text: `Saved draft ${invoice ? "invoice" : "quote"} for ${fields.customerName}. Nothing issued or sent.`, href: quoteHref(row), recordType: invoice ? "invoice" : "quote", recordId: row.id };
+      return { text: `Saved draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id };
     }
-    case "read_quote":
-    case "read_invoice": {
+    case "read_quote": {
       const row = await ownedQuote(tx, userId, Number(args.id));
-      if (tool === "read_invoice" && row.documentType !== "invoice") throw new AssistantError("Invoice not found.", 404);
       return { text: `${row.documentType === "invoice" ? "Invoice" : "Quote"} ${row.id}.`, href: quoteHref(row), data: safeQuote(row) };
     }
-    case "update_draft_quote":
-    case "update_draft_invoice": {
-      const invoice = tool === "update_draft_invoice";
+    case "update_draft_quote": {
       // Lock the record so simultaneous approval/editor changes cannot race the draft guard.
       await tx.execute(sql`select id from quotes where id = ${Number(args.id)} for update`);
       const stored = await ownedQuote(tx, userId, Number(args.id));
-      assertEditableDraft(stored, invoice ? "invoice" : "quote");
+      assertEditableDraft(stored);
       const q = hydrateManualQuote(stored);
       const { id: _id, measurements, ...fields } = args;
       const sourceLines = fields.lineItems ?? (stored.lineItems ? JSON.parse(stored.lineItems) : null);
@@ -176,7 +158,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         totalWithVat: fields.vatRate === undefined ? Number(stored.totalWithVat) : Number(stored.estimatedTotal) + legacyVat,
       };
       const depositType = String(fields.depositType ?? stored.depositType ?? "none");
-      const depositPercent = fields.depositPercent === undefined ? stored.depositPercent : String(invoice ? Math.round((Number(fields.depositPercent) + Number.EPSILON) * 100) / 100 : fields.depositPercent);
+      const depositPercent = fields.depositPercent === undefined ? stored.depositPercent : String(fields.depositPercent);
       const depositFixed = fields.depositFixed === undefined ? stored.depositFixed : String(fields.depositFixed);
       calculateManualQuoteDeposit(totals.totalWithVat, depositType, depositPercent == null ? null : Number(depositPercent), depositFixed == null ? null : Number(depositFixed));
       const merged = mergeMeasurements(measurementsFrom(stored.brandingSnapshot), (measurements ?? []) as Measurement[], transcript);
@@ -209,17 +191,8 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         updates.depositPercent = depositType === "percentage" ? depositPercent : null;
         updates.depositFixed = depositType === "fixed" ? depositFixed : null;
       }
-      if (invoice) {
-        if (fields.invoiceDate !== undefined) updates.invoiceDate = String(fields.invoiceDate);
-        if (fields.dueDate !== undefined) updates.dueDate = fields.dueDate == null ? null : String(fields.dueDate);
-        if (fields.lineItems !== undefined || fields.vatRate !== undefined || fields.depositType !== undefined || fields.depositPercent !== undefined) {
-          if (depositType !== "none" && depositType !== "percentage") throw new AssistantError("Use the Invoice editor to review this deposit schedule.", 409);
-          const deposit = calculateManualQuoteDeposit(totals.totalWithVat, depositType, depositPercent == null ? null : Number(depositPercent), null);
-          updates.depositAmount = String(deposit.depositAmount); updates.remainingBalance = String(deposit.remainingBalance);
-        }
-      }
       await tx.update(quotesTable).set(updates).where(eq(quotesTable.id, stored.id));
-      return { text: `Saved the draft ${invoice ? "invoice" : "quote"}. Open its editor to review pricing or issue it. Nothing issued or sent.`, href: quoteHref(stored), recordType: invoice ? "invoice" : "quote", recordId: stored.id };
+      return { text: "Saved the draft quote. Open the Quote editor to review pricing or issue it.", href: quoteHref(stored), recordType: "quote", recordId: stored.id };
     }
     case "read_job": {
       const row = await ownedJob(tx, userId, Number(args.id));

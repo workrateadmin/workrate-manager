@@ -32,15 +32,6 @@ export interface AssistantPageContext {
   page?: string;
 }
 
-export type AssistantTurnInputSaveMode = typeof AssistantTurnInputSaveMode[keyof typeof AssistantTurnInputSaveMode];
-
-
-export const AssistantTurnInputSaveMode = {
-  quotes: 'quotes',
-  enquiries: 'enquiries',
-  invoices: 'invoices',
-} as const;
-
 export interface AssistantTurnInput {
   requestId: string;
   /**
@@ -49,7 +40,6 @@ export interface AssistantTurnInput {
      */
   text: string;
   context: AssistantPageContext;
-  saveMode?: AssistantTurnInputSaveMode;
 }
 
 export type AssistantDecisionInputDecision = typeof AssistantDecisionInputDecision[keyof typeof AssistantDecisionInputDecision];

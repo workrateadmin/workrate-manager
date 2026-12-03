@@ -88,8 +88,7 @@ export const SendAssistantMessageBody = zod.object({
   "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),
   "id": zod.number().optional(),
   "page": zod.string().optional()
-}),
-  "saveMode": zod.enum(['quotes', 'enquiries', 'invoices']).optional()
+})
 })
 
 export const SendAssistantMessageResponse = zod.object({

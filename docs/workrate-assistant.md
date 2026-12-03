@@ -2,8 +2,8 @@
 
 ## Scope
 
-The authenticated website has one persistent Ask WorkRate capture/review panel.
-It survives navigation between existing app pages, with server-persisted sessions.
+The authenticated website has one persistent Ask WorkRate drawer. It survives
+navigation between existing app pages, with server-persisted conversations.
 No other page layouts, invoice documents, colour tokens or shared styles change.
 Customer details continue to be snapshots on enquiries, quotes and jobs; this
 release does not introduce a second customer master or a new quote type.
@@ -12,34 +12,23 @@ Available tools:
 
 - Search customer snapshots; read/update enquiry customer details; create enquiries.
 - Create standalone manual draft quotes, edit draft details and item lists.
-- Create/update unsent, unpaid draft invoices using the existing document fields,
-  invoice numbering, line-item calculations and percentage deposit schedule.
 - Read quotes, jobs, invoices, recent schedule information and basic invoice totals.
 - Add job notes and explicitly approved labour, material and other direct costs.
 - Draft payment reminder text without sending it.
 
-Sending/issuing documents or customer messages, deleting records, updating issued or paid invoices
+Sending/issuing documents or customer messages, deleting records, updating invoices
 or payments, changing schedules, converting records and submitting HMRC data are
 **not executable assistant tools** in this release. Use the existing record editor
 for these workflows. Job-margin reporting is not inferred from quote allowances.
 
 ## Approval and capture
 
-The mobile-first interface uses an editable note, a Quotes/Enquiries/Invoices
-destination picker and Save, not a chat-send composer. Recording only transcribes
-into the note; it cannot change business records. The first Save prepares a
-proposal and opens its values for review; Save again explicitly approves it.
-Changing the note, destination or record requires a fresh proposal.
-
 Every business-record mutation is a persisted proposal with inspectable values and
-approval/edit/cancel controls. The server validates the final approved payload,
+Approve/Edit/Cancel controls. The server validates the final approved payload,
 owner, record version and document state again. A changed record invalidates an old
 proposal rather than silently overwriting newer edits.
 
-The legacy API draft-capture endpoint remains an explicit per-conversation opt-in.
-The capture/review UI does not enable it, and requests with `saveMode` disable
-legacy autosave before preparing a proposal. The server also enforces that the
-proposed write belongs to the selected destination. Only creation of one manual
+Draft capture is an explicit per-conversation opt-in. Only creation of one manual
 draft and subsequent updates to that same unsent draft can autosave. Other
 actions still require approval. A sent/accepted quote cannot be edited through
 the assistant. Corrections to measurements replace the same label, preserving
@@ -56,8 +45,9 @@ draft settings that must be confirmed before issuing.
 The browser records short user-controlled clips; audio is posted to the
 authenticated backend for OpenAI transcription. No browser API keys, public audio
 URLs or storage objects are created. Recording permission errors offer text input.
-The UI always appends stopped clips to the editable transcript for review before
-Save, including sessions that had legacy API capture enabled. Raw audio is not retained.
+Outside capture mode, review/edit the transcript and press Send. In capture mode,
+stopped clips are transcribed and submitted to the same saved draft session.
+The transcript is visible, and later turns can correct it. Raw audio is not retained.
 
 ## Persistence, retries and audit
 

@@ -3,13 +3,13 @@ import { Router, type IRouter, type Request, type Response, type NextFunction } 
 import { getAuth } from "@clerk/express";
 import multer from "multer";
 import { z } from "zod/v4";
-import { AssistantError, pageContextSchema, saveModeSchema } from "../services/assistant/contracts";
+import { AssistantError, pageContextSchema } from "../services/assistant/contracts";
 import { createSession, readSession, listSessions, processMessage, decideAction, setCapture, transcribe } from "../services/assistant/sessions";
 
 const router: IRouter = Router();
 const uuid = z.string().uuid();
 const sessionId = z.string().regex(/^[a-f0-9]{64}$/);
-const messageSchema = z.object({ requestId: uuid, text: z.string().trim().min(1).max(12000), context: pageContextSchema, saveMode: saveModeSchema.optional() }).strict();
+const messageSchema = z.object({ requestId: uuid, text: z.string().trim().min(1).max(12000), context: pageContextSchema }).strict();
 const decisionSchema = z.object({ decision: z.enum(["approve", "cancel"]), input: z.record(z.string(), z.unknown()).optional() }).strict();
 const captureSchema = z.object({ enabled: z.boolean(), quoteId: z.number().int().positive().optional() }).strict();
 const audioTypes = new Set(["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav"]);

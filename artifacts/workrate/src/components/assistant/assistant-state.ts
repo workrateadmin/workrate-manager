@@ -118,11 +118,8 @@ export function isAssistantRoute(path: string): boolean {
   return !!first && ASSISTANT_SECTIONS.includes(first) && (clean === `/${first}` || clean.startsWith(`/${first}/`));
 }
 
-/**
- * After a voice chunk is transcribed the text is only ever appended to the editable note.
- * Voice never sends a message or saves data, even for legacy sessions with capture=true.
- */
-export function transcriptRoute(_capture: boolean, text: string | undefined | null): "composer" | "ignore" {
+/** After a voice chunk is transcribed: capture on saves it straight to the draft; off puts it in the composer for review. */
+export function transcriptRoute(capture: boolean, text: string | undefined | null): "autosave" | "composer" | "ignore" {
   if (!text || !text.trim()) return "ignore";
-  return "composer";
+  return capture ? "autosave" : "composer";
 }

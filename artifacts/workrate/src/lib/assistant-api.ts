@@ -5,14 +5,12 @@ export type AssistantContext = AssistantPageContext;
 export type AssistantMessage = ApiAssistantMessage;
 export type AssistantAction = ApiAssistantAction;
 export type AssistantSession = AssistantSessionState;
-export type SaveMode = "quotes" | "enquiries" | "invoices";
 const api = "/api/assistant";
 export const assistantApi = {
   list: () => customFetch<Array<{ id: string; title: string; updatedAt: string }>>(`${api}/sessions`),
   create: (requestId: string) => customFetch<AssistantSession>(`${api}/sessions`, { method: "POST", body: JSON.stringify({ requestId }) }),
   get: (id: string) => customFetch<AssistantSession>(`${api}/sessions/${encodeURIComponent(id)}`),
-  /** saveMode (optional) asks the server to prepare a Save into that section; enforced server-side. */
-  message: (id: string, input: { requestId: string; text: string; context: AssistantContext; saveMode?: SaveMode }) =>
+  message: (id: string, input: { requestId: string; text: string; context: AssistantContext }) =>
     customFetch<AssistantSession>(`${api}/sessions/${id}/messages`, { method: "POST", body: JSON.stringify(input) }),
   decide: (id: string, actionId: string, decision: "approve" | "cancel", input?: Record<string, unknown>) =>
     customFetch<AssistantSession>(`${api}/sessions/${id}/actions/${actionId}`, { method: "POST", body: JSON.stringify({ decision, input }) }),
