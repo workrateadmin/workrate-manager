@@ -8,6 +8,8 @@ export const pageContextSchema = z.object({
   id: id.optional(), page: z.string().max(300).optional(),
 }).strict();
 export type PageContext = z.infer<typeof pageContextSchema>;
+export const saveModeSchema = z.enum(["quotes", "enquiries", "invoices"]);
+export type SaveMode = z.infer<typeof saveModeSchema>;
 export const lineSchema = z.object({
   description: text, quantity: z.number().finite().positive().max(1000000),
   unitPrice: money, unit: z.string().trim().max(40).nullish(),
@@ -23,6 +25,17 @@ const quoteFields = {
   vatRate: z.number().min(0).max(100).optional(),
   depositType: z.enum(["none", "fixed", "percentage"]).optional(),
   depositPercent: z.number().min(0).max(100).optional(), depositFixed: money.optional(),
+};
+const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(value => {
+  const date = new Date(`${value}T00:00:00Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}, "Enter a valid calendar date.");
+const { depositFixed: _fixed, ...invoiceBaseFields } = quoteFields;
+const invoiceFields = {
+  ...invoiceBaseFields,
+  depositType: z.enum(["none", "percentage"]).optional(),
+  depositPercent: z.number().finite().positive().max(100).optional(),
+  invoiceDate: calendarDate.optional(), dueDate: calendarDate.nullable().optional(),
 };
 export const measurementSchema = z.object({
   label: z.string().trim().min(1).max(120).regex(/^[^\r\n:[\]]+$/), value: z.number().finite().positive().max(1000000),
@@ -54,6 +67,13 @@ export const toolSchemas = {
     ...quoteFields, id, measurements: z.array(measurementSchema).max(50).optional(),
   }).strict(),
   read_quote: z.object({ id }).strict(),
+  create_draft_invoice: z.object({
+    ...invoiceFields, customerName: z.string().trim().min(1).max(300),
+    lineItems: z.array(lineSchema).min(1).max(150), vatRate: z.number().finite().min(0).max(100),
+    depositType: z.enum(["none", "percentage"]),
+  }).strict(),
+  update_draft_invoice: z.object({ ...invoiceFields, id }).strict(),
+  read_invoice: z.object({ id }).strict(),
   read_job: z.object({ id }).strict(),
   add_job_note: z.object({ id, note: text }).strict(),
   add_job_cost: z.object({
@@ -66,7 +86,7 @@ export const toolSchemas = {
   business_summary: z.object({}).strict(),
 } as const;
 export type ToolName = keyof typeof toolSchemas;
-export const writeTools = new Set<ToolName>(["create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote", "add_job_note", "add_job_cost"]);
+export const writeTools = new Set<ToolName>(["create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote", "create_draft_invoice", "update_draft_invoice", "add_job_note", "add_job_cost"]);
 export const captureTools = new Set<ToolName>(["create_draft_quote", "update_draft_quote"]);
 export type Action = {
   id: string; tool: ToolName; title: string; input: Record<string, unknown>;

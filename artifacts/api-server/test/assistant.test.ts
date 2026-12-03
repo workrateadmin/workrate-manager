@@ -285,6 +285,89 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(cancelled.body.actions.at(-1).status, "cancelled");
       assert.ok(!(await pool.query("select notes from jobs where id=$1", [jobId])).rows[0].notes.includes("A proposed note"));
     });
+    await t.test("capture Save modes prepare quote, enquiry and invoice proposals without legacy autosaving", async () => {
+      for (const mode of ["quotes", "enquiries", "invoices"] as const) {
+        const fresh = await request("/sessions", "POST", { requestId: randomUUID() });
+        const sid = fresh.body.id;
+        await request(`/sessions/${sid}/capture`, "PATCH", { enabled: true });
+        const before = (await pool.query("select (select count(*) from quotes)::int as quotes, (select count(*) from enquiries)::int as enquiries")).rows[0];
+        const tool = mode === "quotes" ? "create_draft_quote" : mode === "enquiries" ? "create_enquiry" : "create_draft_invoice";
+        const input = mode === "enquiries" ? { customerName: "Capture Customer", description: "Gates, 2.6m wide" }
+          : { ...quoteInput, ...(mode === "invoices" ? { depositType: "percentage", depositPercent: 25, invoiceDate: "2026-12-03", dueDate: "2026-12-17" } : {}) };
+        plannedTurns.push({ reply: "Review these details before saving.", tool, input });
+        const payload = { requestId: randomUUID(), text: "Capture Customer, gates 2.6m wide, £900, VAT20%, 25% deposit", context: { type: "page" }, saveMode: mode };
+        const proposed = await request(`/sessions/${sid}/messages`, "POST", payload);
+        assert.equal(proposed.status, 200, JSON.stringify(proposed.body));
+        assert.equal((observedContexts.at(-1) as { saveMode?: string }).saveMode, mode);
+        assert.equal(proposed.body.capture, false);
+        const action = proposed.body.actions.at(-1);
+        assert.equal(action.status, "pending");
+        assert.deepEqual((await pool.query("select (select count(*) from quotes)::int as quotes, (select count(*) from enquiries)::int as enquiries")).rows[0], before);
+        const saved = await request(`/sessions/${sid}/actions/${action.id}`, "POST", { decision: "approve" });
+        assert.equal(saved.body.actions.at(-1).status, "succeeded", JSON.stringify(saved.body));
+        if (mode === "invoices") {
+          const href = saved.body.actions.at(-1).result.href;
+          assert.match(href, /^\/invoices\/\d+$/);
+          const invoiceId = Number(href.split("/").at(-1));
+          const row = (await pool.query("select * from quotes where id=$1", [invoiceId])).rows[0];
+          assert.equal(row.document_type, "invoice"); assert.equal(row.enquiry_id, null);
+          assert.equal(row.owner_user_id, "owner-a"); assert.equal(row.status, "draft");
+          assert.equal(row.total_with_vat, "1080.00"); assert.equal(row.deposit_amount, "270.00");
+          assert.equal(row.remaining_balance, "810.00"); assert.match(row.invoice_number, /^INV-/);
+          assert.equal(row.due_date, "2026-12-17"); assert.equal(row.email_sent_at, null); assert.equal(row.paid_at, null);
+          plannedTurns.push({ reply: "Review the note change.", tool: "update_draft_invoice", input: { id: invoiceId, notes: "Keep the white finish" } });
+          const updateProposal = await request(`/sessions/${sid}/messages`, "POST", {
+            requestId: randomUUID(), text: "Keep the white finish", saveMode: "invoices", context: { type: "invoice", id: invoiceId },
+          });
+          assert.equal(updateProposal.status, 200, JSON.stringify(updateProposal.body));
+          assert.equal((await pool.query("select notes from quotes where id=$1", [invoiceId])).rows[0].notes, row.notes);
+          const updateAction = updateProposal.body.actions.at(-1);
+          const updated = await request(`/sessions/${sid}/actions/${updateAction.id}`, "POST", { decision: "approve" });
+          assert.equal(updated.body.actions.at(-1).status, "succeeded", JSON.stringify(updated.body));
+          const reopened = (await db.transaction(tx => executeTool(tx, "owner-a", "read_invoice", { id: invoiceId }))).data as Record<string, unknown>;
+          assert.equal(reopened.notes, "Keep the white finish");
+          const unchanged = (await pool.query("select * from quotes where id=$1", [invoiceId])).rows[0];
+          assert.equal(unchanged.total_with_vat, row.total_with_vat);
+          assert.equal(unchanged.customer_details, row.customer_details);
+          const repriced = await db.transaction(tx => executeTool(tx, "owner-a", "update_draft_invoice", { id: invoiceId, lineItems: [{ description: "Gates", quantity: 2, unitPrice: 600 }] }));
+          assert.equal(repriced.recordId, invoiceId);
+          const priced = (await pool.query("select * from quotes where id=$1", [invoiceId])).rows[0];
+          assert.equal(priced.total_with_vat, "1440.00"); assert.equal(priced.deposit_amount, "360.00"); assert.equal(priced.remaining_balance, "1080.00");
+          await db.transaction(tx => executeTool(tx, "owner-a", "update_draft_invoice", { id: invoiceId, depositPercent: 1.005 }));
+          const rounded = (await pool.query("select deposit_percent, deposit_amount from quotes where id=$1", [invoiceId])).rows[0];
+          assert.equal(rounded.deposit_percent, "1.01"); assert.equal(rounded.deposit_amount, "14.54");
+          await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "read_invoice", { id: invoiceId })), /not found/);
+          await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "update_draft_invoice", { id: invoiceId, notes: "Foreign" })), /not found/);
+          for (const patch of [{ status: "sent" }, { paid_at: new Date() }, { deposit_paid_amount: 5 }, { email_sent_at: new Date() }]) {
+            const [key, value] = Object.entries(patch)[0];
+            await pool.query(`update quotes set ${key}=$1 where id=$2`, [value, invoiceId]);
+            await assert.rejects(db.transaction(tx => executeTool(tx, "owner-a", "update_draft_invoice", { id: invoiceId, notes: "Forbidden" })), /unsent, unpaid draft invoices/);
+            await pool.query(`update quotes set ${key}=$1 where id=$2`, [key === "status" ? "draft" : null, invoiceId]);
+          }
+        }
+        const count = (await pool.query("select (select count(*) from quotes)::int as quotes, (select count(*) from enquiries)::int as enquiries")).rows[0];
+        assert.equal((await request(`/sessions/${sid}/messages`, "POST", payload)).status, 200);
+        await request(`/sessions/${sid}/actions/${action.id}`, "POST", { decision: "approve" });
+        assert.deepEqual((await pool.query("select (select count(*) from quotes)::int as quotes, (select count(*) from enquiries)::int as enquiries")).rows[0], count);
+      }
+    });
+    await t.test("Save destination is enforced server-side and existing targets cannot become duplicate drafts", async () => {
+      const fresh = await request("/sessions", "POST", { requestId: randomUUID() });
+      const sid = fresh.body.id;
+      const invoice = (await pool.query("select id from quotes where document_type='invoice' and owner_user_id='owner-a' and status='draft' order by id desc limit 1")).rows[0];
+      for (const [mode, tool, input, context] of [
+        ["invoices", "create_draft_quote", quoteInput, { type: "page" }],
+        ["quotes", "add_job_note", { id: jobId, note: "Wrong destination" }, { type: "job", id: jobId }],
+        ["invoices", "create_draft_invoice", quoteInput, { type: "invoice", id: invoice.id }],
+      ] as const) {
+        plannedTurns.push({ reply: "Review", tool, input });
+        const response = await request(`/sessions/${sid}/messages`, "POST", { requestId: randomUUID(), text: "Save this note", saveMode: mode, context });
+        assert.equal(response.status, 400, JSON.stringify(response.body));
+      }
+      assert.throws(() => parseTool("create_draft_invoice", { ...quoteInput, depositType: "fixed", depositFixed: 20 }));
+      assert.throws(() => parseTool("create_draft_invoice", { ...quoteInput, dueDate: "2026-02-30" }));
+      assert.throws(() => parseTool("update_draft_invoice", { id: invoice.id, status: "sent" }));
+    });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");
       const before = calls.plan;

@@ -81,8 +81,8 @@ describe("isAssistantRoute", () => {
 
 import { transcriptRoute } from "./assistant-state";
 describe("transcriptRoute", () => {
-  it("autosaves only when capture is on", () => {
-    expect(transcriptRoute(true, "two sockets in kitchen")).toBe("autosave");
+  it("never autosaves, even for legacy capture sessions", () => {
+    expect(transcriptRoute(true, "two sockets in kitchen")).toBe("composer");
     expect(transcriptRoute(false, "two sockets in kitchen")).toBe("composer");
   });
   it("ignores empty transcripts", () => {

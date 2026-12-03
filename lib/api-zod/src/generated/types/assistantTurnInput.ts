@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AssistantPageContext } from './assistantPageContext';
+import type { AssistantTurnInputSaveMode } from './assistantTurnInputSaveMode';
 
 export interface AssistantTurnInput {
   requestId: string;
@@ -15,4 +16,5 @@ export interface AssistantTurnInput {
      */
   text: string;
   context: AssistantPageContext;
+  saveMode?: AssistantTurnInputSaveMode;
 }
