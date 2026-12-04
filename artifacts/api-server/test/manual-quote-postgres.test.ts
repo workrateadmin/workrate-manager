@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import express from "express";
 import type { pool as applicationPool } from "@workspace/db";
 import { getTableColumns } from "drizzle-orm";
-import { configureTestDatabase, companiesTable, enquiriesTable, quotesTable, providerCalls } from "./manual-quote-postgres-context";
+import { configureTestDatabase, companiesTable, enquiriesTable, quotesTable, providerCalls, pdfCalls } from "./manual-quote-postgres-context";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import proposalsRouter from "../src/routes/proposals";
 
@@ -66,6 +66,9 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       });
       return { status: response.status, body: await response.json() };
     };
+    const requestPdf = async (url: string) => fetch(`http://127.0.0.1:${address.port}${url}`, {
+      headers: { "x-test-owner": "synthetic-owner" },
+    });
     const input = {
       customerName: "Synthetic Customer", customerEmail: "synthetic@example.test", customerPhone: "00000",
       projectType: "Repair", location: "Test site", projectDescription: "Synthetic work only",
@@ -96,6 +99,12 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       assert.equal(branding.name, "Synthetic Business");
       assert.equal(branding.logoUrl, "/objects/uploads/test.png");
       assert.equal(branding.companyRegNumber, "12345678");
+      const pdfResponse = await requestPdf(`/api/quotes/${id!}/pdf`);
+      assert.equal(pdfResponse.status, 200);
+      assert.match(pdfResponse.headers.get("content-type") ?? "", /application\/pdf/);
+      await pdfResponse.arrayBuffer();
+      assert.equal(pdfCalls.at(-1)?.brandingSnapshot, stored.rows[0].branding_snapshot);
+      assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).documentMode, "custom");
       assert.equal(providerCalls.length, 0);
     });
     await t.test("GET reopens and PATCH updates without nonexistent columns", async () => {
@@ -144,6 +153,12 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       await pool!.query("UPDATE quotes SET branding_snapshot=$1 WHERE id=$2", [
         JSON.stringify({ manualQuoteDetails: snapshot.manualQuoteDetails }), id!,
       ]);
+      const legacyPdf = await requestPdf(`/api/quotes/${id!}/pdf`);
+      assert.equal(legacyPdf.status, 200);
+      await legacyPdf.arrayBuffer();
+      assert.deepEqual(pdfCalls.at(-1)?.brandingSnapshot, JSON.stringify({ manualQuoteDetails: snapshot.manualQuoteDetails }));
+      assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).documentMode, "custom");
+      assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).logoUrl, "/objects/uploads/test.png");
       const fallback = await request(`/api/proposals/${token}`);
       assert.equal(fallback.body.company.name, "Synthetic Business");
       assert.equal(fallback.body.company.logoUrl, "/objects/uploads/test.png");

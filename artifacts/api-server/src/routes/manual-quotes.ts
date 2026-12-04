@@ -126,6 +126,7 @@ async function getCompany(userId: string) {
 
 function companyForComms(company: Awaited<ReturnType<typeof getCompany>>) {
   return {
+    documentMode: company?.documentMode ?? "workrate",
     name: company?.name ?? "Your tradesperson",
     address: company?.address ?? null,
     email: company?.email ?? null,
@@ -406,7 +407,9 @@ router.get("/:id/pdf", requireAuth, async (req, res): Promise<void> => {
     termsAndConditions: quote.termsAndConditions,
     status: quote.status,
     proposalStatus: quote.proposalStatus,
-    brandingSnapshot: hasBrandingSnapshot(quote.brandingSnapshot) ? quote.brandingSnapshot : null,
+    // Keep the persisted quote snapshot intact; the shared PDF branding
+    // resolver handles metadata-only legacy snapshots with company fallback.
+    brandingSnapshot: quote.brandingSnapshot,
     depositType: quote.depositType,
     depositPercent: quote.depositPercent,
     depositAmount: quote.depositAmount,

@@ -42,7 +42,11 @@ try {
           contents: args.path === "auth"
             ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'
             : args.path === "pdf"
-              ? 'export const renderQuotePdf = () => { throw new Error("PDF provider forbidden in this test"); };'
+              ? `import { pdfCalls } from ${JSON.stringify(contextFile)};
+                 export const renderQuotePdf = async input => {
+                   pdfCalls.push(input);
+                   return Buffer.from("synthetic-pdf");
+                 };`
               : `import { providerCalls } from ${JSON.stringify(contextFile)};
                  export const sendProposalEmail = async (...args) => { providerCalls.push(args); };`,
           resolveDir: artifactDir,
