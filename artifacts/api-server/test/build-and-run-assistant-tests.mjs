@@ -21,11 +21,25 @@ try {
         builder.onResolve({ filter: /^@workspace\/api-zod$/ }, () => ({ path: path.resolve(dir, "../../lib/api-zod/src/index.ts") }));
         builder.onResolve({ filter: /^@clerk\/express$/ }, () => ({ path: "auth", namespace: "assistant-test" }));
         builder.onResolve({ filter: /^\.\/provider$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: context } : undefined);
+        builder.onResolve({ filter: /^openai$/ }, () => ({ path: "openai", namespace: "assistant-test" }));
+        builder.onResolve({ filter: /^\.{1,2}\/.*services\/(customer-comms|invoice-pdf)$/ }, args => ({
+          path: args.path.endsWith("customer-comms") ? "email" : "pdf", namespace: "assistant-test",
+        }));
         builder.onResolve({ filter: /^\.\.\/billing\/authorization$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: "billing", namespace: "assistant-test" } : undefined);
         builder.onLoad({ filter: /.*/, namespace: "assistant-test" }, args => ({
           contents: args.path === "auth"
             ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'
-            : 'export const tenantEntitlements = async owner => ({access: owner === "unpaid" ? "none" : "legacy"});',
+            : args.path === "openai"
+              ? `import { generatedQuoteData } from ${JSON.stringify(context)};
+                 export default class OpenAI {
+                   chat = { completions: { create: async () => ({ choices: [{ message: { content: JSON.stringify(generatedQuoteData) } }] }) } };
+                   constructor() {}
+                 }`
+              : args.path === "email"
+                ? 'export const sendProposalEmail = async () => { throw new Error("Email provider forbidden in this test"); };'
+                : args.path === "pdf"
+                  ? 'export const renderQuotePdf = () => { throw new Error("PDF provider forbidden in this test"); };'
+                  : 'export const tenantEntitlements = async owner => ({access: owner === "unpaid" ? "none" : "legacy"});',
           resolveDir: dir,
         }));
       },

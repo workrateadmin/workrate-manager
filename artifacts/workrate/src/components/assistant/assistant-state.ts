@@ -1,4 +1,5 @@
 import type { AssistantAction } from "@/lib/assistant-api";
+import type { CaptureMode } from "./capture-modes";
 
 export function newRequestId(): string {
   return crypto.randomUUID();
@@ -73,6 +74,11 @@ export function describeMicError(err: unknown): string {
 
 export function pendingActions(actions: AssistantAction[]): AssistantAction[] {
   return actions.filter((a) => a.status === "pending");
+}
+
+/** A Save in Quotes mode is explicit consent to save a draft, not an issued document. */
+export function requiresTemporaryQuoteCapture(mode: CaptureMode, captureAlreadyEnabled: boolean): boolean {
+  return mode === "quotes" && !captureAlreadyEnabled;
 }
 
 /** Monotonic epoch: async results from an older epoch (e.g. previous account) are discarded. */

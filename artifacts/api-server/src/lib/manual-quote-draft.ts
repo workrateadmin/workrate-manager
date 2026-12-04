@@ -1,7 +1,21 @@
 import { CreateManualQuoteBody } from "@workspace/api-zod";
-import type { quotesTable } from "@workspace/db";
+import { and, eq } from "drizzle-orm";
+import { db, companiesTable, quotesTable } from "@workspace/db";
 import { normalizeManualQuoteLineItems, calculateManualQuoteTotals } from "./manual-quote-financials";
-import { storeManualQuoteDetails } from "./manual-quote-storage";
+import { companyBrandingSnapshot } from "./document-branding";
+import { hasBrandingSnapshot, readManualQuoteDetails, storeManualQuoteDetails, type ManualQuoteDetails } from "./manual-quote-storage";
+
+export type QuoteDraftTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+
+export function mergeManualQuoteBrandingSnapshot(
+  existingSnapshot: string | null | undefined,
+  companySnapshot: string | null | undefined,
+  details: ManualQuoteDetails,
+) {
+  const existing = existingSnapshot ?? null;
+  const base = hasBrandingSnapshot(existing) ? existing : companySnapshot ?? existing;
+  return storeManualQuoteDetails(base, details);
+}
 
 /** One validated insert mapping for the editor and assistant. No production-only columns. */
 export function manualQuoteDraftValues(input: unknown, ownerUserId: string): typeof quotesTable.$inferInsert {
@@ -29,4 +43,38 @@ export function manualQuoteDraftValues(input: unknown, ownerUserId: string): typ
     depositPercent: body.depositType === "percentage" && body.depositPercent != null ? String(body.depositPercent) : null,
     depositFixed: body.depositType === "fixed" && body.depositFixed != null ? String(body.depositFixed) : null,
   };
+}
+
+/** Shared low-level insert used by enquiry and standalone quote draft creation. */
+export async function insertQuoteDraft(
+  tx: QuoteDraftTransaction,
+  values: typeof quotesTable.$inferInsert,
+) {
+  const [inserted] = await tx.insert(quotesTable).values(values).returning();
+  if (!inserted) throw new Error("Quote was not returned after saving.");
+  const [saved] = await tx.select().from(quotesTable)
+    .where(eq(quotesTable.id, inserted.id)).limit(1);
+  if (!saved) throw new Error("Quote could not be read after saving.");
+  return saved;
+}
+
+/**
+ * Canonical save path for standalone drafts. The regular editor and Assistant
+ * both use the same validation, company snapshot, metadata and database insert.
+ */
+export async function createManualQuoteDraft(
+  tx: QuoteDraftTransaction,
+  ownerUserId: string,
+  input: unknown,
+) {
+  const values = manualQuoteDraftValues(input, ownerUserId);
+  const [company] = await tx.select().from(companiesTable)
+    .where(eq(companiesTable.ownerUserId, ownerUserId)).limit(1);
+  const details = readManualQuoteDetails(values as Pick<typeof quotesTable.$inferSelect, "brandingSnapshot" | "customerDetails">);
+  values.brandingSnapshot = mergeManualQuoteBrandingSnapshot(
+    values.brandingSnapshot,
+    companyBrandingSnapshot(company as Record<string, unknown> | undefined, details.termsAndConditions),
+    details,
+  );
+  return insertQuoteDraft(tx, values);
 }

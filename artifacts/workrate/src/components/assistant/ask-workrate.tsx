@@ -13,7 +13,7 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 import { assistantApi, assistantPageContext, type AssistantContext, type AssistantSession } from "@/lib/assistant-api";
-import { createEpoch, isAssistantRoute, transcriptRoute, describeAssistantError, newRequestId, pendingActions, type FriendlyError } from "./assistant-state";
+import { createEpoch, isAssistantRoute, transcriptRoute, describeAssistantError, newRequestId, pendingActions, requiresTemporaryQuoteCapture, type FriendlyError } from "./assistant-state";
 import { useVoiceRecorder } from "./use-voice-recorder";
 import { ActionCard } from "./action-card";
 import { ModeSelector } from "./mode-selector";
@@ -25,7 +25,7 @@ type Op =
   | { kind: "list" }
   | { kind: "load"; id: string }
   | { kind: "create"; requestId: string }
-  | { kind: "message"; requestId: string; text: string; context: AssistantContext }
+  | { kind: "message"; requestId: string; text: string; context: AssistantContext; saveDraft?: boolean }
   | { kind: "decide"; actionId: string; decision: "approve" | "cancel"; input?: Record<string, unknown> }
   | { kind: "capture"; enabled: boolean; quoteId?: number }
   | { kind: "transcribe"; blob: Blob; requestId: string; context: AssistantContext };
@@ -121,7 +121,28 @@ export function AskWorkRate() {
         case "message": {
           const s0 = await ensureSession(epoch);
           if (!s0) return;
-          const s = await assistantApi.message(s0.id, { requestId: op.requestId, text: op.text, context: op.context });
+          const temporaryCapture = !!op.saveDraft && !s0.capture;
+          if (temporaryCapture) await assistantApi.capture(s0.id, true, s0.activeQuoteId ?? undefined);
+          let saved: AssistantSession | null = null;
+          let failure: unknown;
+          try {
+            saved = await assistantApi.message(s0.id, { requestId: op.requestId, text: op.text, context: op.context });
+          } catch (error) {
+            failure = error;
+          }
+          if (temporaryCapture) {
+            try {
+              const cleaned = await assistantApi.capture(
+                s0.id, false, saved?.activeQuoteId ?? s0.activeQuoteId ?? undefined,
+              );
+              if (saved) saved = cleaned;
+            } catch (error) {
+              if (failure === undefined) failure = error;
+            }
+          }
+          if (failure !== undefined) throw failure;
+          if (!saved) return;
+          const s = saved;
           if (!epochRef.current.isCurrent(epoch)) return;
           setSession(s);
           messageReqRef.current = null;
@@ -193,7 +214,10 @@ export function AskWorkRate() {
     if (!text || busy) return;
     // Reuse the same requestId while the text is unchanged so retries never duplicate.
     if (!messageReqRef.current || messageReqRef.current.text !== text) messageReqRef.current = { text, id: newRequestId() };
-    void run({ kind: "message", requestId: messageReqRef.current.id, text, context });
+    void run({
+      kind: "message", requestId: messageReqRef.current.id, text, context,
+      saveDraft: requiresTemporaryQuoteCapture(mode, capture),
+    });
   };
 
   const startNew = () => {

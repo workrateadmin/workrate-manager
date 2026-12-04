@@ -19,3 +19,30 @@ export function resolveDocumentBranding<T extends object>(
   }
   return company;
 }
+
+/** Serialize the existing company settings into the document snapshot shape. */
+export function companyBrandingSnapshot(
+  company: Record<string, unknown> | null | undefined,
+  termsAndConditions?: string | null,
+): string | null {
+  if (!company) return null;
+  return JSON.stringify({
+    documentMode: company.documentMode ?? "workrate",
+    name: company.name,
+    address: company.address,
+    phone: company.phone,
+    email: company.email,
+    website: company.website,
+    companyRegNumber: company.companyRegNumber,
+    vatNumber: company.vatNumber,
+    bankPaymentDetails: company.bankPaymentDetails,
+    depositPaymentInstructions: company.depositPaymentInstructions,
+    brandColourPrimary: company.brandColourPrimary,
+    brandColourSecondary: company.brandColourSecondary,
+    paymentTerms: company.paymentTerms,
+    termsAndConditions: termsAndConditions ?? company.termsAndConditions,
+    quoteFooter: company.quoteFooter,
+    invoiceFooter: company.invoiceFooter,
+    logoUrl: company.logoUrl,
+  });
+}

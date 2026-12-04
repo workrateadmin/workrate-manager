@@ -76,6 +76,7 @@ export function ActionCard({ action, history = [], busy, onDecide, onOpen }: {
           </div>
         ) : saved ? (
           <>
+            {view.message && <p role="status" className="text-sm text-muted-foreground">{view.message}</p>}
             {!view.customer && publicReply(action.result?.text) && <p className="whitespace-pre-wrap break-words text-sm">{publicReply(action.result?.text)}</p>}
             {view.checks.map(text => <p key={text} className="flex items-center gap-2 text-sm"><Check className="h-3.5 w-3.5 shrink-0" />{text}</p>)}
             {view.pricingRequired && <p className="flex items-center gap-2 text-sm text-muted-foreground"><AlertCircle className="h-4 w-4 shrink-0" />Pricing still required</p>}

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { describeAssistantError, safeInternalHref, validateJsonPayload, pickRecorderMime, createEpoch, describeMicError } from "./assistant-state";
+import { describeAssistantError, safeInternalHref, validateJsonPayload, pickRecorderMime, createEpoch, describeMicError, requiresTemporaryQuoteCapture } from "./assistant-state";
 
 describe("safeInternalHref", () => {
   it("allows internal paths", () => expect(safeInternalHref("/quotes/12")).toBe("/quotes/12"));
@@ -88,5 +88,14 @@ describe("transcriptRoute", () => {
   it("ignores empty transcripts", () => {
     expect(transcriptRoute(true, "  ")).toBe("ignore");
     expect(transcriptRoute(false, undefined)).toBe("ignore");
+  });
+});
+
+describe("quote-mode Save", () => {
+  it("temporarily opts into draft-only persistence when Save is pressed", () => {
+    expect(requiresTemporaryQuoteCapture("quotes", false)).toBe(true);
+    expect(requiresTemporaryQuoteCapture("quotes", true)).toBe(false);
+    expect(requiresTemporaryQuoteCapture("enquiries", false)).toBe(false);
+    expect(requiresTemporaryQuoteCapture("invoices", false)).toBe(false);
   });
 });

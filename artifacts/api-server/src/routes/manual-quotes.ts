@@ -36,7 +36,8 @@ import {
 import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { getWorkRatePublicUrl } from "../lib/public-url";
-import { manualQuoteDraftValues } from "../lib/manual-quote-draft";
+import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot } from "../lib/manual-quote-draft";
+import { companyBrandingSnapshot } from "../lib/document-branding";
 import {
   calculateManualQuoteDeposit,
   calculateManualQuoteTotals,
@@ -148,26 +149,7 @@ function companyForComms(company: Awaited<ReturnType<typeof getCompany>>) {
 
 async function snapshotBranding(userId: string, termsAndConditions: string | null) {
   const company = await getCompany(userId);
-  if (!company) return null;
-  return JSON.stringify({
-    documentMode: company.documentMode ?? "workrate",
-    name: company.name,
-    address: company.address,
-    phone: company.phone,
-    email: company.email,
-    website: company.website,
-    companyRegNumber: company.companyRegNumber,
-    vatNumber: company.vatNumber,
-    bankPaymentDetails: company.bankPaymentDetails,
-    depositPaymentInstructions: company.depositPaymentInstructions,
-    brandColourPrimary: company.brandColourPrimary,
-    brandColourSecondary: company.brandColourSecondary,
-    paymentTerms: company.paymentTerms,
-    termsAndConditions: termsAndConditions ?? company.termsAndConditions,
-    quoteFooter: company.quoteFooter,
-    invoiceFooter: company.invoiceFooter,
-    logoUrl: company.logoUrl,
-  });
+  return companyBrandingSnapshot(company as Record<string, unknown> | undefined, termsAndConditions);
 }
 
 function quoteToken() {
@@ -248,20 +230,15 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
     return;
   }
 
-  let draftValues;
   try {
-    draftValues = manualQuoteDraftValues(body.data, userId!);
+    manualQuoteDraftValues(body.data, userId!);
   } catch (error) {
     res.status(400).json({ error: error instanceof Error ? error.message : "Invalid quote." });
     return;
   }
 
   res.locals.quoteCreationStage = "database_insert";
-  const [quote] = await db
-    .insert(quotesTable)
-    .values(draftValues)
-    .returning();
-
+  const quote = await db.transaction((tx) => createManualQuoteDraft(tx, userId!, body.data));
   res.locals.createdQuoteId = quote.id;
   res.locals.quoteCreationStage = "response_validation";
   res.status(201).json(CreateManualQuoteResponse.parse(parseManualQuote(quote)));
@@ -346,7 +323,10 @@ router.patch("/:id", requireAuth, async (req, res): Promise<void> => {
   }
   if (body.data.notes !== undefined) updates.notes = body.data.notes;
   if (body.data.assumptions !== undefined) updates.assumptions = body.data.assumptions;
-  updates.brandingSnapshot = storeManualQuoteDetails(existing.brandingSnapshot, {
+  const companySnapshot = hasBrandingSnapshot(existing.brandingSnapshot)
+    ? null
+    : await snapshotBranding(userId!, body.data.termsAndConditions ?? existing.termsAndConditions);
+  updates.brandingSnapshot = mergeManualQuoteBrandingSnapshot(existing.brandingSnapshot, companySnapshot, {
     customerName,
     customerPhone,
     projectType: body.data.projectType !== undefined ? body.data.projectType.trim() || null : existing.projectType,

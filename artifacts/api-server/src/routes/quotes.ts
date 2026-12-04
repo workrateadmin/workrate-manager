@@ -5,6 +5,8 @@ import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { eq, and } from "drizzle-orm";
 import { randomBytes } from "crypto";
+import { companyBrandingSnapshot } from "../lib/document-branding";
+import { insertQuoteDraft } from "../lib/manual-quote-draft";
 import {
   GetQuoteParams,
   GetQuoteResponse,
@@ -129,26 +131,7 @@ async function snapshotBranding(userId: string): Promise<string | null> {
     .from(companiesTable)
     .where(eq(companiesTable.ownerUserId, userId))
     .limit(1);
-  if (!company) return null;
-  return JSON.stringify({
-    documentMode: company.documentMode ?? "workrate",
-    name: company.name,
-    address: company.address,
-    phone: company.phone,
-    email: company.email,
-    website: (company as any).website,
-    companyRegNumber: (company as any).companyRegNumber,
-    vatNumber: (company as any).vatNumber,
-    bankPaymentDetails: (company as any).bankPaymentDetails,
-    depositPaymentInstructions: (company as any).depositPaymentInstructions,
-    brandColourPrimary: (company as any).brandColourPrimary,
-    brandColourSecondary: (company as any).brandColourSecondary,
-    paymentTerms: (company as any).paymentTerms,
-    termsAndConditions: (company as any).termsAndConditions,
-    quoteFooter: (company as any).quoteFooter,
-    invoiceFooter: (company as any).invoiceFooter,
-    logoUrl: company.logoUrl,
-  });
+  return companyBrandingSnapshot(company as Record<string, unknown> | undefined);
 }
 
 // Get quote
@@ -357,15 +340,13 @@ Return ONLY a valid JSON object with these exact fields (numbers as integers or 
   const vatAmount = Math.round(estimatedTotal * 0.2 * 100) / 100;
   const totalWithVat = Math.round((estimatedTotal + vatAmount) * 100) / 100;
 
-  // Delete existing quote if any
-  await db.delete(quotesTable).where(eq(quotesTable.enquiryId, enquiry.id));
-
-  const [quote] = await db
-    .insert(quotesTable)
-    .values({
+  const quote = await db.transaction(async tx => {
+    await tx.delete(quotesTable).where(eq(quotesTable.enquiryId, enquiry.id));
+    return insertQuoteDraft(tx, {
       enquiryId: enquiry.id,
       customerDetails: `${enquiry.customerName}${enquiry.customerEmail ? ` | ${enquiry.customerEmail}` : ""}${enquiry.customerPhone ? ` | ${enquiry.customerPhone}` : ""}`,
       projectDescription: aiData.projectDescription ?? enquiry.description ?? "",
+      brandingSnapshot: companyBrandingSnapshot(company as Record<string, unknown> | undefined),
       materialsAllowance: materialsAllowance.toString(),
       labourAllowance: labourAllowance.toString(),
       estimatedTotal: estimatedTotal.toString(),
@@ -374,8 +355,8 @@ Return ONLY a valid JSON object with these exact fields (numbers as integers or 
       notes: aiData.notes ?? "",
       assumptions: aiData.assumptions ?? "",
       status: "draft",
-    })
-    .returning();
+    });
+  });
 
   res.status(201).json(GenerateQuoteResponse.parse(parseQuote(quote)));
 });

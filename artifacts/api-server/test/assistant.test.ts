@@ -16,12 +16,14 @@ import {
   configureTestDatabase, db, companiesTable, enquiriesTable, jobsTable, quotesTable,
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable,
   plannedTurns, observedContexts, calls, financeAuditEventsTable,
+  setGeneratedQuoteData, setTranscribedText,
 } from "./assistant-postgres-context";
 import { mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
 import { executeTool } from "../src/services/assistant/tools";
 import { assertActionTarget } from "../src/services/assistant/sessions";
 import assistantRouter from "../src/routes/assistant";
 import manualQuotesRouter from "../src/routes/manual-quotes";
+import quotesRouter from "../src/routes/quotes";
 import { hasBrandingSnapshot } from "../src/lib/manual-quote-storage";
 
 test("tool schemas deny unrestricted/risky operations and invalid prices/fields", () => {
@@ -95,15 +97,25 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await pool.query(await readFile(path.resolve(apiDir, "../../scripts/sql/workrate-assistant.sql"), "utf8"));
     await pool.query(await readFile(path.resolve(apiDir, "../../scripts/sql/workrate-assistant.sql"), "utf8")); // migration is replayable
     await db.insert(companiesTable).values([
-      { ownerUserId: "owner-a", name: "Synthetic A" }, { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
+      { ownerUserId: "owner-a", name: "Synthetic A", address: "1 Test Road", email: "office@example.test", phone: "020 0000 0000",
+        logoUrl: "https://assets.example.test/synthetic-logo.png", documentMode: "custom", brandColourPrimary: "#123456",
+        brandColourSecondary: "#abcdef", companyRegNumber: "12345678", vatNumber: "GB123456789" },
+      { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
-    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter);
+    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter);
     app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(500).json({ error: err.message }); });
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address(); assert.ok(address && typeof address !== "string");
     const request = async (url: string, method = "GET", body?: unknown, owner = "owner-a") => {
       const res = await fetch(`http://127.0.0.1:${address.port}/api/assistant${url}`, {
         method, headers: { "content-type": "application/json", ...(owner ? { "x-test-owner": owner } : {}) },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+    const apiRequest = async (url: string, method = "GET", body?: unknown) => {
+      const res = await fetch(`http://127.0.0.1:${address.port}/api${url}`, {
+        method, headers: { "content-type": "application/json", "x-test-owner": "owner-a" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       return { status: res.status, body: await res.json() };
@@ -156,7 +168,12 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(row.total_with_vat, "1080.00");
       assert.equal(JSON.parse(row.line_items)[0].description, "Wardrobes");
       assert.equal(approved.body.actions.at(-1).result.href, `/quotes/manual/${quoteId}`);
-      assert.equal(JSON.parse(row.branding_snapshot).manualQuoteDetails.customerName, quoteInput.customerName);
+      const branding = JSON.parse(row.branding_snapshot);
+      assert.equal(branding.manualQuoteDetails.customerName, quoteInput.customerName);
+      assert.equal(branding.name, "Synthetic A");
+      assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(branding.brandColourPrimary, "#123456");
+      assert.equal(JSON.parse(approved.body.actions.at(-1).result.text.split("\n\n").at(-1)).brandingIdentity.name, "Synthetic A");
     });
     await t.test("draft capture updates the same quote, corrects measurements and deduplicates reconnects", async () => {
       assert.equal((await request(`/sessions/${id}/capture`, "PATCH", { enabled: true, quoteId })).status, 200);
@@ -171,7 +188,8 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const rows = (await pool.query("select * from quotes")).rows;
       assert.equal(rows.length, 1); assert.ok(rows[0].notes.includes("2460 mm")); assert.ok(!rows[0].notes.includes("2400 mm"));
       assert.equal(JSON.parse(rows[0].branding_snapshot).manualQuoteDetails.assistantMeasurements[0].value, 2460);
-      assert.equal(hasBrandingSnapshot(rows[0].branding_snapshot), false, "capture metadata must not masquerade as issued branding");
+      assert.equal(hasBrandingSnapshot(rows[0].branding_snapshot), true, "captured details must coexist with the shared company branding snapshot");
+      assert.equal(JSON.parse(rows[0].branding_snapshot).logoUrl, "https://assets.example.test/synthetic-logo.png");
       await request(`/sessions/${id}/capture`, "PATCH", { enabled: false });
     });
     await t.test("current quote context supplies persisted data and edited items require approval", async () => {
@@ -203,6 +221,37 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       await pool.query("update quotes set status='draft', proposal_status='draft', accepted_at=null where id=$1", [quoteId]);
       const ambiguous = await turn("Change that quote", "update_draft_quote", { id: quoteId, notes: "Wrong target" });
       assert.equal(ambiguous.status, 400); assert.match(ambiguous.body.error, /will not guess/);
+    });
+    await t.test("enquiry-generated quote creation uses the shared quote draft insert and company identity", async () => {
+      const [enquiry] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a", customerName: "Enquiry Branding Customer", projectType: "Gate replacement",
+        location: "Test Village", description: "Replace one garden gate",
+      }).returning();
+      setGeneratedQuoteData({
+        projectDescription: "Replace one garden gate",
+        materialsAllowance: 400, labourAllowance: 250, notes: "Synthetic enquiry notes", assumptions: "",
+      });
+      const previousApiKey = process.env.OPENAI_API_KEY;
+      process.env.OPENAI_API_KEY = "test-only-no-network";
+      try {
+        const generated = await apiRequest(`/enquiries/${enquiry.id}/quote`, "POST");
+        assert.equal(generated.status, 201, JSON.stringify(generated.body));
+        const id = generated.body.id as number;
+        const [row] = (await pool!.query("SELECT * FROM quotes WHERE id=$1", [id])).rows;
+        assert.equal(row.enquiry_id, enquiry.id);
+        assert.equal(row.project_description, "Replace one garden gate");
+        const branding = JSON.parse(row.branding_snapshot);
+        assert.equal(branding.name, "Synthetic A");
+        assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+        assert.equal(branding.vatNumber, "GB123456789");
+        const reopened = await apiRequest(`/enquiries/${enquiry.id}/quote`);
+        assert.equal(reopened.status, 200);
+        assert.equal(reopened.body.id, id);
+        assert.equal(reopened.body.projectDescription, row.project_description);
+      } finally {
+        if (previousApiKey === undefined) delete process.env.OPENAI_API_KEY;
+        else process.env.OPENAI_API_KEY = previousApiKey;
+      }
     });
     await t.test("enquiry-generated legacy drafts keep their quote type, layout data and correct links", async () => {
       const customerDetails = "Linked Customer\nSynthetic address\nSynthetic contact";
@@ -363,6 +412,99 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.ok(editorRead.body.projectDescription.includes("painted white"));
       const refreshed = await readQuoteThroughEditorApi(id);
       assert.equal(refreshed.body.projectDescription, editorRead.body.projectDescription);
+    });
+    await t.test("typed Save in Quotes mode creates, returns and reopens the persisted draft", async () => {
+      const fresh = (await request("/sessions", "POST", { requestId: randomUUID() })).body;
+      const source = "Create a quote for Taylor Reed in York for a front gate, 1.2m wide with a black powder coat.";
+      await request(`/sessions/${fresh.id}/capture`, "PATCH", { enabled: true });
+      plannedTurns.push({
+        reply: "Saving the draft quote.", tool: "create_draft_quote",
+        input: { ...quoteInput, customerName: "Taylor Reed", projectType: "Front gate", location: "York",
+          projectDescription: "Front gate, 1.2m wide with a black powder coat",
+          lineItems: [{ description: "Front gate", quantity: 1, unit: "item", unitPrice: 0 }] },
+      });
+      const saved = await request(`/sessions/${fresh.id}/messages`, "POST", {
+        requestId: randomUUID(), text: source, context: { type: "page", page: "/dashboard" },
+      });
+      const action = saved.body.actions.at(-1);
+      assert.equal(action.status, "succeeded");
+      const id = Number(action.result.href.split("/").at(-1));
+      assert.equal(action.result.href, `/quotes/manual/${id}`);
+      assert.equal(JSON.parse(action.result.text.split("\n\n").at(-1)).id, id);
+      assert.equal(JSON.parse(action.result.text.split("\n\n").at(-1)).brandingIdentity.name, "Synthetic A");
+      const row = (await pool!.query("SELECT * FROM quotes WHERE id=$1", [id])).rows[0];
+      assert.ok(row);
+      assert.equal(row.enquiry_id, null);
+      assert.ok(row.project_description.includes("Front gate"));
+      assert.ok(row.project_description.includes("black powder coat"));
+      assert.equal(JSON.parse(row.branding_snapshot).logoUrl, "https://assets.example.test/synthetic-logo.png");
+      const firstRead = await readQuoteThroughEditorApi(id);
+      const afterReload = await readQuoteThroughEditorApi(id);
+      assert.equal(firstRead.status, 200);
+      assert.equal(afterReload.body.id, id);
+      assert.equal(afterReload.body.projectDescription, firstRead.body.projectDescription);
+      const captureOff = await request(`/sessions/${fresh.id}/capture`, "PATCH", { enabled: false, quoteId: id });
+      assert.equal(captureOff.body.capture, false);
+      assert.equal(captureOff.body.activeQuoteId, id);
+    });
+    await t.test("voice Save persists the exact James Clark quote, branding and matching Open Quote ID", async () => {
+      const fresh = (await request("/sessions", "POST", { requestId: randomUUID() })).body;
+      const speech = "Create a quote for James Clark in Watford for a pair of garage gates. Opening is 2.6 metres wide by 1.8 metres high. Frameless and brace style, painted white.";
+      setTranscribedText(speech);
+      const audio = new FormData();
+      audio.append("requestId", randomUUID());
+      audio.append("audio", new Blob(["synthetic-audio"], { type: "audio/webm" }), "voice.webm");
+      const transcription = await fetch(`http://127.0.0.1:${address.port}/api/assistant/sessions/${fresh.id}/transcribe`, {
+        method: "POST", headers: { "x-test-owner": "owner-a" }, body: audio,
+      });
+      assert.equal(transcription.status, 200);
+      assert.equal((await transcription.json()).text, speech);
+      // The frontend puts a non-autosaved transcript in the editable composer.
+      // Pressing Save in Quotes mode temporarily enables draft-only persistence.
+      await request(`/sessions/${fresh.id}/capture`, "PATCH", { enabled: true });
+      plannedTurns.push({
+        reply: "Saving the draft quote.", tool: "create_draft_quote",
+        input: { ...quoteInput, customerName: "James Clark", projectType: "Gates", location: "Watford",
+          projectDescription: "Pair of garage gates",
+          lineItems: [{ description: "Pair of garage gates", quantity: 1, unit: "pair", unitPrice: 0 }] },
+      });
+      const saved = await request(`/sessions/${fresh.id}/messages`, "POST", {
+        requestId: randomUUID(), text: speech, context: { type: "page", page: "/dashboard" },
+      });
+      const action = saved.body.actions.at(-1);
+      assert.equal(action.status, "succeeded");
+      const id = Number(action.result.href.split("/").at(-1));
+      assert.equal(action.result.href, `/quotes/manual/${id}`);
+      const returned = JSON.parse(action.result.text.split("\n\n").at(-1));
+      assert.equal(returned.id, id);
+      assert.equal(returned.brandingIdentity.name, "Synthetic A");
+      const row = (await pool!.query("SELECT * FROM quotes WHERE id=$1", [id])).rows[0];
+      assert.ok(row, "Save must create a database row");
+      assert.equal(row.enquiry_id, null);
+      assert.ok(row.customer_details.includes("James Clark"));
+      for (const detail of ["Watford", "pair of garage gates", "2.6m wide × 1.8m high", "frameless and brace style", "painted white"]) {
+        assert.ok(row.project_description.toLowerCase().includes(detail.toLowerCase()), `Missing persisted voice detail: ${detail}`);
+      }
+      const branding = JSON.parse(row.branding_snapshot);
+      assert.equal(branding.name, "Synthetic A");
+      assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(branding.address, "1 Test Road");
+      const firstRead = await readQuoteThroughEditorApi(id);
+      assert.equal(firstRead.status, 200, JSON.stringify(firstRead.body));
+      assert.equal(firstRead.body.customerName, "James Clark");
+      assert.equal(firstRead.body.location, "Watford");
+      assert.equal(firstRead.body.projectType, "Gates");
+      for (const detail of ["2.6m wide × 1.8m high", "frameless and brace style", "painted white"]) {
+        assert.ok(firstRead.body.projectDescription.toLowerCase().includes(detail.toLowerCase()));
+      }
+      const reloaded = await readQuoteThroughEditorApi(id);
+      assert.equal(reloaded.body.id, id);
+      assert.equal(reloaded.body.projectDescription, firstRead.body.projectDescription);
+      assert.equal(JSON.parse(reloaded.body.brandingSnapshot).logoUrl, branding.logoUrl);
+      const captureOff = await request(`/sessions/${fresh.id}/capture`, "PATCH", { enabled: false, quoteId: id });
+      assert.equal(captureOff.body.capture, false);
+      assert.equal(captureOff.body.activeQuoteId, id);
+      setTranscribedText("Change width to 2460 mm");
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

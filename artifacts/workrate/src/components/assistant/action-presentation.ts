@@ -39,9 +39,12 @@ export function actionPresentation(action: AssistantAction, history: AssistantAc
   const href = safeInternalHref(action.result?.href);
   const prior = history.filter(a => a.status === "succeeded" && a.result?.href === href);
   const stored = persistedQuote(action);
-  const fields = (stored ?? Object.assign({}, ...prior.map(a => a.input), action.input)) as Record<string, unknown>;
+  const persistedId = stored && Number.isInteger(stored.id) && Number(stored.id) > 0 ? Number(stored.id) : null;
+  const persistedHref = persistedId ? `/quotes/manual/${persistedId}` : null;
+  const confirmed = !!persistedId && href === persistedHref;
+  const fields = (confirmed ? stored : Object.assign({}, ...prior.map(a => a.input), action.input)) as Record<string, unknown>;
   const source = (action as AssistantAction & { sourceText?: string }).sourceText ?? "";
-  const description = [fields.projectDescription, fields.notes, stored ? "" : source].filter(v => typeof v === "string").join("\n");
+  const description = [fields.projectDescription, fields.notes, confirmed ? "" : source].filter(v => typeof v === "string").join("\n");
   const kind = action.tool.includes("invoice") ? "Invoice" : action.tool.includes("enquiry") ? "Enquiry"
     : action.tool.includes("quote") ? "Quote" : action.tool.includes("job") ? "Job" : "Information";
   const draft = kind === "Quote" && quoteAction(action);
@@ -49,19 +52,28 @@ export function actionPresentation(action: AssistantAction, history: AssistantAc
     : action.status === "failed" ? "Not saved"
     : action.status === "cancelled" ? "Dismissed"
     : action.status === "approved" ? "Saving"
-    : draft ? stored ? "Draft quote saved" : "Quote details"
+    : draft ? confirmed ? "Draft quote saved" : action.status === "succeeded" ? "Quote not confirmed" : "Quote details"
     : action.tool.startsWith("create_") || action.tool.startsWith("update_") || action.tool.startsWith("add_") ? `${kind} saved`
     : action.tool === "draft_payment_reminder" ? "Reminder ready to review" : `${kind} details`;
   const items = Array.isArray(fields.lineItems) ? fields.lineItems as Array<Record<string, unknown>> : [];
-  const pricingRequired = draft && (stored ? items.some(i => !(Number(i.unitPrice) > 0)) : action.status === "pending" && items.some(i => !(Number(i.unitPrice) > 0)));
+  const pricingRequired = draft && (confirmed
+    ? items.some(i => !(Number(i.unitPrice) > 0))
+    : action.status === "pending" && items.some(i => !(Number(i.unitPrice) > 0)));
   const checks = [
     fields.customerName ? "Customer details captured" : "",
-    stored
-      ? /\d+(?:\.\d+)?\s*(?:mm|cm|m\b|metres?|meters?|feet|ft|inches?)/i.test(description) ? "Measurements captured" : ""
+    confirmed
+      ? /\d+(?:\.\d+)?\s*(?:mm|cm|m\b|metres?|meters?|feet|ft|inches?)/i.test(description) ? "Measurements saved" : ""
       : action.status === "pending" && (Array.isArray(fields.measurements) && fields.measurements.length || /\d\s*(?:mm|cm|m\b|metres?|feet|ft|inches?)/i.test(description)) ? "Measurements captured" : "",
-    (stored || action.status === "pending") && description.trim() ? "Specification captured" : "",
+    confirmed && description.trim() ? "Specification saved" : action.status === "pending" && description.trim() ? "Specification captured" : "",
+    confirmed && fields.brandingIdentity && typeof fields.brandingIdentity === "object"
+      && ((fields.brandingIdentity as Record<string, unknown>).name || (fields.brandingIdentity as Record<string, unknown>).logoUrl)
+      ? "Company branding applied" : "",
   ].filter(Boolean);
-  return { title, kind, fields, href, pricingRequired, checks: /^(?:create_|update_|add_)/.test(action.tool) ? checks : [],
+  return {
+    title, kind, fields, href: draft && !confirmed ? null : href,
+    message: draft && action.status === "succeeded" && !confirmed
+      ? "We couldn’t confirm that a quote was saved. Check Quotes before trying again." : "",
+    pricingRequired, checks: /^(?:create_|update_|add_)/.test(action.tool) ? checks : [],
     customer: typeof fields.customerName === "string" ? fields.customerName : "",
     summary: [fields.projectType, fields.location].filter(v => typeof v === "string" && v.trim()).join(" · "),
   };

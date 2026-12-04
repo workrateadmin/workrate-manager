@@ -9,7 +9,7 @@ import { actionPresentation, publicReply } from "./action-presentation";
 const quote: AssistantAction = {
   id: "internal-action-secret", tool: "create_draft_quote", status: "succeeded", title: "create_draft_quote succeeded",
   input: { customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates, 2.6 metres wide and 1.8 metres high. Frameless and brace style. Painted white.", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }] },
-  result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates. Dimensions: 2.6m wide × 1.8m high. Frameless and brace style. Painted white.", notes: "", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }] })}`, href: "/quotes/manual/123" },
+  result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates. Dimensions: 2.6m wide × 1.8m high. Frameless and brace style. Painted white.", notes: "", lineItems: [{ description: "Gates", quantity: 1, unitPrice: 0 }], brandingIdentity: { name: "Clark Gates", logoUrl: "/objects/company-logo.png" } })}`, href: "/quotes/manual/123" },
 };
 beforeEach(() => vi.stubGlobal("React", React));
 function html(action: AssistantAction) {
@@ -18,7 +18,7 @@ function html(action: AssistantAction) {
 describe("customer-facing confirmations", () => {
   it("shows a useful saved quote summary, not execution output", () => {
     const output = html(quote);
-    for (const text of ["Draft quote saved", "James Clark", "Gates", "Watford", "Measurements captured", "Specification captured", "Pricing still required", "Open Quote"]) expect(output).toContain(text);
+    for (const text of ["Draft quote saved", "James Clark", "Gates", "Watford", "Measurements saved", "Specification saved", "Company branding applied", "Pricing still required", "Open Quote"]) expect(output).toContain(text);
     expect(output).not.toContain("create_draft_quote");
     expect(output).not.toContain("succeeded");
     expect(output).not.toContain("do not display");
@@ -45,7 +45,15 @@ describe("customer-facing confirmations", () => {
     const withoutDimensions = { ...quote, result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates.", notes: "", lineItems: [] })}`, href: "/quotes/manual/123" } };
     const output = html(withoutDimensions);
     expect(output).not.toContain("Measurements captured");
-    expect(output).toContain("Specification captured");
+    expect(output).toContain("Specification saved");
+  });
+  it("does not show saved or open a Quote when persisted result and link IDs disagree", () => {
+    const mismatched = { ...quote, result: { ...quote.result!, href: "/quotes/manual/124" } };
+    const output = html(mismatched);
+    expect(output).toContain("Quote not confirmed");
+    expect(output).toContain("couldn’t confirm that a quote was saved");
+    expect(output).not.toContain("Draft quote saved");
+    expect(output).not.toContain("Open Quote");
   });
   it("keeps proposals awaiting explicit approval with human-readable item values", () => {
     const output = html({ ...quote, status: "pending", input: { ...quote.input, lineItems: [{ description: "Garage gates", quantity: 2, unitPrice: 450, unit: "item" }] } });

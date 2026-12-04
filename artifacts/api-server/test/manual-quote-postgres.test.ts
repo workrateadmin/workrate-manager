@@ -91,7 +91,11 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       assert.equal(stored.rows[0].enquiry_id, null);
       assert.equal(stored.rows[0].customer_details, "Synthetic Customer\nsynthetic@example.test\n00000");
       assert.equal(stored.rows[0].owner_user_id, "synthetic-owner");
-      assert.equal(JSON.parse(stored.rows[0].branding_snapshot).manualQuoteDetails.location, "Test site");
+      const branding = JSON.parse(stored.rows[0].branding_snapshot);
+      assert.equal(branding.manualQuoteDetails.location, "Test site");
+      assert.equal(branding.name, "Synthetic Business");
+      assert.equal(branding.logoUrl, "/objects/uploads/test.png");
+      assert.equal(branding.companyRegNumber, "12345678");
       assert.equal(providerCalls.length, 0);
     });
     await t.test("GET reopens and PATCH updates without nonexistent columns", async () => {

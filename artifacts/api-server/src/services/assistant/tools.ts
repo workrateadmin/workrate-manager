@@ -4,8 +4,9 @@ import {
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable, financeAuditEventsTable,
 } from "@workspace/db";
 import { CreateEnquiryBody } from "@workspace/api-zod";
-import { manualQuoteDraftValues } from "../../lib/manual-quote-draft";
-import { hydrateManualQuote, storeManualQuoteDetails } from "../../lib/manual-quote-storage";
+import { createManualQuoteDraft, mergeManualQuoteBrandingSnapshot } from "../../lib/manual-quote-draft";
+import { hasBrandingSnapshot, hydrateManualQuote } from "../../lib/manual-quote-storage";
+import { companyBrandingSnapshot } from "../../lib/document-branding";
 import { calculateManualQuoteTotals, calculateManualQuoteDeposit, normalizeManualQuoteLineItems } from "../../lib/manual-quote-financials";
 import { AssistantError, parseTool, type Measurement, type ToolName } from "./contracts";
 import { evidenceState, finiteNonNegative } from "../jobCostEvidence";
@@ -61,7 +62,20 @@ function safeQuote(quote: typeof quotesTable.$inferSelect) {
     lineItems: q.lineItems ? JSON.parse(q.lineItems) : null, vatRate: q.vatRate, totalWithVat: q.totalWithVat,
     status: q.status, proposalStatus: q.proposalStatus, depositType: q.depositType, depositPercent: q.depositPercent,
     invoiceNumber: q.invoiceNumber, dueDate: q.dueDate,
+    brandingIdentity: quoteBrandingIdentity(q.brandingSnapshot),
   };
+}
+function quoteBrandingIdentity(snapshot: string | null) {
+  if (!snapshot) return null;
+  try {
+    const value: unknown = JSON.parse(snapshot);
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const source = value as Record<string, unknown>;
+    if (!Object.keys(source).some(key => key !== "manualQuoteDetails")) return null;
+    const keys = ["documentMode", "name", "address", "phone", "email", "website", "companyRegNumber",
+      "vatNumber", "brandColourPrimary", "brandColourSecondary", "logoUrl"] as const;
+    return Object.fromEntries(keys.map(key => [key, source[key] ?? null]));
+  } catch { return null; }
 }
 function quoteHref(quote: typeof quotesTable.$inferSelect) {
   return quote.documentType === "invoice" ? `/invoices/${quote.id}`
@@ -132,15 +146,18 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       for (const [key, value] of Object.entries(capturedContacts(transcript))) if (fields[key] === undefined) fields[key] = value;
       const lines = (fields.lineItems as Array<Record<string, unknown>>).map(({ unit, ...item }) => ({ ...item, ...(unit == null ? {} : { unit }) }));
       const merged = quoteMeasurements([], (measurements ?? []) as Measurement[], transcript);
-      const values = manualQuoteDraftValues({
+      const values = {
         ...fields, lineItems: lines,
         projectDescription: quoteCaptureDescription(fields.projectDescription as string | undefined, transcript, [], merged) || undefined,
-      }, userId);
+        ...(merged.length ? { notes: measurementNotes(fields.notes as string | undefined, merged) } : {}),
+      };
+      let row = await createManualQuoteDraft(tx, userId, values);
       if (merged.length) {
-        values.brandingSnapshot = withMeasurements(values.brandingSnapshot, merged);
-        values.notes = measurementNotes(values.notes, merged);
+        [row] = await tx.update(quotesTable).set({
+          brandingSnapshot: withMeasurements(row.brandingSnapshot, merged),
+          updatedAt: new Date(),
+        }).where(eq(quotesTable.id, row.id)).returning();
       }
-      const [row] = await tx.insert(quotesTable).values(values).returning();
       return { text: `Saved draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id, data: safeQuote(row) };
     }
     case "read_quote": {
@@ -176,15 +193,14 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       if (!customerName.trim()) throw new AssistantError("A customer name is required.");
       const email = String(fields.customerEmail ?? stored.emailRecipient ?? "");
       const phone = String(fields.customerPhone ?? q.customerPhone ?? "");
-      const branding = storeManualQuoteDetails(stored.brandingSnapshot, {
+      const quoteDetails = {
         customerName, customerPhone: phone || null,
         projectType: String(fields.projectType ?? q.projectType ?? "") || null,
         location: String(fields.location ?? q.location ?? "") || null,
         termsAndConditions: String(fields.termsAndConditions ?? q.termsAndConditions ?? "") || null,
-      });
+      };
       const updates: Partial<typeof quotesTable.$inferInsert> = { updatedAt: new Date() };
       const changesCustomer = ["customerName", "customerEmail", "customerPhone"].some(key => fields[key] !== undefined);
-      const changesMetadata = changesCustomer || ["projectType", "location", "termsAndConditions"].some(key => fields[key] !== undefined);
       if (changesCustomer) updates.customerDetails = [customerName, email, phone].filter(Boolean).join("\n");
       if (fields.customerEmail !== undefined) updates.emailRecipient = email || null;
       if (fields.projectDescription !== undefined || transcript.trim()) {
@@ -195,7 +211,14 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       }
       if (fields.assumptions !== undefined || dimensionsChanged) updates.assumptions = correctCapturedDimensions(String(fields.assumptions ?? stored.assumptions ?? ""), previousMeasurements, merged) || null;
       if (fields.notes !== undefined || merged.length) updates.notes = measurementNotes(correctCapturedDimensions(String(fields.notes ?? stored.notes ?? ""), previousMeasurements, merged), merged) || null;
-      if (changesMetadata || merged.length) updates.brandingSnapshot = merged.length ? withMeasurements(branding, merged) : branding;
+      let companySnapshot: string | null = null;
+      if (!hasBrandingSnapshot(stored.brandingSnapshot)) {
+        const [company] = await tx.select().from(companiesTable)
+          .where(eq(companiesTable.ownerUserId, userId)).limit(1);
+        companySnapshot = companyBrandingSnapshot(company as Record<string, unknown> | undefined, quoteDetails.termsAndConditions);
+      }
+      const nextBranding = mergeManualQuoteBrandingSnapshot(stored.brandingSnapshot, companySnapshot, quoteDetails);
+      updates.brandingSnapshot = merged.length ? withMeasurements(nextBranding, merged) : nextBranding;
       if (fields.lineItems !== undefined || fields.vatRate !== undefined || dimensionsChanged) {
         updates.lineItems = correctedLines ? JSON.stringify(correctedLines) : null;
         updates.vatRate = String(vatRate); updates.estimatedTotal = String(totals.subtotal);
