@@ -1,27 +1,35 @@
-import { useEffect } from "react";
-import { useGetDashboard, useListJobs, useListAiCalls, useListEnquiries, getListEnquiriesQueryKey } from "@workspace/api-client-react";
-import { useClerk, useUser } from "@clerk/react";
-import { Card, CardContent } from "@/components/ui/card";
-import { formatCurrency, formatDate } from "@/lib/utils";
-import { Skeleton } from "@/components/ui/skeleton";
+import { useEffect, useMemo } from "react";
+import {
+  useGetDashboard, getGetDashboardQueryKey,
+  useListJobs, getListJobsQueryKey,
+  useListQuotes, getListQuotesQueryKey,
+  useListInvoices, getListInvoicesQueryKey,
+  useListEnquiries, getListEnquiriesQueryKey,
+  useListAiCalls,
+} from "@workspace/api-client-react";
+import { useUser } from "@clerk/react";
 import { Link } from "wouter";
+import { format, isToday, parseISO, addDays, startOfDay } from "date-fns";
+import {
+  Inbox, ChevronRight, Sparkles, Calendar, MapPin, Phone, PhoneOff, PhoneForwarded,
+  CheckCircle2, AlertCircle, Timer, Plus, FileText, Quote, Briefcase, RotateCw,
+  type LucideIcon,
+} from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { FIRST_ENQUIRY_SEEN_KEY } from "@/components/setup-banner";
-import {
-  Inbox, TrendingUp, ChevronRight, MessageSquare, Briefcase, Sparkles,
-  Calendar, CalendarDays, Clock, MapPin, Phone, PhoneOff, PhoneForwarded,
-  CheckCircle2, AlertCircle, Timer, ArrowUpRight, Wrench, Circle, LogOut,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
 import { SummaryCard, parseSummary } from "@/components/summary-card";
-import { eventsFromJobs, EVENT_CONFIG } from "./schedule";
+import { openAssistant } from "@/lib/assistant-events";
 import {
-  format, isToday, parseISO, addDays, isBefore, isAfter,
-  startOfDay, formatDistanceToNow, startOfWeek, addDays as addD,
-} from "date-fns";
-import { cn } from "@/lib/utils";
+  pipelineSummary, activeJobs, invoicedThisMonth, paymentsDue, greetingFor,
+  PIPELINE_STAGE_LABELS, type PipelineStage,
+} from "@/lib/dashboard-metrics";
+import { eventsFromJobs, EVENT_CONFIG } from "./schedule";
 
-/* ── Status helpers ─────────────────────────────────────────────────────── */
+/* ── Status helpers (shared with other pages) ───────────────────────────── */
 export function getStatusColorBarClass(status: string) {
   switch (status) {
     case "new_enquiry":      return "bg-teal-500";
@@ -51,564 +59,338 @@ export function StatusBadge({ status }: { status: string }) {
   );
 }
 
-const STATUS_CONFIG: Record<string, { label: string; bar: string; badge: string; text: string }> = {
-  new_enquiry:     { label: "New",          bar: "#14b8a6", badge: "#ccfbf1", text: "#0f766e" },
-  reviewing:       { label: "Reviewing",    bar: "#f59e0b", badge: "#fef3c7", text: "#92400e" },
-  survey_required: { label: "Survey Req.",  bar: "#f59e0b", badge: "#fef3c7", text: "#92400e" },
-  quote_sent:      { label: "Quote Sent",   bar: "#8b5cf6", badge: "#ede9fe", text: "#5b21b6" },
-  won:             { label: "Won",          bar: "#10b981", badge: "#d1fae5", text: "#065f46" },
-  lost:            { label: "Lost",         bar: "#ef4444", badge: "#fee2e2", text: "#991b1b" },
+const REFRESH = 60_000;
+const STAGE_BAR: Record<PipelineStage, string> = {
+  reviewing: "bg-primary/40",
+  survey_required: "bg-primary/70",
+  quote_sent: "bg-primary",
 };
 
 /* ── Main dashboard ─────────────────────────────────────────────────────── */
 export default function Dashboard() {
-  const { data: stats, isLoading, isError } = useGetDashboard();
+  const { user } = useUser();
   const { toast } = useToast();
+
+  const dash = useGetDashboard({ query: { queryKey: getGetDashboardQueryKey(), refetchInterval: REFRESH } });
+  const quotesQ = useListQuotes({ query: { queryKey: getListQuotesQueryKey(), refetchInterval: REFRESH } });
+  const invoicesQ = useListInvoices({ query: { queryKey: getListInvoicesQueryKey(), refetchInterval: REFRESH } });
+  const jobsQ = useListJobs({ query: { queryKey: getListJobsQueryKey(), refetchInterval: REFRESH } });
   const { data: enquiries } = useListEnquiries(undefined, {
     query: { queryKey: getListEnquiriesQueryKey(), refetchInterval: 30_000 },
   });
 
-  // Show a one-time "widget is live" toast when the very first enquiry arrives.
+  // One-time "widget is live" toast when the very first enquiry arrives.
   useEffect(() => {
     if (!enquiries || enquiries.length === 0) return;
     if (localStorage.getItem(FIRST_ENQUIRY_SEEN_KEY) === "1") return;
-    // Mark seen — setup-banner will also pick this up on next render.
     localStorage.setItem(FIRST_ENQUIRY_SEEN_KEY, "1");
-    toast({
-      title: "🎉 Your widget is live!",
-      description: "Your first enquiry just came in through your website.",
-    });
+    toast({ title: "Your widget is live", description: "Your first enquiry just came in through your website." });
   }, [enquiries]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  if (isLoading) {
-    return (
-      <div className="-mx-4 sm:-mx-6 md:-mx-8 -mt-8">
-        <div className="bg-sidebar px-6 md:px-10 py-8">
-          <Skeleton className="h-7 w-40 bg-white/10 mb-2" />
-          <Skeleton className="h-4 w-24 bg-white/10" />
-        </div>
-        <div className="grid grid-cols-2 md:grid-cols-4">
-          {[1, 2, 3, 4].map((i) => <Skeleton key={i} className="h-24 bg-sidebar/60" />)}
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 mt-6 gap-4 px-4 sm:px-6 md:px-8">
-          {[1, 2, 3].map((i) => <Skeleton key={i} className="h-64" />)}
-        </div>
-      </div>
-    );
-  }
+  const quotes = quotesQ.data;
+  const invoices = invoicesQ.data;
+  const jobs = jobsQ.data;
 
-  if (isError || !stats) {
-    return (
-      <div className="text-destructive font-medium p-4 border border-destructive/20 bg-destructive/10 rounded-xl">
-        Failed to load dashboard data.
-      </div>
-    );
-  }
+  const metrics = useMemo(() => {
+    const now = new Date();
+    return {
+      pipeline: pipelineSummary(quotes ?? []),
+      jobs: activeJobs(jobs ?? []),
+      invoiced: invoicedThisMonth(invoices ?? [], now),
+      due: paymentsDue(invoices ?? [], now),
+    };
+  }, [quotes, invoices, jobs]);
 
-  const inProgress = stats.reviewing + stats.surveyRequired;
+  const upcoming = useMemo(() => {
+    const today = startOfDay(new Date());
+    const end = addDays(today, 14);
+    return eventsFromJobs(jobs ?? [])
+      .filter((e) => {
+        const d = parseISO(e.date);
+        return !isNaN(d.getTime()) && d >= today && d < end;
+      })
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(0, 5);
+  }, [jobs]);
 
-  const metricCards = [
-    { label: "New Enquiries", count: stats.newEnquiries, color: "#2dd4bf", bg: "rgba(45,212,191,0.10)", borderColor: "#2dd4bf" },
-    { label: "In Progress",   count: inProgress,          color: "#f59e0b", bg: "rgba(245,158,11,0.10)",  borderColor: "#f59e0b" },
-    { label: "Quoted",        count: stats.quoteSent,     color: "#8b5cf6", bg: "rgba(139,92,246,0.10)", borderColor: "#8b5cf6" },
-    { label: "Won",           count: stats.won,           color: "#10b981", bg: "rgba(16,185,129,0.10)", borderColor: "#10b981" },
-  ];
-
-  const totalPipelineEnquiries = stats.newEnquiries + inProgress + stats.quoteSent;
-  const breakDown = [
-    { label: "New",      value: stats.newEnquiries, color: "bg-teal-400",   hex: "#2dd4bf", percent: totalPipelineEnquiries ? (stats.newEnquiries / totalPipelineEnquiries) * 100 : 0 },
-    { label: "In Progress", value: inProgress,       color: "bg-amber-400", hex: "#f59e0b", percent: totalPipelineEnquiries ? (inProgress / totalPipelineEnquiries) * 100 : 0 },
-    { label: "Quoted",   value: stats.quoteSent,     color: "bg-violet-400",hex: "#8b5cf6", percent: totalPipelineEnquiries ? (stats.quoteSent / totalPipelineEnquiries) * 100 : 0 },
-  ];
+  const now = new Date();
+  const firstName = user?.firstName || user?.fullName?.split(" ")[0] || "";
+  const queries = [dash, quotesQ, invoicesQ, jobsQ];
+  const isLoading = queries.some((q) => q.isLoading);
+  const isError = queries.some((q) => q.isError);
 
   return (
-    <div className="animate-in fade-in-0 duration-500">
-      {/* ── Full-bleed dark header ───────────────────────────────────────── */}
-      <div className="-mx-4 sm:-mx-6 md:-mx-8 -mt-8 bg-sidebar">
-        {/* Title row */}
-        <div className="flex items-end justify-between px-6 md:px-10 pt-7 pb-6">
-          <div>
-            <p className="text-[11px] font-bold text-sidebar-foreground/40 uppercase tracking-[0.1em] mb-1">Overview</p>
-            <h1 className="text-[26px] font-black text-sidebar-foreground tracking-tight leading-none">Dashboard</h1>
-          </div>
-          <p className="text-xs text-sidebar-foreground/40 font-medium">Last updated: just now</p>
+    <div className="max-w-7xl mx-auto animate-in fade-in-0 duration-300">
+      {/* Greeting */}
+      <div className="flex items-start justify-between gap-4 mb-6">
+        <div>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground" data-testid="text-greeting">
+            {greetingFor(now)}{firstName ? `, ${firstName}` : ""}
+          </h1>
+          <p className="text-sm text-muted-foreground mt-1">Here's what's happening with your business today.</p>
         </div>
+        <div className="hidden sm:flex items-center gap-2 rounded-lg border bg-card px-3 h-9 text-sm font-semibold text-foreground shrink-0">
+          <Calendar className="w-4 h-4 text-muted-foreground" />
+          {format(now, "EEE d MMM")}
+        </div>
+      </div>
 
-        {/* Metric strip */}
-        <div className="grid grid-cols-2 md:grid-cols-4" style={{ gap: 1 }}>
-          {metricCards.map((m, i) => (
-            <div
-              key={m.label}
-              className={cn(
-                "px-6 md:px-8 py-5",
-                i === 0 && "md:rounded-tl-lg",
-                i === 3 && "md:rounded-tr-lg",
-              )}
-              style={{
-                background: m.bg,
-                borderTop: `3px solid ${m.borderColor}`,
-              }}
-            >
-              <p className="text-[11px] font-bold uppercase tracking-[0.07em] mb-2.5 text-sidebar-foreground/50">
-                {m.label}
-              </p>
-              <div className="flex items-baseline gap-2">
-                <span className="text-[44px] font-black text-white leading-none tracking-tight">{m.count}</span>
-              </div>
-              <Circle
-                size={6}
-                className="mt-2"
-                style={{ color: m.color, fill: m.color }}
+      {isError ? (
+        <Card className="border-destructive/30">
+          <CardContent className="p-6 flex flex-col sm:flex-row sm:items-center gap-4">
+            <AlertCircle className="w-5 h-5 text-destructive shrink-0" />
+            <div className="flex-1">
+              <p className="font-bold text-foreground">Couldn't load your dashboard</p>
+              <p className="text-sm text-muted-foreground">Check your connection and try again.</p>
+            </div>
+            <Button variant="outline" onClick={() => queries.forEach((q) => q.refetch())} className="gap-2" data-testid="button-retry-dashboard">
+              <RotateCw className="w-4 h-4" /> Retry
+            </Button>
+          </CardContent>
+        </Card>
+      ) : isLoading || !dash.data ? (
+        <DashboardSkeleton />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 flex flex-col gap-6">
+            <PipelineHero summary={metrics.pipeline} />
+
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+              <MetricTile icon={Quote} label="Open quotes" value={formatCurrency(metrics.pipeline.total)} sub={`${metrics.pipeline.count} active`} href="/quotes" testId="metric-quotes" />
+              <MetricTile icon={Briefcase} label="Active jobs" value={String(metrics.jobs.active)} sub={`${metrics.jobs.inProgress} in progress`} href="/jobs" testId="metric-jobs" />
+              <MetricTile icon={FileText} label="Invoiced (MTD)" value={formatCurrency(metrics.invoiced.total)} sub={`${metrics.invoiced.count} invoice${metrics.invoiced.count === 1 ? "" : "s"}`} href="/invoices" testId="metric-invoiced" />
+              <MetricTile
+                icon={AlertCircle}
+                label="Payments due"
+                value={formatCurrency(metrics.due.total)}
+                sub={metrics.due.overdue > 0 ? `${metrics.due.overdue} overdue` : `${metrics.due.count} awaiting`}
+                subClass={metrics.due.overdue > 0 ? "text-destructive font-semibold" : undefined}
+                href="/invoices"
+                testId="metric-due"
               />
             </div>
-          ))}
+
+            <RecentEnquiries items={dash.data.recentEnquiries} />
+          </div>
+
+          <div className="flex flex-col gap-6">
+            <QuickActions />
+            <UpcomingSchedule events={upcoming} />
+          </div>
         </div>
+      )}
+
+      {/* Existing widgets kept reachable */}
+      {!isLoading && !isError && dash.data && (
+        <div className="space-y-6 mt-6">
+          <TodaysCallsWidget />
+          <AiSummariesSection recentEnquiries={dash.data.recentEnquiries} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6" data-testid="dashboard-loading">
+      <div className="lg:col-span-2 flex flex-col gap-6">
+        <Skeleton className="h-48 rounded-2xl" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-24 rounded-xl" />)}
+        </div>
+        <Skeleton className="h-64 rounded-2xl" />
       </div>
-
-      {/* ── Full-bleed 3-column body ─────────────────────────────────────── */}
-      <div className="-mx-4 sm:-mx-6 md:-mx-8 flex flex-col md:flex-row border-b border-border/60" style={{ minHeight: 480 }}>
-
-        {/* Col 1 — Recent Leads ─────────────────────────────────────────── */}
-        <div className="flex-1 bg-card border-b md:border-b-0 md:border-r border-border/60 flex flex-col overflow-hidden">
-          <div className="flex items-center justify-between px-6 md:px-7 py-5 border-b border-border/60 shrink-0">
-            <span className="text-sm font-extrabold text-foreground tracking-tight">Recent Leads</span>
-            <Link href="/enquiries" className="flex items-center gap-1 text-[12px] font-bold text-primary hover:text-primary/80 transition-colors">
-              View all <ChevronRight className="w-3.5 h-3.5" />
-            </Link>
-          </div>
-
-          <div className="flex-1 overflow-y-auto">
-            {stats.recentEnquiries.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 px-6 text-center h-full">
-                <div className="w-14 h-14 bg-primary/10 text-primary rounded-full flex items-center justify-center mb-4">
-                  <Inbox className="w-7 h-7" />
-                </div>
-                <h3 className="text-base font-bold mb-1">Pipeline is empty</h3>
-                <p className="text-sm text-muted-foreground font-medium mb-5">Share your chat link to capture leads.</p>
-                <Link href="/chat">
-                  <Button size="sm" className="font-semibold rounded-full gap-2">
-                    <MessageSquare className="w-3.5 h-3.5" /> View Chat Widget
-                  </Button>
-                </Link>
-              </div>
-            ) : (
-              stats.recentEnquiries.map((enq, i) => {
-                const cfg = STATUS_CONFIG[enq.status] ?? STATUS_CONFIG.new_enquiry;
-                const initials = (enq.customerName || "?")
-                  .split(" ")
-                  .map((w: string) => w[0])
-                  .slice(0, 2)
-                  .join("")
-                  .toUpperCase();
-                return (
-                  <Link key={enq.id} href={`/enquiries/${enq.id}`}>
-                    <div
-                      className={cn(
-                        "flex items-center gap-3.5 px-6 md:px-7 py-4 cursor-pointer hover:bg-secondary/40 transition-colors",
-                        i < stats.recentEnquiries.length - 1 && "border-b border-border/40"
-                      )}
-                    >
-                      {/* Status bar */}
-                      <div className="w-[3px] h-11 rounded-full shrink-0" style={{ background: cfg.bar }} />
-
-                      {/* Avatar */}
-                      <div
-                        className="w-10 h-10 rounded-full flex items-center justify-center text-[13px] font-black shrink-0"
-                        style={{ background: `${cfg.bar}20`, color: cfg.bar }}
-                      >
-                        {initials}
-                      </div>
-
-                      {/* Info */}
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 mb-1">
-                          <span className="text-sm font-bold text-foreground leading-none">{enq.customerName}</span>
-                          <span
-                            className="text-[9.5px] font-extrabold uppercase tracking-[0.05em] px-1.5 py-0.5 rounded"
-                            style={{ background: cfg.badge, color: cfg.text }}
-                          >
-                            {cfg.label}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs text-muted-foreground font-medium">
-                          {enq.projectType && (
-                            <span className="flex items-center gap-1">
-                              <Briefcase className="w-2.5 h-2.5" />
-                              {enq.projectType}
-                            </span>
-                          )}
-                          {enq.location && (
-                            <span className="flex items-center gap-1">
-                              <MapPin className="w-2.5 h-2.5" />
-                              {enq.location}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Date */}
-                      <div className="shrink-0 flex items-center gap-1 text-[11.5px] text-muted-foreground font-medium">
-                        <Calendar className="w-3 h-3" />
-                        {formatDate(enq.createdAt)}
-                      </div>
-                    </div>
-                  </Link>
-                );
-              })
-            )}
-          </div>
-        </div>
-
-        {/* Col 2 — Pipeline Value + Quick Actions ──────────────────────── */}
-        <div className="flex-1 bg-background border-b md:border-b-0 md:border-r border-border/60 flex flex-col overflow-hidden">
-          {/* Pipeline value card */}
-          <div className="m-5 mb-3 bg-sidebar rounded-2xl p-6 relative overflow-hidden shrink-0">
-            <div className="absolute right-[-16px] bottom-[-16px] opacity-[0.05] pointer-events-none">
-              <TrendingUp className="w-36 h-36 text-white" />
-            </div>
-
-            <p className="text-[11px] font-bold uppercase tracking-[0.1em] text-sidebar-foreground/45 mb-2.5">
-              Total Pipeline Value
-            </p>
-            <p className="text-[50px] font-black tracking-tight leading-none text-white mb-2.5">
-              {formatCurrency(stats.totalQuoteValue)}
-            </p>
-            <div className="flex items-center gap-2 mb-5">
-              <span className="flex items-center gap-1 bg-emerald-500/18 text-emerald-400 rounded-md px-2.5 py-1 text-[11.5px] font-bold">
-                <ArrowUpRight className="w-3 h-3" /> Active pipeline
-              </span>
-            </div>
-
-            {/* Segmented bar */}
-            <div className="flex rounded h-[5px] overflow-hidden gap-[1px] mb-4">
-              {breakDown.map((b) =>
-                b.value > 0 ? (
-                  <div key={b.label} className={cn("h-full", b.color)} style={{ flex: b.value }} />
-                ) : null
-              )}
-            </div>
-
-            {/* Stage legend */}
-            {breakDown.map((b) => (
-              <div
-                key={b.label}
-                className="flex items-center justify-between py-[5px] border-b border-white/[0.05] last:border-0"
-              >
-                <div className="flex items-center gap-2">
-                  <div className="w-2 h-2 rounded-[2px] shrink-0" style={{ background: b.hex }} />
-                  <span className="text-[12.5px] font-medium text-sidebar-foreground/70">{b.label}</span>
-                </div>
-                <span className="text-[12.5px] font-bold text-sidebar-foreground/90">{b.value}</span>
-              </div>
-            ))}
-          </div>
-
-          {/* Quick Actions */}
-          <div className="mx-5 mb-5 bg-card rounded-2xl border border-border/60 px-5 py-4 shrink-0">
-            <p className="text-[13px] font-extrabold text-foreground tracking-tight mb-3">Quick Actions</p>
-            {[
-              { icon: TrendingUp, label: "View full pipeline",   sub: `${stats.newEnquiries + inProgress + stats.quoteSent} total enquiries`, href: "/enquiries" },
-              { icon: Wrench,     label: "Update company rates", sub: "Labour rates & markup",                                                 href: "/settings" },
-            ].map((a, i) => (
-              <Link key={i} href={a.href}>
-                <div
-                  className={cn(
-                    "flex items-center gap-3 py-2.5 cursor-pointer hover:opacity-80 transition-opacity",
-                    i === 0 && "border-b border-border/60"
-                  )}
-                >
-                  <div className="w-9 h-9 rounded-xl bg-secondary flex items-center justify-center shrink-0">
-                    <a.icon className="w-4 h-4 text-primary" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] font-bold text-foreground">{a.label}</p>
-                    <p className="text-[11.5px] text-muted-foreground mt-0.5">{a.sub}</p>
-                  </div>
-                  <ChevronRight className="w-3.5 h-3.5 text-muted-foreground/60 shrink-0" />
-                </div>
-              </Link>
-            ))}
-          </div>
-        </div>
-
-        {/* Col 3 — Upcoming Schedule ─────────────────────────────────── */}
-        <div className="w-full md:w-[300px] bg-card flex flex-col overflow-hidden shrink-0">
-          <UpcomingPanel />
-        </div>
-      </div>
-
-      {/* ── Below the fold: remaining widgets ───────────────────────────── */}
-      <div className="space-y-8 mt-8">
-        <SchedulingWidgets />
-        <TodaysCallsWidget />
-        <AiSummariesSection recentEnquiries={stats.recentEnquiries} />
+      <div className="flex flex-col gap-6">
+        <Skeleton className="h-64 rounded-2xl" />
+        <Skeleton className="h-56 rounded-2xl" />
       </div>
     </div>
   );
 }
 
-/* ── Hex colour per event type ────────────────────────────────────────────── */
-const EVENT_HEX: Record<string, string> = {
-  survey:          "#14b8a6",
-  "install-start": "#10b981",
-  "install-end":   "#f59e0b",
-};
-
-/* ── Upcoming schedule panel (Col 3) ──────────────────────────────────────── */
-function UpcomingPanel() {
-  const { data: jobs = [] } = useListJobs();
-  const events = eventsFromJobs(jobs);
-  const today = startOfDay(new Date());
-  const in14Days = addDays(today, 14);
-
-  const upcoming = events
-    .filter((e) => {
-      try {
-        const d = parseISO(e.date);
-        return (isAfter(d, today) || isToday(d)) && isBefore(d, in14Days);
-      } catch { return false; }
-    })
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 5);
-
-  // Mini calendar strip — Mon→Sun of the current week
-  const weekStart = startOfWeek(today, { weekStartsOn: 1 });
-  const weekDays = Array.from({ length: 7 }, (_, i) => addD(weekStart, i));
-  const eventDates = new Set(events.map((e) => e.date.slice(0, 10)));
-
+/* Hero: open-quote pipeline value with honest stage composition (no invented trend). */
+function PipelineHero({ summary }: { summary: ReturnType<typeof pipelineSummary> }) {
   return (
-    <>
-      {/* Header */}
-      <div className="flex items-center justify-between px-5 py-5 border-b border-border/60 shrink-0">
-        <span className="text-sm font-extrabold text-foreground tracking-tight">Upcoming</span>
-        <Link href="/schedule" className="flex items-center gap-1 text-[12px] font-bold text-primary hover:text-primary/80 transition-colors">
-          Schedule <ChevronRight className="w-3.5 h-3.5" />
+    <section className="rounded-2xl bg-sidebar text-sidebar-foreground p-6 md:p-7" data-testid="card-pipeline">
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-semibold text-sidebar-foreground/70">Pipeline value</p>
+          <p className="text-4xl md:text-5xl font-extrabold tracking-tight mt-2" data-testid="text-pipeline-value">
+            {formatCurrency(summary.total)}
+          </p>
+          <p className="text-sm text-sidebar-foreground/60 mt-2">
+            {summary.count} open quote{summary.count === 1 ? "" : "s"}, incl. VAT
+          </p>
+        </div>
+        <Link href="/quotes" className="text-sm font-semibold text-primary hover:text-primary/80 flex items-center gap-1 shrink-0" data-testid="link-pipeline-quotes">
+          Quotes <ChevronRight className="w-4 h-4" />
         </Link>
       </div>
 
-      {/* Mini calendar strip */}
-      <div className="px-5 pt-4 pb-2 shrink-0">
-        <div className="flex gap-1">
-          {weekDays.map((day, i) => {
-            const isCurrentDay = isToday(day);
-            const dateStr = format(day, "yyyy-MM-dd");
-            const hasEvent = eventDates.has(dateStr);
-            return (
-              <div key={i} className="flex-1 flex flex-col items-center gap-1">
-                <span className="text-[10px] font-bold text-muted-foreground tracking-[0.04em]">
-                  {format(day, "EEEEE")}
-                </span>
-                <div
-                  className={cn(
-                    "w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold",
-                    isCurrentDay
-                      ? "bg-primary text-primary-foreground"
-                      : "text-foreground"
-                  )}
-                >
-                  {format(day, "d")}
-                </div>
-                <div
-                  className="w-1.5 h-1.5 rounded-full"
-                  style={{
-                    background: hasEvent
-                      ? (isCurrentDay ? "hsl(var(--primary))" : "hsl(var(--muted-foreground))")
-                      : "transparent",
-                  }}
-                />
+      {summary.total > 0 ? (
+        <div className="mt-6">
+          <div className="flex h-2 rounded-full overflow-hidden gap-0.5 bg-sidebar-accent" role="img" aria-label="Pipeline value by stage">
+            {summary.stages.filter((s) => s.value > 0).map((s) => (
+              <div key={s.stage} className={STAGE_BAR[s.stage]} style={{ flexGrow: s.value }} />
+            ))}
+          </div>
+          <dl className="grid grid-cols-3 gap-3 mt-4">
+            {summary.stages.map((s) => (
+              <div key={s.stage}>
+                <dt className="flex items-center gap-1.5 text-xs text-sidebar-foreground/60">
+                  <span className={cn("w-2 h-2 rounded-sm", STAGE_BAR[s.stage])} />
+                  {PIPELINE_STAGE_LABELS[s.stage]}
+                </dt>
+                <dd className="text-sm font-bold mt-0.5">{formatCurrency(s.value)} <span className="font-medium text-sidebar-foreground/50">· {s.count}</span></dd>
               </div>
-            );
-          })}
+            ))}
+          </dl>
         </div>
-      </div>
+      ) : (
+        <p className="mt-6 text-sm text-sidebar-foreground/60">No open quotes yet. Create one to start building your pipeline.</p>
+      )}
+    </section>
+  );
+}
 
-      {/* Event list */}
-      <div className="flex-1 overflow-y-auto py-2">
-        {upcoming.length === 0 ? (
-          <div className="flex flex-col items-center gap-2 py-10 px-5 text-center">
-            <Calendar className="w-5 h-5 text-muted-foreground/50" />
-            <p className="text-sm font-bold text-foreground/60">Nothing coming up</p>
-            <p className="text-xs text-muted-foreground">Schedule events on your jobs to see them here.</p>
+function MetricTile({ icon: Icon, label, value, sub, subClass, href, testId }: {
+  icon: LucideIcon; label: string; value: string; sub: string; subClass?: string; href: string; testId: string;
+}) {
+  return (
+    <Link href={href} className="rounded-xl border bg-card p-4 hover:border-primary/40 transition-colors" data-testid={testId}>
+      <p className="flex items-center gap-1.5 text-xs font-semibold text-muted-foreground">
+        <Icon className="w-3.5 h-3.5" /> {label}
+      </p>
+      <p className="text-xl md:text-2xl font-extrabold tracking-tight text-foreground mt-2 truncate">{value}</p>
+      <p className={cn("text-xs text-muted-foreground mt-1", subClass)}>{sub}</p>
+    </Link>
+  );
+}
+
+function QuickActions() {
+  const neutral = "w-full justify-start gap-2";
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-5">
+        <h2 className="text-base font-bold text-foreground mb-3">Quick actions</h2>
+        <div className="flex flex-col gap-2">
+          {/* Enquiries are created from captured details; the assistant's Enquiries mode saves a real enquiry. */}
+          <Button className={neutral} onClick={openAssistant} data-testid="action-new-enquiry">
+            <Plus className="w-4 h-4" /> New enquiry
+          </Button>
+          <Button asChild variant="outline" className={neutral}>
+            <Link href="/quotes/new" data-testid="action-create-quote"><Quote className="w-4 h-4" /> Create quote</Link>
+          </Button>
+          <Button asChild variant="outline" className={neutral}>
+            <Link href="/invoices?new=1" data-testid="action-create-invoice"><FileText className="w-4 h-4" /> Create invoice</Link>
+          </Button>
+          <Button asChild variant="outline" className={neutral}>
+            <Link href="/jobs" data-testid="action-add-job"><Briefcase className="w-4 h-4" /> Go to jobs</Link>
+          </Button>
+          <Button variant="outline" className={neutral} onClick={openAssistant} data-testid="action-ask-workrate">
+            <Sparkles className="w-4 h-4" /> Ask WorkRate
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function UpcomingSchedule({ events }: { events: ReturnType<typeof eventsFromJobs> }) {
+  return (
+    <Card className="rounded-2xl">
+      <CardContent className="p-5">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-base font-bold text-foreground">Upcoming schedule</h2>
+          <Link href="/schedule" className="text-sm font-semibold text-primary hover:text-primary/80 flex items-center gap-1" data-testid="link-schedule">
+            Calendar <ChevronRight className="w-4 h-4" />
+          </Link>
+        </div>
+        {events.length === 0 ? (
+          <div className="flex flex-col items-center text-center py-6">
+            <Calendar className="w-6 h-6 text-muted-foreground mb-2" />
+            <p className="text-sm font-semibold text-foreground">Nothing in the next two weeks</p>
+            <p className="text-xs text-muted-foreground mt-1">Add survey or install dates on a job to see them here.</p>
           </div>
         ) : (
-          upcoming.map((ev, i) => {
-            const cfg = EVENT_CONFIG[ev.type];
-            const hex = EVENT_HEX[ev.type] ?? "#6366f1";
-            const evDay = parseISO(ev.date);
-            return (
-              <Link key={ev.id} href={`/jobs/${ev.jobId}`}>
-                <div
-                  className={cn(
-                    "flex gap-3.5 px-5 py-3 cursor-pointer hover:bg-secondary/40 transition-colors",
-                    i < upcoming.length - 1 && "border-b border-border/40"
-                  )}
-                >
-                  {/* Date block */}
-                  <div
-                    className="w-11 h-[52px] rounded-xl flex flex-col items-center justify-center shrink-0 border"
-                    style={{ background: `${hex}14`, borderColor: `${hex}30` }}
-                  >
-                    <span className="text-[9.5px] font-bold uppercase tracking-[0.06em]" style={{ color: hex }}>
-                      {format(evDay, "EEE")}
-                    </span>
-                    <span className="text-[20px] font-black leading-none" style={{ color: hex }}>
-                      {format(evDay, "d")}
-                    </span>
-                  </div>
-
-                  {/* Details */}
-                  <div className="flex-1 min-w-0">
-                    <p className="text-[13px] font-bold text-foreground mb-0.5">{cfg.label}</p>
-                    <p className="text-xs text-muted-foreground font-medium mb-1.5 truncate">{ev.jobName}</p>
-                    <span
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-bold"
-                      style={{ background: `${hex}14`, color: hex }}
-                    >
-                      <Clock className="w-2.5 h-2.5" /> {format(evDay, "h:mmaaa")}
-                    </span>
-                  </div>
-                </div>
-              </Link>
-            );
-          })
+          <ul className="flex flex-col divide-y">
+            {events.map((ev) => {
+              const d = parseISO(ev.date);
+              const cfg = EVENT_CONFIG[ev.type];
+              return (
+                <li key={ev.id}>
+                  <Link href={`/jobs/${ev.jobId}`} className="flex items-center gap-3 py-3 hover:bg-secondary/50 -mx-2 px-2 rounded-lg transition-colors" data-testid={`schedule-event-${ev.id}`}>
+                    <div className={cn("w-11 shrink-0 rounded-lg text-center py-1", isToday(d) ? "bg-primary/15 text-foreground" : "bg-secondary text-foreground")}>
+                      <p className="text-[10px] font-bold uppercase text-muted-foreground">{format(d, "EEE")}</p>
+                      <p className="text-base font-extrabold leading-tight">{format(d, "d")}</p>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-foreground truncate">{ev.jobName}</p>
+                      <p className="text-xs text-muted-foreground truncate flex items-center gap-1">
+                        <span className={cn("w-1.5 h-1.5 rounded-full shrink-0", cfg.dot)} />
+                        {cfg.label}{ev.location ? ` · ${ev.location}` : ""}
+                      </p>
+                    </div>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
         )}
-
-        {/* Add site visit placeholder */}
-        <div className="mx-4 mt-3 mb-2 rounded-xl border border-dashed border-border/60 bg-secondary/30 p-4 flex flex-col items-center gap-1.5">
-          <Calendar className="w-5 h-5 text-muted-foreground/50" />
-          <p className="text-xs font-bold text-foreground/60">Add a site visit</p>
-          <p className="text-[11px] text-muted-foreground text-center">Schedule time on an active job</p>
-        </div>
-      </div>
-
-      {/* User strip */}
-      <UserStrip />
-    </>
+      </CardContent>
+    </Card>
   );
 }
 
-function UserStrip() {
-  const { signOut } = useClerk();
-  const { user } = useUser();
+function RecentEnquiries({ items }: { items: { id: number; customerName: string; status: string; projectType?: string | null; location?: string | null; createdAt: string }[] }) {
   return (
-    <div className="px-4 py-3.5 border-t border-border/60 bg-secondary/20 flex items-center gap-2.5 shrink-0">
-      <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground text-xs font-black shrink-0">
-        {user?.firstName?.charAt(0) || "U"}
-      </div>
-      <div className="flex-1 min-w-0">
-        <p className="text-[12.5px] font-bold text-foreground truncate">{user?.fullName || "Account"}</p>
-        <p className="text-[11px] text-muted-foreground truncate">{user?.primaryEmailAddress?.emailAddress}</p>
-      </div>
-      <button
-        onClick={() => signOut({ redirectUrl: "/" })}
-        className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
-        title="Sign out"
-      >
-        <LogOut className="w-3.5 h-3.5" />
-      </button>
-    </div>
-  );
-}
-
-/* ── Scheduling Widgets ───────────────────────────────────────────────────── */
-function SchedulingWidgets() {
-  const { data: jobs = [] } = useListJobs();
-  const events = eventsFromJobs(jobs);
-  const today = startOfDay(new Date());
-  const in7Days = addDays(today, 7);
-
-  const todayEvents = events.filter((e) => {
-    try { return isToday(parseISO(e.date)); } catch { return false; }
-  });
-
-  const upcomingEvents = events
-    .filter((e) => {
-      try {
-        const d = parseISO(e.date);
-        return isAfter(d, today) && isBefore(d, in7Days);
-      } catch { return false; }
-    })
-    .sort((a, b) => a.date.localeCompare(b.date))
-    .slice(0, 5);
-
-  if (todayEvents.length === 0 && upcomingEvents.length === 0) return null;
-
-  return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <Card className="shadow-sm border-border/60 rounded-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-border/60 bg-primary/5 flex items-center justify-between">
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <Clock className="w-4 h-4 text-primary" /> Today's Schedule
-          </h2>
-          <Link href="/schedule" className="text-xs font-bold text-primary hover:text-primary/80 flex items-center gap-1">
-            Calendar <ChevronRight className="w-3 h-3" />
+    <Card className="rounded-2xl">
+      <CardContent className="p-5">
+        <div className="flex items-center justify-between mb-3">
+          <h2 className="text-base font-bold text-foreground">Recent enquiries</h2>
+          <Link href="/enquiries" className="text-sm font-semibold text-primary hover:text-primary/80 flex items-center gap-1" data-testid="link-enquiries">
+            View all <ChevronRight className="w-4 h-4" />
           </Link>
         </div>
-        <CardContent className="p-4">
-          {todayEvents.length === 0 ? (
-            <p className="text-sm text-muted-foreground font-medium text-center py-4 italic">Nothing scheduled for today</p>
-          ) : (
-            <div className="space-y-2">
-              {todayEvents.map((event) => {
-                const cfg = EVENT_CONFIG[event.type];
-                return (
-                  <Link key={event.id} href={`/jobs/${event.jobId}`}>
-                    <div className={cn("flex items-center gap-3 px-3 py-2.5 rounded-xl border cursor-pointer hover:shadow-sm transition-all", cfg.bg, cfg.border)}>
-                      <div className={cn("w-2.5 h-2.5 rounded-full shrink-0", cfg.dot)} />
-                      <div className="flex-1 min-w-0">
-                        <div className={cn("text-[10px] font-bold uppercase tracking-wider", cfg.text)}>{cfg.label}</div>
-                        <div className="text-sm font-bold text-foreground truncate">{event.jobName}</div>
-                      </div>
-                      {event.location && (
-                        <span className="text-xs text-muted-foreground font-medium flex items-center gap-1 shrink-0">
-                          <MapPin className="w-3 h-3" />{event.location}
-                        </span>
-                      )}
-                    </div>
-                  </Link>
-                );
-              })}
+        {items.length === 0 ? (
+          <div className="flex flex-col items-center text-center py-8">
+            <div className="w-12 h-12 rounded-full bg-primary/15 text-foreground flex items-center justify-center mb-3">
+              <Inbox className="w-5 h-5" />
             </div>
-          )}
-        </CardContent>
-      </Card>
-
-      <Card className="shadow-sm border-border/60 rounded-2xl overflow-hidden">
-        <div className="px-6 py-4 border-b border-border/60 flex items-center justify-between">
-          <h2 className="text-base font-bold flex items-center gap-2">
-            <CalendarDays className="w-4 h-4 text-muted-foreground" /> Upcoming (7 days)
-          </h2>
-          <Link href="/schedule" className="text-xs font-bold text-primary hover:text-primary/80 flex items-center gap-1">
-            Calendar <ChevronRight className="w-3 h-3" />
-          </Link>
-        </div>
-        <CardContent className="p-4">
-          {upcomingEvents.length === 0 ? (
-            <p className="text-sm text-muted-foreground font-medium text-center py-4 italic">Nothing in the next 7 days</p>
-          ) : (
-            <div className="space-y-2">
-              {upcomingEvents.map((event) => {
-                const cfg = EVENT_CONFIG[event.type];
-                return (
-                  <Link key={event.id} href={`/jobs/${event.jobId}`}>
-                    <div className="flex items-center gap-3 px-3 py-2.5 rounded-xl border border-border/40 cursor-pointer hover:bg-secondary/50 hover:shadow-sm transition-all">
-                      <div className={cn("w-2.5 h-2.5 rounded-full shrink-0", cfg.dot)} />
-                      <div className="flex-1 min-w-0">
-                        <div className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{cfg.label}</div>
-                        <div className="text-sm font-bold text-foreground truncate">{event.jobName}</div>
-                      </div>
-                      <span className="text-xs font-bold text-muted-foreground shrink-0">
-                        {format(parseISO(event.date), "EEE d MMM")}
+            <p className="text-sm font-semibold text-foreground">No enquiries yet</p>
+            <p className="text-xs text-muted-foreground mt-1 mb-4">Add your website widget to start capturing leads.</p>
+            <Button asChild size="sm" variant="outline">
+              <Link href="/settings/integrations/website-widget" data-testid="link-setup-widget">Set up widget</Link>
+            </Button>
+          </div>
+        ) : (
+          <ul className="flex flex-col divide-y">
+            {items.map((enq) => {
+              const initials = (enq.customerName || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+              return (
+                <li key={enq.id}>
+                  <Link href={`/enquiries/${enq.id}`} className="flex items-center gap-3 py-3 hover:bg-secondary/50 -mx-2 px-2 rounded-lg transition-colors" data-testid={`row-enquiry-${enq.id}`}>
+                    <div className="w-9 h-9 rounded-full bg-secondary text-foreground flex items-center justify-center text-xs font-bold shrink-0">{initials}</div>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-foreground truncate">{enq.customerName}</p>
+                      <p className="text-xs text-muted-foreground truncate">{enq.projectType || "Enquiry"}</p>
+                    </div>
+                    {enq.location && (
+                      <span className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground min-w-0 max-w-40 truncate">
+                        <MapPin className="w-3 h-3 shrink-0" /> {enq.location}
                       </span>
-                    </div>
+                    )}
+                    <span className="hidden sm:block text-xs text-muted-foreground shrink-0 w-20 text-right">{formatDate(enq.createdAt)}</span>
+                    <StatusBadge status={enq.status} />
                   </Link>
-                );
-              })}
-            </div>
-          )}
-        </CardContent>
-      </Card>
-    </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -737,4 +519,3 @@ function TodaysCallsWidget() {
     </div>
   );
 }
-

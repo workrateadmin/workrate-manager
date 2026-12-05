@@ -19,6 +19,7 @@ import { ActionCard } from "./action-card";
 import { ModeSelector } from "./mode-selector";
 import { MODE_LABEL, MODE_PLACEHOLDER, type CaptureMode } from "./capture-modes";
 import { publicReply } from "./action-presentation";
+import { OPEN_ASSISTANT_EVENT } from "@/lib/assistant-events";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
 type Op =
@@ -201,6 +202,11 @@ export function AskWorkRate() {
   }, [open, sessions, userId]);
 
   useEffect(() => { if (!open) abortRecRef.current(); }, [open]);
+  useEffect(() => {
+    const onOpen = () => setOpen(true);
+    window.addEventListener(OPEN_ASSISTANT_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_ASSISTANT_EVENT, onOpen);
+  }, []);
 
   // Mounted once across routes; leaving the authenticated app closes the panel and releases the mic.
   const allowed = isAssistantRoute(location);
@@ -254,7 +260,7 @@ export function AskWorkRate() {
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} className="fixed bottom-4 right-4 z-40 shadow-lg rounded-full gap-2" data-testid="button-open-assistant">
+      <Button onClick={() => setOpen(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 z-40 shadow-lg rounded-full gap-2" aria-label="Open Ask WorkRate assistant" data-testid="button-open-assistant">
         <Sparkles className="w-4 h-4" /> Ask WorkRate
       </Button>
 
