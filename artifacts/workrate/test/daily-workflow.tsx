@@ -33,7 +33,7 @@ const quote = (id: number, enquiryId: number | null) => ({
   id, enquiryId, customerName: enquiryId ? "Fixture Sam" : "Fixture Morgan", customerDetails: "Fixture customer\nFixture address",
   customerEmail: "fixture@example.test", emailRecipient: "fixture@example.test", projectType: "Fitted wardrobes", location: "St Albans",
   projectDescription: "Wardrobes.\n2400 mm W × 2100 mm H.", materialsAllowance: 100, labourAllowance: 900,
-  estimatedTotal: 1000, vatRate: 20, vatAmount: 200, totalWithVat: 1200, lineItems: [{ description: "Wardrobes", quantity: 1, unitPrice: 1000, total: 1000 }],
+  estimatedTotal: 1000, vatRate: 20, vatAmount: 200, totalWithVat: 1200, lineItems: [{ description: "Wardrobes", quantity: 1, unitPrice: 1000, lineTotal: 1000 }],
   depositType: "none", depositAmount: 0, depositPaidAmount: 0, remainingBalance: 1200,
   status: "accepted", proposalStatus: "accepted", pipelineStatus: "won", notes: "", assumptions: "", createdAt, updatedAt: createdAt,
 });
@@ -79,7 +79,7 @@ window.fetch = async (input, options) => {
   if (job) {
     if (!job[2]) {
       const data = jobs.find(j => j.id === Number(job[1]));
-      return data ? json(data) : missing();
+      return data ? json({ ...data, materialsAllowance: 100, labourAllowance: 900, totalWithVat: 1200 }) : missing();
     }
     if (job[2] === "/evidence-summary") return json(null);
     if (job[2] === "/production-documents") return json([]);

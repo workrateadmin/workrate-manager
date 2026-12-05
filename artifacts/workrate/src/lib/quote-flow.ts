@@ -11,6 +11,17 @@ export interface QuoteRef {
 export interface JobRef { id: number; enquiryId?: number | null; quoteId?: number | null }
 export interface InvoiceRef { id: number; jobId?: number | null; status?: string; createdAt?: string }
 
+/** A known Job (including a conflicting source on the same enquiry) blocks creation. */
+export function canCreateJobFromQuote(
+  quote: QuoteRef & { jobId?: number | null; depositAmount?: number | null; depositPaidAt?: string | null },
+  jobs: JobRef[],
+): boolean {
+  if (quote.jobId != null || jobs.some(j => j.quoteId === quote.id ||
+    (quote.enquiryId != null && j.enquiryId === quote.enquiryId))) return false;
+  return isQuoteAccepted(quote) && (Number(quote.depositAmount ?? 0) <= 0 ||
+    !!quote.depositPaidAt || quote.proposalStatus === "deposit_paid");
+}
+
 export function isQuoteAccepted(q: Pick<QuoteRef, "status" | "proposalStatus">): boolean {
   return q.status === "accepted" || (ACCEPTED_PROPOSAL_STATUSES as readonly string[]).includes(q.proposalStatus ?? "");
 }

@@ -11,6 +11,7 @@ import {
   useMarkManualQuoteDepositPaid,
   useResendManualProposalEmail,
   useUpdateManualQuote,
+  useListJobs, getListJobsQueryKey,
 } from "@workspace/api-client-react";
 import type { Quote, QuoteCreate, QuoteLineItemInput, QuoteUpdate } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -45,7 +46,7 @@ import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { JobQuotePrefill } from "@/components/job-quote-prefill";
-import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
+import { parseIdParam, quoteDraftFromJob, withJobId, canCreateJobFromQuote } from "@/lib/quote-flow";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -139,6 +140,7 @@ export default function ManualQuoteEditor() {
     query: { enabled: !isNew && validId, queryKey: getGetManualQuoteQueryKey(id) },
   });
   const { data: company } = useGetCompany({ query: { queryKey: getGetCompanyQueryKey() } });
+  const jobsQ = useListJobs({ query: { enabled: !isNew, queryKey: getListJobsQueryKey() } });
 
   useEffect(() => {
     if (!isNew && quote && initializedForId.current !== id) {
@@ -393,7 +395,7 @@ export default function ManualQuoteEditor() {
   const needsDeposit = Number(quote?.depositAmount ?? 0) > 0 &&
     !quote?.depositPaidAt &&
     (quote?.proposalStatus === "accepted" || quote?.proposalStatus === "deposit_awaiting_payment");
-  const canConvert = Boolean(quote && isAccepted && (!Number(quote.depositAmount ?? 0) || Boolean(quote.depositPaidAt) || quote.proposalStatus === "deposit_paid"));
+  const canConvert = Boolean(quote && jobsQ.isSuccess && canCreateJobFromQuote(quote, jobsQ.data));
   const proposalHref = quote?.proposalToken ? `${(import.meta.env.BASE_URL ?? "").replace(/\/$/, "")}/proposal/${quote.proposalToken}` : "";
   const emailStatus = quote?.emailDeliveryStatus;
 
@@ -568,7 +570,7 @@ export default function ManualQuoteEditor() {
                     <BriefcaseBusiness className="mr-2 size-4" />{convertToJob.isPending ? "Creating job…" : "Convert to job"}
                   </Button>
                 )}
-                {!canConvert && !needsDeposit && <p className="text-sm text-muted-foreground">Issue the quote and wait for the customer to accept it before creating a job.</p>}
+                {!canConvert && !needsDeposit && !isAccepted && <p className="text-sm text-muted-foreground">Issue the quote and wait for the customer to accept it before creating a job.</p>}
                 {quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
               </CardContent>
             </Card>
