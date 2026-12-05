@@ -22,10 +22,9 @@ describe("JobWorkspaceHeader (rendered)", () => {
     job, status: "Scheduled", embedded: false, hasQuote: false, quoteLink: null, invoices: [],
     onTab: () => {}, onComplete: () => {}, canComplete: true,
   });
-  it("labels progress for assistive tech and marks the current step", () => {
-    expect(html).toContain('aria-label="Job progress"');
-    expect(html).toContain('aria-current="step"');
-    expect(html).toContain("(current step)");
+  it("leaves lifecycle rendering to the shared linked-record header", () => {
+    expect(html).not.toContain('aria-label="Job progress"');
+    expect(html).toContain("Next step");
   });
   it("links Create quote for a standalone job to the prefilled manual editor", () => {
     expect(html).toContain('href="/quotes/new?jobId=7"');

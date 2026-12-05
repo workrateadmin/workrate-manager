@@ -7,7 +7,8 @@ import {
 import { Briefcase, FileText, Inbox, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
-import { isQuoteAccepted, jobForQuote, primaryInvoiceForJob, type QuoteRef } from "@/lib/quote-flow";
+import { isQuoteAccepted, type QuoteRef } from "@/lib/quote-flow";
+import { linkedRecords } from "@/lib/linked-records";
 
 /** Invalidate everything that a quote → invoice conversion can change. */
 export function useInvalidateQuoteFlow() {
@@ -43,11 +44,12 @@ export function QuoteFlowActions({
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const invalidate = useInvalidateQuoteFlow();
-  const { data: jobs = [] } = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
-  const { data: invoices = [] } = useListInvoices({ query: { queryKey: getListInvoicesQueryKey() } });
+  const jobsQ = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
+  const invoicesQ = useListInvoices({ query: { queryKey: getListInvoicesQueryKey() } });
 
-  const job = jobForQuote(quote, jobs);
-  const invoice = primaryInvoiceForJob(job?.id, invoices);
+  const linked = linkedRecords({ kind: "quote", id: quote.id }, undefined, [quote], jobsQ.data ?? [], invoicesQ.data ?? []);
+  const job = linked.jobs.length === 1 ? linked.jobs[0] : undefined;
+  const ready = jobsQ.isSuccess && invoicesQ.isSuccess;
   const accepted = isQuoteAccepted(quote);
 
   const convert = useConvertQuoteToInvoice({
@@ -75,28 +77,29 @@ export function QuoteFlowActions({
             <Link href={`/enquiries/${quote.enquiryId}`} data-testid="link-quote-enquiry"><Inbox className="w-4 h-4" /> Enquiry</Link>
           </Button>
         )}
-        {showJob && job && (
-          <Button asChild variant="outline" size="sm" className={btn}>
+        {showJob && linked.jobs.map(job => (
+          <Button key={job.id} asChild variant="outline" size="sm" className={btn}>
             <Link href={`/jobs/${job.id}`} data-testid="link-quote-job"><Briefcase className="w-4 h-4" /> View job</Link>
           </Button>
-        )}
-        {invoice ? (
-          <Button asChild size="sm" variant="outline" className={btn}>
+        ))}
+        {linked.invoices.length ? linked.invoices.map(invoice => (
+          <Button key={invoice.id} asChild size="sm" variant="outline" className={btn}>
             <Link href={`/invoices/${invoice.id}`} data-testid="link-quote-invoice"><Receipt className="w-4 h-4" /> View invoice</Link>
           </Button>
-        ) : (
+        )) : (
           <Button
             size="sm"
             className={btn}
-            disabled={!accepted || convert.isPending}
+            disabled={!ready || !accepted || convert.isPending}
             onClick={() => convert.mutate({ id: quote.id })}
             data-testid="button-convert-to-invoice"
           >
-            <FileText className="w-4 h-4" /> {convert.isPending ? "Converting…" : "Convert to invoice"}
+            <FileText className="w-4 h-4" /> {convert.isPending ? "Creating…" : "Create Invoice"}
           </Button>
         )}
       </div>
-      {!invoice && !accepted && (
+      {!ready && <p className="text-xs text-muted-foreground" role="status">Checking linked jobs and invoices. {jobsQ.isError || invoicesQ.isError ? <button className="underline min-h-11" onClick={() => { void jobsQ.refetch(); void invoicesQ.refetch(); }}>Retry links</button> : null}</p>}
+      {ready && !linked.invoices.length && !accepted && (
         <p className="text-xs text-muted-foreground">Convert to invoice unlocks once the customer accepts this quote.</p>
       )}
     </div>

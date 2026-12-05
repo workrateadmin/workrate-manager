@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { InvoiceDocument, InvoiceLine } from "@/components/invoice-document";
-import { InvoiceSourceLinks } from "@/components/invoice-source-links";
+import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { invoiceEditorLines } from "@/lib/invoice-editor-lines";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -421,7 +421,7 @@ export default function InvoiceEditor() {
         <span className="text-muted-foreground/40">/</span>
         <span className="text-sm font-bold">{invoiceNumber || `Invoice #${id}`}</span>
         <StatusChip status={invoice.status} />
-        <InvoiceSourceLinks jobId={(invoice as { jobId?: number | null }).jobId} />
+        <LinkedRecordHeader current={{ kind: "invoice", id: invoice.id }} customer={invoice.customerDetails?.split("\n")[0]} project={invoice.projectDescription ?? undefined} />
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button

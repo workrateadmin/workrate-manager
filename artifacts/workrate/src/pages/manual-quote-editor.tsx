@@ -43,6 +43,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
 import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
+import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { JobQuotePrefill } from "@/components/job-quote-prefill";
 import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
 
@@ -398,6 +399,7 @@ export default function ManualQuoteEditor() {
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-6xl space-y-6 pb-16">
+      {quote && <LinkedRecordHeader current={{ kind: "quote", id: quote.id }} customer={quote.customerName ?? undefined} project={quote.projectType ?? undefined} />}
       <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <Button asChild variant="outline" size="icon" aria-label="Back to quotes">

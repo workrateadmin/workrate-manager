@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { Link } from "wouter";
 import {
-  ArrowLeft, Check, MapPin, User, Mail, Phone, FileText, Ruler, Layers, ChevronRight,
+  ArrowLeft, MapPin, User, Mail, Phone, FileText, Ruler, Layers, ChevronRight,
   CheckCircle2, ExternalLink, Plus, Sparkles, CalendarDays, type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
@@ -13,7 +13,7 @@ import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { openAssistant } from "@/lib/assistant-events";
 import { createQuoteHrefForJob, createInvoiceHrefForJob, quoteEditorHref } from "@/lib/quote-flow";
 import {
-  jobRef, workflowSteps, nextAction, paymentSummary, projectDetails, outstandingFor,
+  jobRef, nextAction, paymentSummary, projectDetails, outstandingFor,
   type LinkedInvoice, type WorkspaceJob,
 } from "@/lib/job-workspace";
 
@@ -43,7 +43,7 @@ export function EmptyTab({ icon: Icon, title, body, action }: { icon: LucideIcon
 
 /* ── Header with workflow stepper and next action ───────────────────────── */
 export function JobWorkspaceHeader({
-  job, status, embedded, hasQuote, quoteLink, invoices, onTab, onComplete, canComplete,
+  job, status, embedded, hasQuote, invoices, onTab, onComplete, canComplete,
 }: {
   job: WorkspaceJob & { totalWithVat?: number };
   status: string;
@@ -55,18 +55,10 @@ export function JobWorkspaceHeader({
   onComplete: () => void;
   canComplete: boolean;
 }) {
-  const steps = workflowSteps(job, hasQuote, invoices);
   const action = nextAction(job, hasQuote, invoices);
   const title = job.projectType || job.customerName;
   const targetDate = job.installationEndDate || job.installationStartDate || job.installDate;
 
-  const stepTarget = (key: string): { href?: string; tab?: string } => {
-    if (key === "enquiry" && job.enquiryId) return { href: `/enquiries/${job.enquiryId}` };
-    if (key === "quote" && quoteLink) return { href: quoteLink };
-    if (key === "quote") return { tab: "quote" };
-    if (key === "invoice" || key === "payment") return { tab: "invoice" };
-    return {};
-  };
 
   return (
     <section className="min-w-0 rounded-2xl border bg-card p-4 sm:p-5 md:p-6 space-y-5" data-testid="job-header">
@@ -93,41 +85,6 @@ export function JobWorkspaceHeader({
           </Button>
         </div>
       </div>
-
-      {/* Enquiry → Quote → Invoice → Payment */}
-      <ol className="grid grid-cols-4 gap-1" aria-label="Job progress">
-        {steps.map((s, i) => {
-          const target = stepTarget(s.key);
-          const inner = (
-            <>
-              <div className="flex items-center w-full">
-                <div className={cn("h-0.5 flex-1", i === 0 ? "bg-transparent" : steps[i - 1].state === "done" ? "bg-primary" : "bg-border")} />
-                <span className={cn(
-                  "w-7 h-7 rounded-full flex items-center justify-center shrink-0 border-2",
-                  s.state === "done" && "bg-primary border-primary text-primary-foreground",
-                  s.state === "current" && "border-primary bg-card",
-                  s.state === "todo" && "border-border bg-card",
-                )}>
-                  {s.state === "done" ? <Check className="w-4 h-4" /> : s.state === "current" ? <span className="w-2.5 h-2.5 rounded-full bg-primary" /> : null}
-                </span>
-                <div className={cn("h-0.5 flex-1", i === steps.length - 1 ? "bg-transparent" : s.state === "done" ? "bg-primary" : "bg-border")} />
-              </div>
-              <span className="text-xs sm:text-sm font-bold text-foreground mt-1.5">{s.label}<span className="sr-only">{s.state === "done" ? " (complete)" : s.state === "current" ? " (current step)" : " (to do)"}</span></span>
-              <span className="text-[11px] sm:text-xs text-muted-foreground truncate max-w-full">{s.detail}</span>
-            </>
-          );
-          const cls = "flex min-h-11 min-w-0 flex-col items-center text-center rounded-lg py-1 hover:bg-secondary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
-          return (
-            <li key={s.key} className="min-w-0" aria-current={s.state === "current" ? "step" : undefined}>
-              {target.href ? (
-                <Link href={target.href} className={cls} data-testid={`step-${s.key}`}>{inner}</Link>
-              ) : (
-                <button type="button" onClick={() => target.tab && onTab(target.tab)} className={cn(cls, "w-full")} data-testid={`step-${s.key}`}>{inner}</button>
-              )}
-            </li>
-          );
-        })}
-      </ol>
 
       {/* Next useful action */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-secondary/60 px-4 py-3">

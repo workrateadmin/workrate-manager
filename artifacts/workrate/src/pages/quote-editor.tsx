@@ -13,6 +13,7 @@ import {
 
 import { useParams, Link } from "wouter";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
+import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DocumentBrandHeader, resolveDocumentBranding } from "@/components/invoice-document";
@@ -305,6 +306,7 @@ export default function QuoteEditor() {
 
   return (
     <div className="max-w-7xl mx-auto pb-24 space-y-6 animate-in fade-in-0 duration-300 no-print-page">
+      <LinkedRecordHeader current={{ kind: "quote", id: quote.id }} customer={enquiry?.customerName} project={enquiry?.projectType ?? undefined} />
       {/* ── Toolbar ────────────────────────────────────────────────────── */}
       <div className="no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/60 pb-5">
         <div className="flex items-center gap-4">

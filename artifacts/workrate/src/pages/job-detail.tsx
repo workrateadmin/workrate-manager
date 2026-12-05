@@ -77,6 +77,7 @@ import { Label } from "@/components/ui/label";
 import { JobStatusBadge, JOB_STATUSES } from "@/components/job-status";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { JobWorkspaceHeader, ProjectDetailsCard, LinkedQuoteCard, LinkedInvoicesCard, EmptyTab, JOB_TABS } from "@/components/job-workspace";
+import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { invoicesForJob, quoteHref } from "@/lib/job-workspace";
 
 // ── Intelligence types ────────────────────────────────────────────────────────
@@ -553,6 +554,7 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
 
   return (
     <div className={cn("min-w-0 space-y-6 animate-in fade-in-0 duration-300 motion-reduce:animate-none", embedded ? "pb-8" : "max-w-5xl mx-auto pb-24")}>
+      <LinkedRecordHeader current={{ kind: "job", id: job.id }} customer={job.customerName} project={job.projectType ?? undefined} />
       <JobWorkspaceHeader
         job={job}
         status={currentStatus}
