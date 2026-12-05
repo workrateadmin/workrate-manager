@@ -2,13 +2,16 @@ import type { ReactNode } from "react";
 import { Link } from "wouter";
 import {
   ArrowLeft, Check, MapPin, User, Mail, Phone, FileText, Ruler, Layers, ChevronRight,
-  CheckCircle2, ExternalLink, Plus, type LucideIcon,
+  CheckCircle2, ExternalLink, Plus, Sparkles, type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { JobStatusBadge } from "@/components/job-status";
+import { QuoteFlowActions } from "@/components/quote-flow-actions";
+import { openAssistant } from "@/lib/assistant-events";
+import { createQuoteHrefForJob, createInvoiceHrefForJob, quoteEditorHref } from "@/lib/quote-flow";
 import {
   jobRef, workflowSteps, nextAction, paymentSummary, projectDetails, outstandingFor,
   type LinkedInvoice, type WorkspaceJob,
@@ -65,7 +68,7 @@ export function JobWorkspaceHeader({
   };
 
   return (
-    <section className="rounded-2xl border bg-card p-5 md:p-6 space-y-5" data-testid="job-header">
+    <section className="min-w-0 rounded-2xl border bg-card p-4 sm:p-5 md:p-6 space-y-5" data-testid="job-header">
       <Link href="/jobs" className={cn("inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground", embedded && "md:hidden")} data-testid="link-back-jobs">
         <ArrowLeft className="w-4 h-4" /> Jobs
       </Link>
@@ -73,14 +76,20 @@ export function JobWorkspaceHeader({
       <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
         <div className="min-w-0">
           <span className="inline-block text-xs font-bold text-muted-foreground border rounded-md px-2 py-0.5 mb-2">{jobRef(job.id)}</span>
-          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground truncate" data-testid="text-job-title">{title}</h1>
+          <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground break-words" data-testid="text-job-title">{title}</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-sm text-muted-foreground">
-            {job.projectType && <span className="flex items-center gap-1.5"><User className="w-4 h-4" /> {job.customerName}</span>}
-            {job.location && <span className="flex items-center gap-1.5"><MapPin className="w-4 h-4" /> {job.location}</span>}
+            {job.projectType && <span className="flex min-w-0 items-center gap-1.5"><User className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.customerName}</span></span>}
+            {job.location && <span className="flex min-w-0 items-center gap-1.5"><MapPin className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.location}</span></span>}
             {job.totalWithVat != null && job.totalWithVat > 0 && <span className="font-semibold text-foreground">{formatCurrency(job.totalWithVat)}</span>}
           </div>
         </div>
-        <JobStatusBadge status={status} />
+        <div className="flex items-center gap-2 shrink-0">
+          <JobStatusBadge status={status} />
+          {/* Assistant derives job context from the current /jobs/:id route. */}
+          <Button variant="outline" size="sm" className="gap-1.5" onClick={() => openAssistant()} aria-label="Ask WorkRate about this job" data-testid="button-job-ask">
+            <Sparkles className="w-4 h-4" /> Ask
+          </Button>
+        </div>
       </div>
 
       {/* Enquiry → Quote → Invoice → Payment */}
@@ -101,13 +110,13 @@ export function JobWorkspaceHeader({
                 </span>
                 <div className={cn("h-0.5 flex-1", i === steps.length - 1 ? "bg-transparent" : s.state === "done" ? "bg-primary" : "bg-border")} />
               </div>
-              <span className="text-xs sm:text-sm font-bold text-foreground mt-1.5">{s.label}</span>
+              <span className="text-xs sm:text-sm font-bold text-foreground mt-1.5">{s.label}<span className="sr-only">{s.state === "done" ? " (complete)" : s.state === "current" ? " (current step)" : " (to do)"}</span></span>
               <span className="text-[11px] sm:text-xs text-muted-foreground truncate max-w-full">{s.detail}</span>
             </>
           );
-          const cls = "flex flex-col items-center text-center rounded-lg py-1 hover:bg-secondary/60 transition-colors";
+          const cls = "flex min-h-11 min-w-0 flex-col items-center text-center rounded-lg py-1 hover:bg-secondary/60 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
           return (
-            <li key={s.key}>
+            <li key={s.key} className="min-w-0" aria-current={s.state === "current" ? "step" : undefined}>
               {target.href ? (
                 <Link href={target.href} className={cls} data-testid={`step-${s.key}`}>{inner}</Link>
               ) : (
@@ -201,7 +210,7 @@ type QuoteView = {
   acceptedAt?: string | null; acceptedByName?: string | null; createdAt?: string;
 };
 
-export function LinkedQuoteCard({ quote, enquiryId }: { quote?: QuoteView | null; enquiryId: number | null }) {
+export function LinkedQuoteCard({ quote, jobId, enquiryId }: { quote?: QuoteView | null; jobId: number; enquiryId: number | null }) {
   if (!quote) {
     return (
       <EmptyTab
@@ -210,13 +219,13 @@ export function LinkedQuoteCard({ quote, enquiryId }: { quote?: QuoteView | null
         body={enquiryId ? "Build the quote from the original enquiry." : "Create a quote for this customer."}
         action={
           <Button asChild variant="outline" className="gap-1.5">
-            <Link href={enquiryId ? `/enquiries/${enquiryId}` : "/quotes/new"} data-testid="link-create-quote"><Plus className="w-4 h-4" /> {enquiryId ? "Open enquiry" : "Create quote"}</Link>
+            <Link href={createQuoteHrefForJob({ id: jobId, enquiryId })} data-testid="link-create-quote"><Plus className="w-4 h-4" /> {enquiryId ? "Open enquiry" : "Create quote"}</Link>
           </Button>
         }
       />
     );
   }
-  const href = quote.enquiryId ? `/enquiries/${quote.enquiryId}` : `/quotes/manual/${quote.id}`;
+  const href = quoteEditorHref(quote);
   const items = Array.isArray(quote.lineItems) ? quote.lineItems : [];
   return (
     <Card className="rounded-2xl">
@@ -238,7 +247,7 @@ export function LinkedQuoteCard({ quote, enquiryId }: { quote?: QuoteView | null
           <ul className="divide-y border rounded-xl">
             {items.map((li, i) => (
               <li key={i} className="flex items-start justify-between gap-3 px-4 py-2.5 text-sm">
-                <span className="min-w-0 text-foreground">{li.description} <span className="text-muted-foreground">× {li.quantity}{li.unit ? ` ${li.unit}` : ""}</span></span>
+                <span className="min-w-0 break-words text-foreground">{li.description} <span className="text-muted-foreground">× {li.quantity}{li.unit ? ` ${li.unit}` : ""}</span></span>
                 <span className="font-semibold shrink-0">{formatCurrency(li.lineTotal)}</span>
               </li>
             ))}
@@ -256,14 +265,17 @@ export function LinkedQuoteCard({ quote, enquiryId }: { quote?: QuoteView | null
             <div><dt className="text-xs text-muted-foreground">Accepted</dt><dd className="font-semibold">{formatDate(quote.acceptedAt)}{quote.acceptedByName ? ` by ${quote.acceptedByName}` : ""}</dd></div>
           )}
         </dl>
-        {/* Phase 3 slot: "Convert to invoice" (useConvertQuoteToInvoice with quote.id) goes here. */}
+        <div className="pt-4 border-t">
+          <QuoteFlowActions quote={quote} showJob={false} />
+        </div>
       </CardContent>
     </Card>
   );
 }
 
 /* ── Linked invoices + honest payment summary ───────────────────────────── */
-export function LinkedInvoicesCard({ invoices, loading }: {
+export function LinkedInvoicesCard({ invoices, loading, jobId }: {
+  jobId: number;
   invoices: (LinkedInvoice & { invoiceNumber?: string | null; createdAt?: string })[];
   loading: boolean;
 }) {
@@ -274,7 +286,7 @@ export function LinkedInvoicesCard({ invoices, loading }: {
         icon={FileText}
         title="No invoices yet"
         body="Invoices linked to this job will appear here with their payment status."
-        action={<Button asChild variant="outline" className="gap-1.5"><Link href="/invoices?new=1" data-testid="link-new-invoice"><Plus className="w-4 h-4" /> New invoice</Link></Button>}
+        action={<Button asChild variant="outline" className="gap-1.5"><Link href={createInvoiceHrefForJob(jobId)} data-testid="link-new-invoice"><Plus className="w-4 h-4" /> New invoice</Link></Button>}
       />
     );
   }
@@ -283,14 +295,14 @@ export function LinkedInvoicesCard({ invoices, loading }: {
   return (
     <Card className="rounded-2xl">
       <CardContent className="p-5 space-y-5">
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div><p className="text-xs text-muted-foreground">Invoiced</p><p className="text-lg font-extrabold">{formatCurrency(s.invoiced)}</p></div>
           <div><p className="text-xs text-muted-foreground">Paid</p><p className="text-lg font-extrabold text-green-700">{formatCurrency(s.paid)}</p></div>
           <div><p className="text-xs text-muted-foreground">Outstanding</p><p className={cn("text-lg font-extrabold", s.overdueCount > 0 ? "text-destructive" : "text-foreground")}>{formatCurrency(s.outstanding)}</p></div>
         </div>
         {s.invoiced > 0 && (
           <div className="h-2 rounded-full bg-secondary overflow-hidden" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Paid">
-            <div className="h-full bg-primary origin-left transition-transform duration-500" style={{ transform: `scaleX(${pct / 100})` }} />
+            <div className="h-full bg-primary origin-left transition-transform duration-500 motion-reduce:transition-none" style={{ transform: `scaleX(${pct / 100})` }} />
           </div>
         )}
         <ul className="divide-y border rounded-xl">
@@ -298,9 +310,9 @@ export function LinkedInvoicesCard({ invoices, loading }: {
             const owed = outstandingFor(inv);
             return (
               <li key={inv.id}>
-                <Link href={`/invoices/${inv.id}`} className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-secondary/50 transition-colors" data-testid={`row-invoice-${inv.id}`}>
+                <Link href={`/invoices/${inv.id}`} className="flex min-h-11 items-center justify-between gap-3 px-4 py-3 hover:bg-secondary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring" data-testid={`row-invoice-${inv.id}`}>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-foreground">{inv.invoiceNumber || `Invoice #${inv.id}`}</p>
+                    <p className="text-sm font-semibold text-foreground truncate">{inv.invoiceNumber || `Invoice #${inv.id}`}</p>
                     <p className="text-xs text-muted-foreground">
                       {inv.invoiceDate ? formatDate(inv.invoiceDate) : "Undated"}{inv.dueDate ? ` · due ${formatDate(inv.dueDate)}` : ""}
                     </p>

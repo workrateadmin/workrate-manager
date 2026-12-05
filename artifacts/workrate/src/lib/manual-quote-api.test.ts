@@ -24,23 +24,28 @@ afterEach(async () => {
 
 test("real POST /api/quotes accepts customer and line items, persists their mapping, and returns 201", async () => {
   // Exercise the real route and generated client, but never connect to a database
-  // or provider. The database double models only insertion and DB defaults.
+  // or provider. Model the canonical transaction, insert and read-after-write.
   let inserted: any;
+  const savedRow = () => ({
+    id: 501,
+    createdAt: new Date("2026-12-01T00:00:00Z"),
+    updatedAt: new Date("2026-12-01T00:00:00Z"),
+    ...inserted,
+  });
   const insert = vi.fn(() => ({
     values(values: any) {
       inserted = values;
       return {
-        returning: async () => [{
-          id: 501,
-          createdAt: new Date("2026-12-01T00:00:00Z"),
-          updatedAt: new Date("2026-12-01T00:00:00Z"),
-          ...values,
-        }],
+        returning: async () => [savedRow()],
       };
     },
   }));
+  const select = vi.fn(() => ({
+    from: (table: { table?: string }) => ({ where: () => ({ limit: async () => table.table === "quotes" ? [savedRow()] : [] }) }),
+  }));
+  const transaction = vi.fn(async (callback: (tx: unknown) => Promise<unknown>) => callback({ insert, select }));
   vi.doMock("../../../../lib/db/src/index.ts", () => ({
-    db: { insert },
+    db: { insert, select, transaction },
     quotesTable: { table: "quotes" },
     companiesTable: {},
     enquiriesTable: {},

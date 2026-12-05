@@ -552,7 +552,7 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
   const hasIntelligence = intelligence.components.length > 0 || intelligence.invoiceLines.length > 0;
 
   return (
-    <div className={cn("space-y-6 animate-in fade-in-0 duration-300", embedded ? "pb-8" : "max-w-5xl mx-auto pb-24")}>
+    <div className={cn("min-w-0 space-y-6 animate-in fade-in-0 duration-300 motion-reduce:animate-none", embedded ? "pb-8" : "max-w-5xl mx-auto pb-24")}>
       <JobWorkspaceHeader
         job={job}
         status={currentStatus}
@@ -674,10 +674,10 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
 
       <Tabs value={tab} onValueChange={setTab}>
         <div className="-mx-1 overflow-x-auto">
-          <TabsList className="bg-transparent p-0 h-auto gap-1 border-b rounded-none w-full justify-start min-w-max px-1">
+          <TabsList aria-label="Job sections" className="bg-transparent p-0 h-auto gap-1 border-b rounded-none w-full justify-start min-w-max px-1">
             {JOB_TABS.map((t) => (
               <TabsTrigger key={t.value} value={t.value} data-testid={`tab-job-${t.value}`}
-                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent px-3 py-2 font-semibold">
+                className="min-h-11 rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent px-3 py-2 font-semibold focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-0">
                 {t.label}
               </TabsTrigger>
             ))}
@@ -804,13 +804,13 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
         </TabsContent>
 
         <TabsContent value="quote" className="mt-6 space-y-6">
-          <LinkedQuoteCard quote={quote as any} enquiryId={job.enquiryId ?? null} />
+          <LinkedQuoteCard quote={quote as any} jobId={job.id} enquiryId={job.enquiryId ?? null} />
         </TabsContent>
 
         <TabsContent value="invoice" className="mt-6">
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-6">
-              <LinkedInvoicesCard invoices={linkedInvoices} loading={invoicesLoading} />
+              <LinkedInvoicesCard invoices={linkedInvoices} loading={invoicesLoading} jobId={job.id} />
             </div>
             <div className="space-y-6">
             {/* Final invoice — only available once the work is complete */}

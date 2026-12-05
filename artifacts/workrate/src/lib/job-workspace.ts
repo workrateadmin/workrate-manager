@@ -1,5 +1,6 @@
 /** Pure helpers for the Jobs workspace. Everything derives from recorded data only. */
 import { outstandingAmount, type InvoiceLike } from "./dashboard-metrics";
+import { createQuoteHrefForJob, quoteEditorHref } from "./quote-flow";
 
 export interface WorkspaceJob {
   id: number;
@@ -123,8 +124,8 @@ export function nextAction(job: WorkspaceJob, hasQuote: boolean, invoices: Linke
   const completed = job.status === "Completed" || !!job.completedAt;
   if (!hasQuote && !completed) {
     return job.enquiryId
-      ? { kind: "link", href: `/enquiries/${job.enquiryId}`, label: "Build quote", hint: "Price the work from the enquiry." }
-      : { kind: "link", href: "/quotes/new", label: "Create quote", hint: "No quote is linked to this job yet." };
+      ? { kind: "link", href: createQuoteHrefForJob(job), label: "Build quote", hint: "Price the work from the enquiry." }
+      : { kind: "link", href: createQuoteHrefForJob(job), label: "Create quote", hint: "No quote is linked to this job yet." };
   }
   if (!completed && !job.siteSurveyDate && !job.installationStartDate) {
     return { kind: "tab", tab: "schedule", label: "Schedule work", hint: "No survey or install dates yet." };
@@ -169,7 +170,7 @@ export function projectDetails(jobSummary?: string | null, enquirySummary?: stri
 
 export function quoteHref(quote: { id: number; enquiryId: number | null } | null | undefined): string | null {
   if (!quote) return null;
-  return quote.enquiryId ? `/enquiries/${quote.enquiryId}` : `/quotes/manual/${quote.id}`;
+  return quoteEditorHref(quote);
 }
 
 export { outstandingAmount as outstandingFor };

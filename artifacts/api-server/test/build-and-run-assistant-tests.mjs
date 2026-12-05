@@ -26,6 +26,15 @@ try {
           path: args.path.endsWith("customer-comms") ? "email" : "pdf", namespace: "assistant-test",
         }));
         builder.onResolve({ filter: /^\.\.\/billing\/authorization$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: "billing", namespace: "assistant-test" } : undefined);
+        builder.onResolve({ filter: /^\.{1,2}\/.*(?:storageUpload|intelligenceExtractor|billing\/authorization)$/ }, args => args.importer.endsWith("/routes/jobs.ts") ? { path: "jobs", namespace: "job-test" } : undefined);
+        builder.onLoad({ filter: /.*/, namespace: "job-test" }, () => ({
+          contents: `export const requireBillingFeature = () => (_req, _res, next) => next();
+            export const uploadBufferToStorage = () => { throw new Error("Storage forbidden in lifecycle test"); };
+            export const storageServingUrl = () => { throw new Error("Storage forbidden in lifecycle test"); };
+            export const extractDocumentIntelligence = () => { throw new Error("Provider forbidden in lifecycle test"); };
+            export const EXTRACTION_METHOD = "test";`,
+          resolveDir: dir,
+        }));
         builder.onLoad({ filter: /.*/, namespace: "assistant-test" }, args => ({
           contents: args.path === "auth"
             ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'

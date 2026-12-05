@@ -42,6 +42,9 @@ import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
 import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
+import { QuoteFlowActions } from "@/components/quote-flow-actions";
+import { JobQuotePrefill } from "@/components/job-quote-prefill";
+import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -125,6 +128,11 @@ export default function ManualQuoteEditor() {
   const [downloading, setDownloading] = useState(false);
   const initializedForId = useRef<number | null>(null);
   const validId = Number.isFinite(id) && id > 0;
+  // /quotes/new?jobId=ID — link the new quote to an existing standalone job (initial create only).
+  const jobIdParam = useMemo(
+    () => (isNew && typeof window !== "undefined" ? parseIdParam(new URLSearchParams(window.location.search).get("jobId")) : null),
+    [isNew],
+  );
 
   const { data: quote, isLoading, isError, refetch } = useGetManualQuote(id, {
     query: { enabled: !isNew && validId, queryKey: getGetManualQuoteQueryKey(id) },
@@ -306,7 +314,7 @@ export default function ManualQuoteEditor() {
       toast({ title: "Complete the deposit amount", description: "Enter the percentage or fixed amount for this deposit.", variant: "destructive" });
       return;
     }
-    if (isNew) createQuote.mutate({ data: payload });
+    if (isNew) createQuote.mutate({ data: withJobId(payload, jobIdParam) });
     else if (validId) saveQuote.mutate({ id, data: buildUpdate() });
   }
 
@@ -400,6 +408,14 @@ export default function ManualQuoteEditor() {
               <h1 className="text-2xl font-bold">{isNew ? "New manual quote" : `Quote #${id}`}</h1>
               {quote && <Badge variant={isAccepted ? "default" : quote.proposalStatus === "declined" ? "destructive" : "secondary"}>{statusText[quote.proposalStatus] ?? quote.proposalStatus}</Badge>}
             </div>
+            {isNew && jobIdParam && (
+              <>
+                <JobQuotePrefill jobId={jobIdParam} onLoad={(job) => setDraft((d) => ({ ...d, ...quoteDraftFromJob(job) }))} />
+                <Link href={`/jobs/${jobIdParam}`} className="mt-1 inline-block text-sm font-semibold text-primary hover:underline" data-testid="link-quote-source-job">
+                  For job #{jobIdParam}
+                </Link>
+              </>
+            )}
             <p className="mt-1 text-sm text-muted-foreground">
               {quote ? `Updated ${formatDate(quote.updatedAt)}` : "Build a clear, customer-ready price and issue it when you are ready."}
             </p>
@@ -539,6 +555,7 @@ export default function ManualQuoteEditor() {
             <Card>
               <CardHeader><CardTitle>Next steps</CardTitle></CardHeader>
               <CardContent className="space-y-3">
+                <QuoteFlowActions quote={quote} layout="stack" />
                 {needsDeposit && (
                   <Button className="w-full" variant="secondary" onClick={() => { setDepositAmount(Number(quote.depositAmount ?? 0).toFixed(2)); setDepositDialogOpen(true); }}>
                     <Check className="mr-2 size-4" />Record deposit paid

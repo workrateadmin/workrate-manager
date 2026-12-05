@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { invoiceFormFromJob, parseIdParam } from "@/lib/quote-flow";
 import { useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -52,13 +53,17 @@ export default function InvoicesPage() {
   const queryClient = useQueryClient();
 
   const [createOpen, setCreateOpen] = useState(false);
+  // Job to prefill from (/invoices?new=1&jobId=ID); applied once when jobs load.
+  const prefillJobId = useRef<number | null>(null);
 
-  // Deep link: /invoices?new=1 opens the existing create dialog once, then clears the param.
+  // Deep link: /invoices?new=1 opens the existing create dialog once, then clears the params.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("new") === "1") {
       setCreateOpen(true);
+      prefillJobId.current = parseIdParam(params.get("jobId"));
       params.delete("new");
+      params.delete("jobId");
       const qs = params.toString();
       window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
     }
@@ -80,6 +85,14 @@ export default function InvoicesPage() {
   });
 
   const { data: jobs } = useListJobs();
+
+  useEffect(() => {
+    const jid = prefillJobId.current;
+    if (!jid || !jobs) return;
+    const job = jobs.find((j) => j.id === jid);
+    prefillJobId.current = null;
+    if (job) setForm((f) => ({ ...f, ...invoiceFormFromJob(job) }));
+  }, [jobs]);
 
   const createInvoice = useCreateInvoice({
     mutation: {

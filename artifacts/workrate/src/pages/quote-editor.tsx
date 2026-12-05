@@ -12,6 +12,7 @@ import {
 } from "@workspace/api-client-react";
 
 import { useParams, Link } from "wouter";
+import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { DocumentBrandHeader, resolveDocumentBranding } from "@/components/invoice-document";
@@ -409,6 +410,7 @@ export default function QuoteEditor() {
               {approveAndSend.isPending ? "Sending…" : "Approve & Send Proposal"}
             </Button>
           )}
+          {quote && <QuoteFlowActions quote={quote} />}
           {quote?.proposalToken && (
             <Button
               size="sm"

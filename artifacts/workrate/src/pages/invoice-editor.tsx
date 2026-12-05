@@ -16,6 +16,8 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { InvoiceDocument, InvoiceLine } from "@/components/invoice-document";
+import { InvoiceSourceLinks } from "@/components/invoice-source-links";
+import { invoiceEditorLines } from "@/lib/invoice-editor-lines";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
 } from "@/components/ui/dialog";
@@ -160,10 +162,10 @@ export default function InvoiceEditor() {
       })();
       if (savedLines && savedLines.length > 0) {
         setIsItemised(true);
-        setLines(savedLines);
+        setLines(invoiceEditorLines(savedLines));
       } else {
         setIsItemised(false);
-        setSimpleTotal(inv.materialsAllowance ?? 0);
+        setSimpleTotal(inv.estimatedTotal ?? inv.materialsAllowance ?? 0);
       }
       setDirty(false);
     },
@@ -419,6 +421,7 @@ export default function InvoiceEditor() {
         <span className="text-muted-foreground/40">/</span>
         <span className="text-sm font-bold">{invoiceNumber || `Invoice #${id}`}</span>
         <StatusChip status={invoice.status} />
+        <InvoiceSourceLinks jobId={(invoice as { jobId?: number | null }).jobId} />
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button

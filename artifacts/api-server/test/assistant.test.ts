@@ -27,6 +27,7 @@ import quotesRouter from "../src/routes/quotes";
 import { hasBrandingSnapshot } from "../src/lib/manual-quote-storage";
 import lifecycleRouter from "../src/routes/quote-lifecycle";
 import invoicesRouter from "../src/routes/invoices";
+import jobsRouter from "../src/routes/jobs";
 import { createManualQuoteDraft } from "../src/lib/manual-quote-draft";
 import { findOwnedJob, loadManualJobTimelinePageFromDatabase } from "../src/lib/timeline";
 
@@ -106,7 +107,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         brandColourSecondary: "#abcdef", companyRegNumber: "12345678", vatNumber: "GB123456789" },
       { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
-    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter); app.use("/api", lifecycleRouter); app.use("/api", invoicesRouter);
+    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter); app.use("/api", lifecycleRouter); app.use("/api", invoicesRouter); app.use("/api", jobsRouter);
     app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(500).json({ error: err.message }); });
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -509,6 +510,21 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(captureOff.body.capture, false);
       assert.equal(captureOff.body.activeQuoteId, id);
       setTranscribedText("Change width to 2460 mm");
+    });
+    await t.test("New Job endpoint accepts standalone work, scopes access and deduplicates linked enquiries", async () => {
+      const standalone = await apiRequest("/jobs", "POST", { customerName: "Site customer", projectType: "Gates", location: "Watford" });
+      assert.equal(standalone.status, 201, JSON.stringify(standalone.body));
+      assert.equal(standalone.body.enquiryId, null);
+      assert.equal(standalone.body.customerName, "Site customer");
+      assert.equal((await apiRequest(`/jobs/${standalone.body.id}`, "GET", undefined, "owner-b")).status, 404);
+      assert.equal((await apiRequest(`/jobs/${standalone.body.id}`, "PATCH", { notes: "Foreign note" }, "owner-b")).status, 404);
+      assert.equal((await apiRequest("/jobs", "POST", { customerName: " " })).status, 400);
+      const [enquiry] = await db.insert(enquiriesTable).values({ ownerUserId: "owner-a", customerName: "Linked customer" }).returning();
+      assert.equal((await apiRequest("/jobs", "POST", { customerName: "Foreign", enquiryId: enquiry.id }, "owner-b")).status, 404);
+      const linked = await Promise.all([apiRequest("/jobs", "POST", { customerName: "Linked customer", enquiryId: enquiry.id }),
+        apiRequest("/jobs", "POST", { customerName: "Linked customer", enquiryId: enquiry.id })]);
+      assert.equal(linked[0].status, 201);
+      assert.equal(linked[0].body.id, linked[1].body.id);
     });
     await t.test("standalone jobs keep explicit owner scope and their quote links", async () => {
       const [job] = await db.insert(jobsTable).values({ ownerUserId: "owner-a", customerName: "Hub customer", location: "Test site" }).returning();

@@ -4,6 +4,7 @@ import {
   useListEnquiryAttachments, useUploadEnquiryAttachment, useDeleteEnquiryAttachment,
   useConvertEnquiryToJob, useDeleteEnquiry, useMarkDepositPaid,
   useListEnquiryAiCalls, getGetQuoteQueryKey, getListEnquiryAttachmentsQueryKey,
+  useListJobs, getListJobsQueryKey,
 } from "@workspace/api-client-react";
 import { EnquiryTimeline } from "@/components/activity-timeline";
 import { useParams, Link, useLocation } from "wouter";
@@ -12,6 +13,8 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatusBadge } from "./dashboard";
+import { QuoteFlowActions } from "@/components/quote-flow-actions";
+import { jobForEnquiry } from "@/lib/quote-flow";
 import { useToast } from "@/hooks/use-toast";
 import {
   ArrowLeft, MapPin, Hammer, Calendar, Phone, Mail, Sparkles, Plus, Clock,
@@ -100,17 +103,22 @@ export default function EnquiryDetail() {
     },
   });
 
+  // Existing job explicitly linked to this enquiry (by enquiryId) — prevents duplicate creation.
+  const { data: allJobs = [] } = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
+  const existingJob = jobForEnquiry(id, allJobs);
+
   const convertToJob = useConvertEnquiryToJob({
     mutation: {
       onSuccess: (job) => {
         toast({ title: "Job created successfully!" });
-        queryClient.invalidateQueries({ queryKey: ["/api/jobs"] });
+        queryClient.invalidateQueries({ queryKey: getListJobsQueryKey() });
         setLocation(`/jobs/${job.id}`);
       },
       onError: (err: any) => {
         const msg = err?.response?.data?.error ?? "Failed to create job";
         if (err?.response?.status === 409) {
-          toast({ title: "Job already exists for this enquiry", variant: "destructive" });
+          toast({ title: "Job already exists for this enquiry" });
+          queryClient.invalidateQueries({ queryKey: getListJobsQueryKey() });
         } else {
           toast({ title: msg, variant: "destructive" });
         }
@@ -496,7 +504,13 @@ export default function EnquiryDetail() {
                   )}
 
                   {/* Convert to Job — shown when deposit paid or quote accepted */}
-                  {(quote.status === "accepted" &&
+                  {existingJob ? (
+                    <Button asChild className="w-full font-bold h-12 rounded-xl">
+                      <Link href={`/jobs/${existingJob.id}`} data-testid="link-enquiry-job">
+                        <Briefcase className="w-5 h-5 mr-2" /> View Job
+                      </Link>
+                    </Button>
+                  ) : (quote.status === "accepted" &&
                     (Number((quote as any).depositAmount ?? 0) <= 0 || Boolean((quote as any).depositPaidAt))) ||
                     (quote as any).proposalStatus === "deposit_paid" ? (
                     <Button
@@ -517,6 +531,7 @@ export default function EnquiryDetail() {
                       Open Quote Editor
                     </Button>
                   </Link>
+                  <QuoteFlowActions quote={quote as any} layout="stack" showEnquiry={false} showJob={false} />
                 </div>
               ) : (
                 <div className="text-center py-6">

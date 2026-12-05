@@ -31,7 +31,7 @@ describe("workflow + next action", () => {
   it("standalone job without quote suggests creating a quote", () => {
     const steps = workflowSteps(job(), false, []);
     expect(steps.map((s) => s.state)).toEqual(["todo", "current", "todo", "todo"]);
-    expect(nextAction(job(), false, [])).toMatchObject({ kind: "link", href: "/quotes/new" });
+    expect(nextAction(job(), false, [])).toMatchObject({ kind: "link", href: "/quotes/new?jobId=1" });
   });
   it("completed and fully paid is done", () => {
     const inv = [{ id: 1, status: "paid", totalWithVat: 100 }];
@@ -51,5 +51,5 @@ it("projectDetails merges job and enquiry summaries", () => {
 
 it("quoteHref routes manual vs enquiry quotes", () => {
   expect(quoteHref({ id: 3, enquiryId: null })).toBe("/quotes/manual/3");
-  expect(quoteHref({ id: 3, enquiryId: 9 })).toBe("/enquiries/9");
+  expect(quoteHref({ id: 3, enquiryId: 9 })).toBe("/quotes/9");
 });

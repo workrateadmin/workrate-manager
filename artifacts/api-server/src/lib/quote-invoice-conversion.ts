@@ -1,7 +1,7 @@
 import { db, quotesTable, jobsTable, enquiriesTable, companiesTable } from "@workspace/db";
 import { and, eq, isNull } from "drizzle-orm";
-import { hydrateManualQuote } from "./manual-quote-storage";
-import { resolveDocumentBranding, companyBrandingSnapshot } from "./document-branding";
+import { hydrateManualQuote, hasBrandingSnapshot } from "./manual-quote-storage";
+import { companyBrandingSnapshot } from "./document-branding";
 
 export class ConversionError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -52,11 +52,10 @@ export async function convertQuoteToInvoice(quoteId: number, userId: string) {
     )).limit(1);
     if (existing) return existing;
     const [company] = await tx.select().from(companiesTable).where(eq(companiesTable.ownerUserId, userId)).limit(1);
-    const brand = resolveDocumentBranding(company ?? {}, quote.brandingSnapshot);
     // Preserve the exact historical snapshot if it has business identity.
-    const snapshot = brand === company
-      ? companyBrandingSnapshot(company as Record<string, unknown> | undefined)
-      : quote.brandingSnapshot;
+    const snapshot = hasBrandingSnapshot(quote.brandingSnapshot)
+      ? quote.brandingSnapshot
+      : companyBrandingSnapshot(company as Record<string, unknown> | undefined, quote.termsAndConditions);
     const total = Number(quote.totalWithVat);
     const paidDeposit = Number(quote.depositPaidAmount ?? 0);
     if (!Number.isFinite(total) || !Number.isFinite(paidDeposit) || paidDeposit < 0 || paidDeposit > total) {
@@ -64,7 +63,7 @@ export async function convertQuoteToInvoice(quoteId: number, userId: string) {
     }
     const [invoice] = await tx.insert(quotesTable).values({
       documentType: "invoice", ownerUserId: userId, enquiryId: null, jobId: job.id,
-      customerDetails: quote.customerDetails,
+      customerDetails: quote.customerDetails ?? [enquiry?.customerName, enquiry?.customerEmail, enquiry?.customerPhone].filter(Boolean).join("\n"),
       emailRecipient: quote.emailRecipient ?? enquiry?.customerEmail,
       projectDescription: quote.projectDescription, lineItems: quote.lineItems,
       materialsAllowance: quote.materialsAllowance, labourAllowance: quote.labourAllowance,
