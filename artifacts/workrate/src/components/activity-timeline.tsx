@@ -29,9 +29,9 @@ import type {
   TimelineOrderParameter,
   TimelinePage,
 } from "@workspace/api-client-react";
-import { Button } from "@workspace/memphis-bold/components/ui/button";
-import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
-import { cn } from "@workspace/memphis-bold/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils";
 import {
   MessageSquare,
