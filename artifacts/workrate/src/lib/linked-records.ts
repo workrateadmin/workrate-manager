@@ -48,6 +48,19 @@ export function paymentState(invoices: LinkedInvoice[], quotes: LinkedQuote[] = 
   const quoteDeposit = quotes.some(q => Number(q.depositPaidAmount) > 0 || !!q.depositPaidAt);
   if (!invoices.length) return quoteDeposit ? "Part paid" : "Not recorded";
   if (invoices.every(i => i.status === "paid" || !!i.paidAt)) return "Paid";
-  if (quoteDeposit || invoices.some(i => i.status === "paid" || !!i.paidAt || Number(i.depositPaidAmount) > 0)) return "Part paid";
+  if (invoices.some(i => i.status === "paid" || !!i.paidAt || Number(i.depositPaidAmount) > 0)) return "Part paid";
   return "Not recorded";
+}
+
+/** No financial inference from customer details or payment amounts. */
+export function quotePaymentAuthority(quote: LinkedQuote, jobs: LinkedJob[], invoices: LinkedInvoice[]) {
+  const linked = linkedRecords({ kind: "quote", id: quote.id }, undefined, [quote], jobs, invoices);
+  // Include conflicting explicit links so they fail closed rather than disappearing.
+  const candidates = jobs.filter(j => j.id === quote.jobId || j.quoteId === quote.id ||
+    (quote.enquiryId != null && j.enquiryId === quote.enquiryId));
+  const ambiguous = candidates.length > 1 ||
+    candidates.some(j => j.quoteId != null && j.quoteId !== quote.id) ||
+    (quote.jobId != null && !candidates.some(j => j.id === quote.jobId)) ||
+    linked.invoices.length > 1;
+  return { ambiguous, invoice: !ambiguous && linked.invoices.length === 1 ? linked.invoices[0] : undefined };
 }

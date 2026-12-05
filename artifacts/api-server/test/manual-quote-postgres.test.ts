@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 import express from "express";
 import type { pool as applicationPool } from "@workspace/db";
 import { getTableColumns } from "drizzle-orm";
-import { configureTestDatabase, companiesTable, enquiriesTable, quotesTable, providerCalls, pdfCalls } from "./manual-quote-postgres-context";
+import { configureTestDatabase, companiesTable, enquiriesTable, jobsTable, quotesTable, providerCalls, pdfCalls } from "./manual-quote-postgres-context";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import proposalsRouter from "../src/routes/proposals";
 
@@ -38,6 +38,9 @@ test("manual quote lifecycle uses only the existing production quote columns in 
     pool = new Pool({ host: directory, port: 55493, user: userInfo().username, database: "postgres" });
     configureTestDatabase(pool);
     await pool.query(await readFile(path.join(apiDir, "test/fixtures/quotes-production-schema.sql"), "utf8"));
+    for (const column of Object.values(getTableColumns(jobsTable))) {
+      if (column.name !== "id") await pool.query(`ALTER TABLE jobs ADD COLUMN "${column.name}" ${column.getSQLType()}`);
+    }
     // Only quote schema is the captured production fixture. An empty companies
     // table lets issuing execute its ordinary branding lookup without providers.
     for (const [name, table] of [["companies", companiesTable], ["enquiries", enquiriesTable]] as const) {

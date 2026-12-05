@@ -9,6 +9,7 @@ import {
 import { EnquiryTimeline } from "@/components/activity-timeline";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { displayText } from "@/lib/display-text";
+import { useQuotePaymentAuthority, invoiceFromDepositConflict } from "@/hooks/use-quote-payment-authority";
 import { Link, useLocation, useSearch } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -101,6 +102,7 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
   const enquiry = enquiryQ.data;
   const quoteQ = useGetQuote(id, { query: { retry: false, queryKey: getGetQuoteQueryKey(id) } });
   const quote = quoteQ.data;
+  const payment = useQuotePaymentAuthority(quote);
   const jobsQ = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
   const existingJob = jobForEnquiry(id, jobsQ.data ?? []);
 
@@ -151,7 +153,11 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
         setDepositDialogOpen(false);
         setDepositAmount("");
       },
-      onError: () => toast({ title: "Failed to mark deposit paid", variant: "destructive" }),
+      onError: (error) => {
+        const invoiceId = invoiceFromDepositConflict(error);
+        if (invoiceId) { setDepositDialogOpen(false); setLocation(`/invoices/${invoiceId}`); return; }
+        toast({ title: "Could not record deposit", description: "Review the linked job invoices and the agreed deposit before retrying.", variant: "destructive" });
+      },
     },
   });
 
@@ -373,7 +379,9 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
           Proposal: {q.proposalStatus.replace(/_/g, " ")}
         </div>
       )}
-      {q.proposalStatus === "accepted" && Number(q.depositAmount ?? 0) > 0 && (
+      {payment.invoice && <p className="text-sm text-muted-foreground">Invoice payment: {payment.status}. Payments are managed on the linked Invoice.</p>}
+      {payment.ambiguous && <p className="text-sm text-muted-foreground">Review the linked job invoices before recording payment.</p>}
+      {!payment.invoice && q.proposalStatus === "accepted" && Number(q.depositAmount ?? 0) > 0 && (
         <div className={cn("py-2 px-3 rounded-xl text-xs font-bold uppercase tracking-wider border", q.depositPaidAt ? "bg-green-50 text-green-700 border-green-200" : "bg-amber-50 text-amber-700 border-amber-200")}>
           Deposit: {q.depositPaidAt ? "Paid" : "Awaiting payment"}
         </div>
@@ -399,13 +407,17 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
         </div>
       )}
 
-      {q.proposalStatus === "accepted" && Number(q.depositAmount ?? 0) > 0 && !q.depositPaidAt && (
+      {(payment.invoice || (q.proposalStatus === "accepted" && Number(q.depositAmount ?? 0) > 0 && !q.depositPaidAt)) && (
         <Button
-          onClick={() => { setDepositAmount(Number(q.depositAmount).toFixed(2)); setDepositDialogOpen(true); }}
+          disabled={payment.blocked}
+          onClick={() => {
+            if (payment.invoice) { setLocation(`/invoices/${payment.invoice.id}`); return; }
+            setDepositAmount(Number(q.depositAmount).toFixed(2)); setDepositDialogOpen(true);
+          }}
           className="w-full font-bold h-11 rounded-xl bg-amber-600 hover:bg-amber-700 text-white"
           data-testid="button-mark-deposit"
         >
-          <CheckCircle2 className="w-4 h-4 mr-2" /> Mark deposit as paid
+          <CheckCircle2 className="w-4 h-4 mr-2" /> {payment.invoice ? "Manage Invoice payment" : "Mark deposit as paid"}
         </Button>
       )}
 

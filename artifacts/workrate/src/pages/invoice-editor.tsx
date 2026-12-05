@@ -3,7 +3,7 @@ import { useParams, Link } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useGetInvoice, useUpdateInvoice, useSendInvoice, useMarkInvoicePaid, useMarkInvoiceDepositPaid,
-  useGetCompany, getGetInvoiceQueryKey, downloadInvoicePdf,
+  useGetCompany, getGetInvoiceQueryKey, getListInvoicesQueryKey, downloadInvoicePdf,
 } from "@workspace/api-client-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -235,6 +235,7 @@ export default function InvoiceEditor() {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getGetInvoiceQueryKey(id) });
+        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
         setPaidDialogOpen(false);
         toast({ title: "Invoice marked as paid ✓" });
       },
@@ -246,6 +247,7 @@ export default function InvoiceEditor() {
     mutation: {
       onSuccess: () => {
         queryClient.invalidateQueries({ queryKey: getGetInvoiceQueryKey(id) });
+        queryClient.invalidateQueries({ queryKey: getListInvoicesQueryKey() });
         setDepositDialogOpen(false);
         toast({ title: "Deposit recorded" });
       },

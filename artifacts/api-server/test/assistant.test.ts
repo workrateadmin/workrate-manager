@@ -576,6 +576,79 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal((await apiRequest(`/quotes/${draft.id}/convert-to-invoice`, "POST")).status, 409);
       assert.equal((await apiRequest("/quotes/0/convert-to-invoice", "POST")).status, 400);
     });
+    await t.test("Invoice is sole receipt authority after conversion for both Quote origins", async () => {
+      for (const enquiryOrigin of [false, true]) {
+        const enquiry = enquiryOrigin ? (await db.insert(enquiriesTable).values({
+          ownerUserId: "owner-a", customerName: "Deposit authority synthetic",
+        }).returning())[0] : null;
+        const source = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", {
+          ...quoteInput, depositType: "fixed", depositFixed: 200,
+        }));
+        await pool.query("UPDATE quotes SET enquiry_id=$2,status='accepted',proposal_status='accepted',deposit_amount=200,remaining_balance=880 WHERE id=$1",
+          [source.id, enquiry?.id ?? null]);
+        const receiptUrl = enquiry ? `/enquiries/${enquiry.id}/quote/mark-deposit-paid` : `/quotes/${source.id}/mark-deposit-paid`;
+        assert.equal((await apiRequest(receiptUrl, "POST", { amount: 200 }, "owner-b")).status, 404);
+        const converted = await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST");
+        assert.equal(converted.status, 200, JSON.stringify(converted.body));
+        const invoiceId = converted.body.id;
+        for (let retry = 0; retry < 2; retry++) {
+          const blocked = await apiRequest(receiptUrl, "POST", { amount: 200 });
+          assert.equal(blocked.status, 409, JSON.stringify(blocked.body));
+          assert.equal(blocked.body.invoiceId, invoiceId);
+        }
+        assert.equal((await apiRequest(`/invoices/${invoiceId}/mark-deposit-paid`, "POST", undefined, "owner-b")).status, 404);
+        const received = await apiRequest(`/invoices/${invoiceId}/mark-deposit-paid`, "POST");
+        assert.equal(received.status, 200, JSON.stringify(received.body));
+        assert.equal(received.body.depositPaidAmount, 200);
+        assert.equal((await apiRequest(`/invoices/${invoiceId}/mark-deposit-paid`, "POST")).status, 400);
+        assert.equal((await apiRequest(receiptUrl, "POST", { amount: 200 })).status, 409);
+        const storedQuote = (await pool.query("SELECT deposit_paid_at,deposit_paid_amount FROM quotes WHERE id=$1", [source.id])).rows[0];
+        assert.equal(storedQuote.deposit_paid_at, null);
+        assert.equal(Number(storedQuote.deposit_paid_amount ?? 0), 0);
+        const retry = await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST");
+        assert.equal(retry.body.id, invoiceId);
+        assert.equal(retry.body.depositPaidAmount, 200);
+        // A conflicting tenant association is not an absent Invoice.
+        await pool.query("UPDATE quotes SET owner_user_id='owner-b' WHERE id=$1", [invoiceId]);
+        const foreign = await apiRequest(receiptUrl, "POST", { amount: 200 });
+        assert.equal(foreign.status, 409);
+        assert.equal(foreign.body.invoiceId, undefined);
+        assert.equal((await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST")).status, 409);
+        await pool.query("UPDATE quotes SET owner_user_id='owner-a' WHERE id=$1", [invoiceId]);
+        // An ambiguous relationship must never choose the first Invoice.
+        await pool.query(`INSERT INTO quotes (document_type,owner_user_id,job_id) VALUES ('invoice','owner-a',$1)`, [converted.body.jobId]);
+        const ambiguous = await apiRequest(receiptUrl, "POST", { amount: 200 });
+        assert.equal(ambiguous.status, 409);
+        assert.equal(ambiguous.body.invoiceId, undefined);
+        assert.equal((await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST")).status, 409);
+      }
+    });
+    await t.test("pre-conversion receipt and conversion serialize safely, without duplicating cash", async () => {
+      for (const enquiryOrigin of [false, true]) for (const race of [false, true]) {
+        const enquiry = enquiryOrigin ? (await db.insert(enquiriesTable).values({
+          ownerUserId: "owner-a", customerName: "Pre-conversion synthetic",
+        }).returning())[0] : null;
+        const source = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", {
+          ...quoteInput, depositType: "fixed", depositFixed: 200,
+        }));
+        await pool.query("UPDATE quotes SET enquiry_id=$2,status='accepted',proposal_status='accepted',deposit_amount=200,remaining_balance=880 WHERE id=$1",
+          [source.id, enquiry?.id ?? null]);
+        const receiptUrl = enquiry ? `/enquiries/${enquiry.id}/quote/mark-deposit-paid` : `/quotes/${source.id}/mark-deposit-paid`;
+        const record = () => apiRequest(receiptUrl, "POST", { amount: 200 });
+        if (!race) {
+          const receipts = await Promise.all([record(), record()]);
+          assert.deepEqual(receipts.map(r => r.status).sort(), [200, 400]);
+        }
+        const [receipt, converted] = race
+          ? await Promise.all([record(), apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST")])
+          : [null, await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST")];
+        assert.equal(converted.status, 200, JSON.stringify(converted.body));
+        if (receipt) assert.ok([200, 409].includes(receipt.status), JSON.stringify(receipt.body));
+        const quote = (await pool.query("SELECT deposit_paid_amount FROM quotes WHERE id=$1", [source.id])).rows[0];
+        assert.equal(Number(converted.body.depositPaidAmount ?? 0), Number(quote.deposit_paid_amount ?? 0));
+        if (!race) assert.equal(converted.body.depositPaidAmount, 200);
+      }
+    });
     await t.test("converted invoices reopen, retain fixed deposits on edit and lock received finance", async () => {
       const source = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", {
         ...quoteInput, depositType: "fixed", depositFixed: 200,

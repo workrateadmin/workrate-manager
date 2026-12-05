@@ -38,6 +38,7 @@ import { renderQuotePdf } from "../services/invoice-pdf";
 import { getWorkRatePublicUrl } from "../lib/public-url";
 import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot, JobQuoteLinkError } from "../lib/manual-quote-draft";
 import { companyBrandingSnapshot } from "../lib/document-branding";
+import { recordQuoteDeposit, QuoteDepositError } from "../lib/quote-deposit-authority";
 import {
   calculateManualQuoteDeposit,
   calculateManualQuoteTotals,
@@ -545,39 +546,13 @@ router.post("/:id/mark-deposit-paid", requireAuth, async (req, res): Promise<voi
     res.status(404).json({ error: "Quote not found" });
     return;
   }
-  if (!["accepted", "deposit_awaiting_payment"].includes(quote.proposalStatus)) {
-    res.status(400).json({ error: "The proposal must be accepted before recording a deposit." });
-    return;
+  try {
+    const updated = await recordQuoteDeposit(quote.id, userId!, body.data.amount);
+    res.json(MarkManualQuoteDepositPaidResponse.parse(parseManualQuote(updated)));
+  } catch (error) {
+    if (!(error instanceof QuoteDepositError)) throw error;
+    res.status(error.status).json({ error: error.message, invoiceId: error.invoiceId });
   }
-  if (quote.depositPaidAt) {
-    res.status(400).json({ error: "The deposit has already been recorded." });
-    return;
-  }
-  const expectedDeposit = Math.round(toAmount(quote.depositAmount) * 100) / 100;
-  if (expectedDeposit <= 0) {
-    res.status(400).json({ error: "This accepted proposal does not require a deposit." });
-    return;
-  }
-  const amount = Math.round(body.data.amount * 100) / 100;
-  const total = toAmount(quote.totalWithVat);
-  if (Math.abs(amount - expectedDeposit) > 0.005 || amount > total) {
-    res.status(400).json({
-      error: `Deposit amount must match the agreed ${expectedDeposit.toFixed(2)} payment schedule.`,
-    });
-    return;
-  }
-  const [updated] = await db
-    .update(quotesTable)
-    .set({
-      depositPaidAt: new Date(),
-      depositPaidAmount: String(amount),
-      remainingBalance: String(Math.max(0, total - amount)),
-      proposalStatus: "accepted",
-      status: "accepted",
-    })
-    .where(eq(quotesTable.id, quote.id))
-    .returning();
-  res.json(MarkManualQuoteDepositPaidResponse.parse(parseManualQuote(updated)));
 });
 
 router.post("/:id/convert-to-job", requireAuth, async (req, res): Promise<void> => {

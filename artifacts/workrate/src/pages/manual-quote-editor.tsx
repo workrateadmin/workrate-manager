@@ -42,6 +42,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
+import { useQuotePaymentAuthority, invoiceFromDepositConflict } from "@/hooks/use-quote-payment-authority";
 import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
@@ -141,6 +142,7 @@ export default function ManualQuoteEditor() {
     query: { enabled: !isNew && validId, queryKey: getGetManualQuoteQueryKey(id) },
   });
   const { data: company } = useGetCompany({ query: { queryKey: getGetCompanyQueryKey() } });
+  const payment = useQuotePaymentAuthority(quote);
   const jobsQ = useListJobs({ query: { enabled: !isNew, queryKey: getListJobsQueryKey() } });
 
   useEffect(() => {
@@ -284,7 +286,11 @@ export default function ManualQuoteEditor() {
         setDepositDialogOpen(false);
         toast({ title: "Deposit recorded", description: "The quote now shows the deposit as paid." });
       },
-      onError: () => toast({ title: "Could not record deposit", variant: "destructive" }),
+      onError: (error) => {
+        const invoiceId = invoiceFromDepositConflict(error);
+        if (invoiceId) { setDepositDialogOpen(false); navigate(`/invoices/${invoiceId}`); return; }
+        toast({ title: "Could not record deposit", description: "Review the linked job invoices and the agreed deposit before retrying.", variant: "destructive" });
+      },
     },
   });
 
@@ -561,18 +567,23 @@ export default function ManualQuoteEditor() {
               <CardHeader><CardTitle>Next steps</CardTitle></CardHeader>
               <CardContent className="space-y-3">
                 <QuoteFlowActions quote={quote} layout="stack" />
-                {needsDeposit && (
-                  <Button className="w-full" variant="secondary" onClick={() => { setDepositAmount(Number(quote.depositAmount ?? 0).toFixed(2)); setDepositDialogOpen(true); }}>
-                    <Check className="mr-2 size-4" />Record deposit paid
+                {(needsDeposit || payment.invoice) && (
+                  <Button className="w-full" variant="secondary" disabled={payment.blocked} onClick={() => {
+                    if (payment.invoice) { navigate(`/invoices/${payment.invoice.id}`); return; }
+                    setDepositAmount(Number(quote.depositAmount ?? 0).toFixed(2)); setDepositDialogOpen(true);
+                  }}>
+                    <Check className="mr-2 size-4" />{payment.invoice ? "Manage Invoice payment" : "Record deposit paid"}
                   </Button>
                 )}
+                {payment.ambiguous && <p className="text-sm text-muted-foreground">Review the linked job invoices before recording payment.</p>}
+                {payment.invoice && <p className="text-sm text-muted-foreground">Invoice payment: {payment.status}. Payments are managed on the linked Invoice.</p>}
                 {canConvert && (
                   <Button className="w-full" onClick={() => convertToJob.mutate({ id })} disabled={convertToJob.isPending}>
                     <BriefcaseBusiness className="mr-2 size-4" />{convertToJob.isPending ? "Creating job…" : "Convert to job"}
                   </Button>
                 )}
                 {!canConvert && !needsDeposit && !isAccepted && <p className="text-sm text-muted-foreground">Issue the quote and wait for the customer to accept it before creating a job.</p>}
-                {quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
+                {!payment.invoice && quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
               </CardContent>
             </Card>
           )}

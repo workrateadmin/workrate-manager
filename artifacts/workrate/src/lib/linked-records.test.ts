@@ -1,5 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { linkedRecords, paymentState } from "./linked-records";
+import { linkedRecords, paymentState, quotePaymentAuthority } from "./linked-records";
+
+describe("Invoice-only payment authority after conversion", () => {
+  const quote = { id: 10, enquiryId: null, jobId: 20, depositPaidAmount: 200 };
+  const jobs = [{ id: 20, quoteId: 10 }];
+  it("routes both Quote origins through the explicit linked Invoice", () => {
+    for (const source of [quote, { ...quote, enquiryId: 30 }]) {
+      const authority = quotePaymentAuthority(source, jobs, [{ id: 40, jobId: 20 }]);
+      expect(authority.ambiguous).toBe(false);
+      expect(authority.invoice?.id).toBe(40);
+    }
+  });
+  it("shows refreshed Invoice receipts, never the stale source Quote receipt", () => {
+    expect(paymentState([{ id: 40, jobId: 20 }], [quote])).toBe("Not recorded");
+    expect(paymentState([{ id: 40, jobId: 20, depositPaidAmount: 200 }], [quote])).toBe("Part paid");
+    expect(paymentState([{ id: 40, jobId: 20, status: "paid" }], [quote])).toBe("Paid");
+    expect(paymentState([], [quote])).toBe("Part paid");
+  });
+  it("fails closed on multiple invoices, conflicting jobs or missing explicit jobs", () => {
+    expect(quotePaymentAuthority(quote, jobs, [{ id: 40, jobId: 20 }, { id: 41, jobId: 20 }]).ambiguous).toBe(true);
+    expect(quotePaymentAuthority(quote, [{ id: 20, quoteId: 99 }], []).ambiguous).toBe(true);
+    expect(quotePaymentAuthority(quote, [], []).ambiguous).toBe(true);
+    expect(quotePaymentAuthority(quote, [...jobs, { id: 21, quoteId: 10 }], []).ambiguous).toBe(true);
+  });
+  it("does not associate unrelated invoices", () => {
+    expect(quotePaymentAuthority({ id: 10, enquiryId: null }, jobs, [{ id: 40, jobId: 99 }]).invoice).toBeUndefined();
+  });
+});
 import { quoteEditorHref } from "./quote-flow";
 
 const quotes = [

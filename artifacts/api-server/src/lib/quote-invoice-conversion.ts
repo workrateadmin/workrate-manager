@@ -26,10 +26,14 @@ export async function convertQuoteToInvoice(quoteId: number, userId: string) {
       throw new ConversionError(409, "Accept the quote before converting it to an invoice.");
     }
     const quote = hydrateManualQuote(stored);
-    const [linkedJob] = await tx.select().from(jobsTable).where(enquiry
+    const linkedJobs = await tx.select().from(jobsTable).where(enquiry
       ? eq(jobsTable.enquiryId, enquiry.id)
       : and(eq(jobsTable.quoteId, quote.id), eq(jobsTable.ownerUserId, userId), isNull(jobsTable.enquiryId)))
-      .for("update").limit(1);
+      .for("update");
+    if (linkedJobs.length > 1 || linkedJobs.some(job => job.ownerUserId !== userId)) {
+      throw new ConversionError(409, "Linked payment records are ambiguous. Open the job to review its invoices.");
+    }
+    const [linkedJob] = linkedJobs;
     if (linkedJob?.quoteId != null && linkedJob.quoteId !== quote.id) {
       throw new ConversionError(409, "This job is linked to a different quote. Open the job to review its records.");
     }
@@ -46,10 +50,13 @@ export async function convertQuoteToInvoice(quoteId: number, userId: string) {
     }).returning())[0];
     if (job.quoteId == null) await tx.update(jobsTable).set({ quoteId: quote.id }).where(eq(jobsTable.id, job.id));
     await tx.update(quotesTable).set({ jobId: job.id }).where(eq(quotesTable.id, quote.id));
-    const [existing] = await tx.select().from(quotesTable).where(and(
+    const existingInvoices = await tx.select().from(quotesTable).where(and(
       eq(quotesTable.jobId, job.id), eq(quotesTable.documentType, "invoice"),
-      eq(quotesTable.ownerUserId, userId),
-    )).limit(1);
+    ));
+    if (existingInvoices.length > 1 || existingInvoices.some(invoice => invoice.ownerUserId !== userId)) {
+      throw new ConversionError(409, "Linked payment records are ambiguous. Open the job to review its invoices.");
+    }
+    const [existing] = existingInvoices;
     if (existing) return existing;
     const [company] = await tx.select().from(companiesTable).where(eq(companiesTable.ownerUserId, userId)).limit(1);
     // Preserve the exact historical snapshot if it has business identity.
