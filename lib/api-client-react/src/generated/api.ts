@@ -126,6 +126,7 @@ import type {
   ProposalResponse,
   Quote,
   QuoteCreate,
+  QuoteJobLinkInput,
   QuoteListItem,
   QuoteUpdate,
   ReceptionistTopUpCheckout,
@@ -172,6 +173,78 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export const getAttachQuoteToJobUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/job`
+}
+
+/**
+ * @summary Create or explicitly link the quote's tenant-authorized Job
+ */
+export const attachQuoteToJob = async (id: number,
+    quoteJobLinkInput: QuoteJobLinkInput, options?: Parameters<typeof customFetch>[1]): Promise<Job> => {
+
+  return customFetch<Job>(getAttachQuoteToJobUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(quoteJobLinkInput)
+  }
+);}
+
+
+
+
+
+export const getAttachQuoteToJobMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof attachQuoteToJob>>, TError,{id: number;data: BodyType<QuoteJobLinkInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof attachQuoteToJob>>, TError,{id: number;data: BodyType<QuoteJobLinkInput>}, TContext> => {
+
+const mutationKey = ['attachQuoteToJob'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof attachQuoteToJob>>, {id: number;data: BodyType<QuoteJobLinkInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  attachQuoteToJob(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AttachQuoteToJobMutationResult = NonNullable<Awaited<ReturnType<typeof attachQuoteToJob>>>
+    export type AttachQuoteToJobMutationBody = BodyType<QuoteJobLinkInput>
+    export type AttachQuoteToJobMutationError = ErrorType<void>
+
+    /**
+ * @summary Create or explicitly link the quote's tenant-authorized Job
+ */
+export const useAttachQuoteToJob = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof attachQuoteToJob>>, TError,{id: number;data: BodyType<QuoteJobLinkInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof attachQuoteToJob>>,
+        TError,
+        {id: number;data: BodyType<QuoteJobLinkInput>},
+        TContext
+      > => {
+      return useMutation(getAttachQuoteToJobMutationOptions(options));
+    }
 
 export const getListAssistantSessionsUrl = () => {
 

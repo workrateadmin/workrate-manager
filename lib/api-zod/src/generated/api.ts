@@ -9,6 +9,50 @@ import * as zod from 'zod';
 
 
 /**
+ * @summary Create or explicitly link the quote's tenant-authorized Job
+ */
+
+
+
+export const AttachQuoteToJobParams = zod.object({
+  "id": zod.coerce.number().int().min(1)
+})
+
+
+
+
+export const AttachQuoteToJobBody = zod.object({
+  "jobId": zod.number().min(1).optional()
+})
+
+export const AttachQuoteToJobResponse = zod.object({
+  "id": zod.number(),
+  "enquiryId": zod.number().nullable(),
+  "quoteId": zod.number().nullish(),
+  "customerName": zod.string(),
+  "customerEmail": zod.string().nullish(),
+  "customerPhone": zod.string().nullish(),
+  "location": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "totalWithVat": zod.number(),
+  "status": zod.string(),
+  "siteSurveyDate": zod.string().nullish(),
+  "installationStartDate": zod.string().nullish(),
+  "installationEndDate": zod.string().nullish(),
+  "installDate": zod.string().nullish(),
+  "assignedTeam": zod.string().nullish(),
+  "notes": zod.string().nullish(),
+  "aiSummary": zod.string().nullish(),
+  "attachmentUrls": zod.string().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
  * @summary List the authenticated owner's assistant conversations
  */
 export const ListAssistantSessionsResponseItem = zod.object({
@@ -873,6 +917,7 @@ export const ApproveAndSendProposalParams = zod.object({
 export const ApproveAndSendProposalResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -931,6 +976,7 @@ export const ResendProposalEmailParams = zod.object({
 export const ResendProposalEmailResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1003,6 +1049,7 @@ export const MarkDepositPaidBody = zod.object({
 export const MarkDepositPaidResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1120,6 +1167,7 @@ export const CreateManualQuoteBody = zod.object({
 export const CreateManualQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1178,6 +1226,7 @@ export const GetManualQuoteParams = zod.object({
 export const GetManualQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1272,6 +1321,7 @@ export const UpdateManualQuoteBody = zod.object({
 export const UpdateManualQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1340,6 +1390,7 @@ export const ApproveAndSendManualProposalParams = zod.object({
 export const ApproveAndSendManualProposalResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1398,6 +1449,7 @@ export const ResendManualProposalEmailParams = zod.object({
 export const ResendManualProposalEmailResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1460,6 +1512,7 @@ export const MarkManualQuoteDepositPaidBody = zod.object({
 export const MarkManualQuoteDepositPaidResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1596,6 +1649,7 @@ export const GetQuoteParams = zod.object({
 export const GetQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1654,6 +1708,7 @@ export const GenerateQuoteParams = zod.object({
 export const GenerateQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),
@@ -1748,6 +1803,7 @@ export const UpdateQuoteBody = zod.object({
 export const UpdateQuoteResponse = zod.object({
   "id": zod.number(),
   "enquiryId": zod.number().nullable(),
+  "jobId": zod.number().nullish(),
   "customerName": zod.string().nullish(),
   "customerPhone": zod.string().nullish(),
   "projectType": zod.string().nullish(),

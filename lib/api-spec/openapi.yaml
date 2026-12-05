@@ -27,6 +27,35 @@ tags:
   - name: runtime
     description: Server-owned runtime identity and diagnostics
 paths:
+  /quotes/{id}/job:
+    post:
+      operationId: attachQuoteToJob
+      tags: [quotes]
+      summary: Create or explicitly link the quote's tenant-authorized Job
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: integer, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/QuoteJobLinkInput"
+      responses:
+        "200":
+          description: Linked Job, including an existing Job on a retry
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Job"
+        "400":
+          description: Invalid request
+        "404":
+          description: Quote or Job not found
+        "409":
+          description: Conflicting existing relationships
   /assistant/sessions:
     get:
       operationId: listAssistantSessions
@@ -4096,6 +4125,8 @@ components:
           type: number
         enquiryId:
           type: ["number", "null"]
+        jobId:
+          type: ["number", "null"]
         customerName:
           type: ["string", "null"]
         customerPhone:
@@ -4236,6 +4267,11 @@ components:
         unitPrice: { type: number, minimum: 0 }
       required: [description, quantity, unitPrice]
 
+    QuoteJobLinkInput:
+      type: object
+      additionalProperties: false
+      properties:
+        jobId: { type: number, minimum: 1 }
     QuoteCreate:
       type: object
       properties:

@@ -553,10 +553,13 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
           WHERE id=$1`, [original.id, linkedEnquiry?.id ?? null]);
         const denied = await apiRequest(`/quotes/${original.id}/convert-to-invoice`, "POST", undefined, "owner-b");
         assert.equal(denied.status, 404);
+        const attached = await apiRequest(`/quotes/${original.id}/job`, "POST", {});
+        assert.equal(attached.status, 200, JSON.stringify(attached.body));
         const results = await Promise.all(Array.from({ length: 3 }, () =>
           apiRequest(`/quotes/${original.id}/convert-to-invoice`, "POST")));
         for (const response of results) assert.equal(response.status, 200, JSON.stringify(response.body));
         const invoice = results[0].body;
+        assert.equal(invoice.jobId, attached.body.id);
         assert.ok(results.every(response => response.body.id === invoice.id));
         assert.equal(invoice.brandingSnapshot, snapshot);
         assert.equal(invoice.projectDescription, original.projectDescription);

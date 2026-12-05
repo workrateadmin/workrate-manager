@@ -12,6 +12,8 @@ export interface Quote {
   /** @nullable */
   enquiryId: number | null;
   /** @nullable */
+  jobId?: number | null;
+  /** @nullable */
   customerName?: string | null;
   /** @nullable */
   customerPhone?: string | null;

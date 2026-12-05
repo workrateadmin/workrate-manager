@@ -114,7 +114,8 @@ export default function JobDetail() {
 /** Reusable job workspace body. `embedded` hides page chrome for the split view. */
 export function JobDetailContent({ jobId, embedded = false }: { jobId: number; embedded?: boolean }) {
   const id = jobId;
-  const [tab, setTab] = useState("overview");
+  const [tab, setTab] = useState(() =>
+    !embedded && new URLSearchParams(window.location.search).get("tab") === "costs" ? "costs" : "overview");
   const { toast } = useToast();
   const queryClient = useQueryClient();
 

@@ -4,11 +4,12 @@ import {
   useConvertQuoteToInvoice, useListJobs, getListJobsQueryKey, useListInvoices, getListInvoicesQueryKey,
   getGetQuoteQueryKey, getGetManualQuoteQueryKey, getListQuotesQueryKey, getGetJobQueryKey,
 } from "@workspace/api-client-react";
-import { Briefcase, FileText, Inbox, Receipt } from "lucide-react";
+import { FileText, Inbox, Receipt } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useToast } from "@/hooks/use-toast";
 import { isQuoteAccepted, type QuoteRef } from "@/lib/quote-flow";
 import { linkedRecords } from "@/lib/linked-records";
+import { QuoteJobActions } from "@/components/quote-job-actions";
 
 /** Invalidate everything that a quote → invoice conversion can change. */
 export function useInvalidateQuoteFlow() {
@@ -77,11 +78,8 @@ export function QuoteFlowActions({
             <Link href={`/enquiries/${quote.enquiryId}`} data-testid="link-quote-enquiry"><Inbox className="w-4 h-4" /> Enquiry</Link>
           </Button>
         )}
-        {showJob && linked.jobs.map(job => (
-          <Button key={job.id} asChild variant="outline" size="sm" className={btn}>
-            <Link href={`/jobs/${job.id}`} data-testid="link-quote-job"><Briefcase className="w-4 h-4" /> View job{linked.jobs.length > 1 ? ` J-${job.id}` : ""}</Link>
-          </Button>
-        ))}
+        {showJob && <QuoteJobActions quote={quote} jobs={jobsQ.data ?? []} linkedJobs={linked.jobs}
+          ready={ready} className={btn} onLinked={jobId => invalidate(quote, jobId)} />}
         {linked.invoices.length ? linked.invoices.map(invoice => (
           <Button key={invoice.id} asChild size="sm" variant="outline" className={btn}>
             <Link href={`/invoices/${invoice.id}`} data-testid="link-quote-invoice"><Receipt className="w-4 h-4" /> View invoice{linked.invoices.length > 1 ? ` ${invoice.invoiceNumber || `INV-${invoice.id}`}` : ""}</Link>

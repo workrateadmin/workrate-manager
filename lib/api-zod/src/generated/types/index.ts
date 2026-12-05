@@ -187,6 +187,7 @@ export * from './providerEnablement';
 export * from './quote';
 export * from './quoteCreate';
 export * from './quoteCreateDepositType';
+export * from './quoteJobLinkInput';
 export * from './quoteLineItem';
 export * from './quoteLineItemInput';
 export * from './quoteListItem';

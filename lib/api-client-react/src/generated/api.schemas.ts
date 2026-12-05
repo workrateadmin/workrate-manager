@@ -1442,6 +1442,8 @@ export interface Quote {
   /** @nullable */
   enquiryId: number | null;
   /** @nullable */
+  jobId?: number | null;
+  /** @nullable */
   customerName?: string | null;
   /** @nullable */
   customerPhone?: string | null;
@@ -1553,6 +1555,11 @@ export interface QuoteLineItemInput {
   unit?: string;
   /** @minimum 0 */
   unitPrice: number;
+}
+
+export interface QuoteJobLinkInput {
+  /** @minimum 1 */
+  jobId?: number;
 }
 
 export type QuoteCreateDepositType = typeof QuoteCreateDepositType[keyof typeof QuoteCreateDepositType];

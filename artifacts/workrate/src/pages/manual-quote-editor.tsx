@@ -4,14 +4,12 @@ import {
   getGetManualQuoteQueryKey,
   getListQuotesQueryKey,
   useApproveAndSendManualProposal,
-  useConvertManualQuoteToJob,
   useCreateManualQuote,
   useGetCompany,
   useGetManualQuote,
   useMarkManualQuoteDepositPaid,
   useResendManualProposalEmail,
   useUpdateManualQuote,
-  useListJobs, getListJobsQueryKey,
 } from "@workspace/api-client-react";
 import type { Quote, QuoteCreate, QuoteLineItemInput, QuoteUpdate } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -20,7 +18,6 @@ import type { ReactNode } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import {
   ArrowLeft,
-  BriefcaseBusiness,
   Check,
   CircleAlert,
   Download,
@@ -48,7 +45,7 @@ import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { displayText } from "@/lib/display-text";
 import { JobQuotePrefill } from "@/components/job-quote-prefill";
-import { parseIdParam, quoteDraftFromJob, withJobId, canCreateJobFromQuote } from "@/lib/quote-flow";
+import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -143,7 +140,6 @@ export default function ManualQuoteEditor() {
   });
   const { data: company } = useGetCompany({ query: { queryKey: getGetCompanyQueryKey() } });
   const payment = useQuotePaymentAuthority(quote);
-  const jobsQ = useListJobs({ query: { enabled: !isNew, queryKey: getListJobsQueryKey() } });
 
   useEffect(() => {
     if (!isNew && quote && initializedForId.current !== id) {
@@ -294,19 +290,6 @@ export default function ManualQuoteEditor() {
     },
   });
 
-  const convertToJob = useConvertManualQuoteToJob({
-    mutation: {
-      onSuccess: (job) => {
-        queryClient.invalidateQueries({ queryKey: ["/api/jobs"] });
-        queryClient.invalidateQueries({ queryKey: getListQuotesQueryKey() });
-        queryClient.invalidateQueries({ queryKey: getGetManualQuoteQueryKey(id) });
-        toast({ title: "Job created" });
-        navigate(`/jobs/${job.id}`);
-      },
-      onError: () => toast({ title: "Could not convert quote to a job", variant: "destructive" }),
-    },
-  });
-
   async function handleSave() {
     const payload = buildPayload();
     if (!payload.customerName) {
@@ -402,7 +385,6 @@ export default function ManualQuoteEditor() {
   const needsDeposit = Number(quote?.depositAmount ?? 0) > 0 &&
     !quote?.depositPaidAt &&
     (quote?.proposalStatus === "accepted" || quote?.proposalStatus === "deposit_awaiting_payment");
-  const canConvert = Boolean(quote && jobsQ.isSuccess && canCreateJobFromQuote(quote, jobsQ.data));
   const proposalHref = quote?.proposalToken ? `${(import.meta.env.BASE_URL ?? "").replace(/\/$/, "")}/proposal/${quote.proposalToken}` : "";
   const emailStatus = quote?.emailDeliveryStatus;
 
@@ -577,12 +559,6 @@ export default function ManualQuoteEditor() {
                 )}
                 {payment.ambiguous && <p className="text-sm text-muted-foreground">Review the linked job invoices before recording payment.</p>}
                 {payment.invoice && <p className="text-sm text-muted-foreground">Invoice payment: {payment.status}. Payments are managed on the linked Invoice.</p>}
-                {canConvert && (
-                  <Button className="w-full" onClick={() => convertToJob.mutate({ id })} disabled={convertToJob.isPending}>
-                    <BriefcaseBusiness className="mr-2 size-4" />{convertToJob.isPending ? "Creating job…" : "Convert to job"}
-                  </Button>
-                )}
-                {!canConvert && !needsDeposit && !isAccepted && <p className="text-sm text-muted-foreground">Issue the quote and wait for the customer to accept it before creating a job.</p>}
                 {!payment.invoice && quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
               </CardContent>
             </Card>

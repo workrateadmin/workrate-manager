@@ -15,6 +15,9 @@ import {
   quotesTable,
 } from "@workspace/db";
 import {
+  AttachQuoteToJobBody,
+  AttachQuoteToJobParams,
+  AttachQuoteToJobResponse,
   ApproveAndSendManualProposalParams,
   ApproveAndSendManualProposalResponse,
   ConvertManualQuoteToJobParams,
@@ -34,6 +37,7 @@ import {
   UpdateManualQuoteResponse,
 } from "@workspace/api-zod";
 import { sendProposalEmail } from "../services/customer-comms";
+import { attachQuoteToJob, QuoteJobLinkError } from "../lib/quote-job-link";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { getWorkRatePublicUrl } from "../lib/public-url";
 import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot, JobQuoteLinkError } from "../lib/manual-quote-draft";
@@ -552,6 +556,22 @@ router.post("/:id/mark-deposit-paid", requireAuth, async (req, res): Promise<voi
   } catch (error) {
     if (!(error instanceof QuoteDepositError)) throw error;
     res.status(error.status).json({ error: error.message, invoiceId: error.invoiceId });
+  }
+});
+
+router.post("/:id/job", requireAuth, async (req, res): Promise<void> => {
+  const params = AttachQuoteToJobParams.safeParse(req.params);
+  const body = AttachQuoteToJobBody.safeParse(req.body);
+  if (!params.success || !body.success ||
+      (body.data.jobId != null && !Number.isSafeInteger(body.data.jobId))) {
+    res.status(400).json({ error: "Select a valid quote and Job." }); return;
+  }
+  try {
+    const job = await attachQuoteToJob(params.data.id, getAuth(req).userId!, body.data.jobId);
+    res.json(AttachQuoteToJobResponse.parse(job));
+  } catch (error) {
+    if (!(error instanceof QuoteJobLinkError)) throw error;
+    res.status(error.status).json({ error: error.message });
   }
 });
 
