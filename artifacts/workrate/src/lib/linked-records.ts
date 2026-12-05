@@ -2,10 +2,11 @@ export type RecordKind = "enquiry" | "quote" | "job" | "invoice";
 export interface RecordRef { kind: RecordKind; id: number }
 export interface LinkedQuote {
   id: number; enquiryId: number | null; jobId?: number | null;
+  projectType?: string | null; location?: string | null;
   status?: string | null; proposalStatus?: string | null;
   depositPaidAmount?: number | null; depositPaidAt?: string | null;
 }
-export interface LinkedJob { id: number; enquiryId?: number | null; quoteId?: number | null; status?: string }
+export interface LinkedJob { id: number; enquiryId?: number | null; quoteId?: number | null; status?: string; projectType?: string | null; location?: string | null }
 export interface LinkedInvoice {
   id: number; jobId?: number | null; invoiceNumber?: string | null;
   status?: string; paidAt?: string | null; depositPaidAmount?: number | null;

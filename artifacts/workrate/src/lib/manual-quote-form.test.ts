@@ -51,6 +51,7 @@ vi.mock("@workspace/api-client-react", async (importOriginal) => {
     ...api,
     useGetManualQuote: () => ({ data: harness.savedQuote }),
     useGetCompany: () => ({ data: harness.company }),
+    useListJobs: () => ({ data: [], isLoading: false, isError: false }),
     useCreateManualQuote: (options: any) => {
       harness.mutationOptions = options.mutation;
       return {

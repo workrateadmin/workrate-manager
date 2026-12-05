@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoiceFormFromJob, parseIdParam } from "@/lib/quote-flow";
 import { useLocation, useSearch } from "wouter";
 import { matchesInvoiceAttention } from "@/lib/attention-filters";
+import { displayText } from "@/lib/display-text";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useListInvoices, useCreateInvoice, useListJobs,
@@ -20,7 +21,12 @@ import { Plus, FileText, CheckCircle2, Send, Clock, AlertCircle } from "lucide-r
 import { cn } from "@/lib/utils";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
-function InvoiceStatusBadge({ status }: { status: string }) {
+export function InvoiceStatusBadge({ status, overdue }: { status: string; overdue?: boolean }) {
+  if (overdue) return (
+    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-widest border bg-destructive/10 text-destructive border-destructive/30">
+      <AlertCircle className="w-3 h-3" /> Overdue
+    </span>
+  );
   if (status === "paid") return (
     <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-widest border bg-green-50 text-green-700 border-green-200">
       <CheckCircle2 className="w-3 h-3" /> Paid
@@ -228,24 +234,24 @@ export default function InvoicesPage() {
               >
                 <div className="min-w-0">
                   <p className="font-bold text-sm truncate">
-                    {invoice.customerDetails?.split("\n")[0] || "Unnamed customer"}
+                    {displayText(invoice.customerDetails?.split("\n")[0], "Unnamed customer")}
                   </p>
-                  {invoice.projectDescription && (
+                  {displayText(invoice.projectDescription) && (
                     <p className="text-xs text-muted-foreground font-medium truncate mt-0.5">
-                      {invoice.projectDescription}
+                      {displayText(invoice.projectDescription)}
                     </p>
                   )}
                 </div>
                 <span className="hidden sm:block text-sm font-mono text-muted-foreground">
-                  {invoice.invoiceNumber || `INV-${invoice.id}`}
+                  {displayText(invoice.invoiceNumber, `INV-${invoice.id}`)}
                 </span>
                 <span className="hidden sm:block text-sm text-muted-foreground">
-                  {invoice.invoiceDate || "—"}
+                  {displayText(invoice.invoiceDate, "—")}
                 </span>
                 <span className="hidden sm:block text-sm font-black text-right">
                   {formatCurrency(invoice.totalWithVat)}
                 </span>
-                <InvoiceStatusBadge status={invoice.status} />
+                <InvoiceStatusBadge status={invoice.status} overdue={matchesInvoiceAttention(invoice, "overdue")} />
               </button>
             ))}
           </div>

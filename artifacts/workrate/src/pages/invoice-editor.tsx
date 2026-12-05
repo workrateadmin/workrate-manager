@@ -17,6 +17,8 @@ import {
 import { cn } from "@/lib/utils";
 import { InvoiceDocument, InvoiceLine } from "@/components/invoice-document";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
+import { displayText } from "@/lib/display-text";
+import { matchesInvoiceAttention } from "@/lib/attention-filters";
 import { invoiceEditorLines } from "@/lib/invoice-editor-lines";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
@@ -85,13 +87,14 @@ function SectionCard({ label, children }: { label: string; children: React.React
 
 // ── Status badge ──────────────────────────────────────────────────────────────
 
-function StatusChip({ status }: { status: string }) {
+function StatusChip({ status, overdue }: { status: string; overdue?: boolean }) {
   const cfg: Record<string, { cls: string; label: string }> = {
     draft:  { cls: "bg-gray-100 text-gray-700 border-gray-300",    label: "Draft" },
     sent:   { cls: "bg-violet-50 text-violet-700 border-violet-200", label: "Sent" },
     paid:   { cls: "bg-green-50 text-green-700 border-green-200",   label: "Paid" },
+    overdue: { cls: "bg-destructive/10 text-destructive border-destructive/30", label: "Overdue" },
   };
-  const { cls, label } = cfg[status] ?? cfg.draft;
+  const { cls, label } = cfg[overdue ? "overdue" : status] ?? cfg.draft;
   return (
     <span className={`px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-widest border ${cls}`}>
       {label}
@@ -138,13 +141,13 @@ export default function InvoiceEditor() {
   const initialized = useCallback(
     (inv: typeof invoice) => {
       if (!inv) return;
-      setCustomerDetails(inv.customerDetails ?? "");
-      setCustomerEmail((inv as any).emailRecipient ?? "");
-      setProjectDesc(inv.projectDescription ?? "");
-      setInvoiceNumber((inv as any).invoiceNumber ?? "");
-      setInvoiceDate((inv as any).invoiceDate ?? "");
-      setDueDate((inv as any).dueDate ?? "");
-      setNotes(inv.notes ?? "");
+      setCustomerDetails(displayText(inv.customerDetails));
+      setCustomerEmail(displayText((inv as any).emailRecipient));
+      setProjectDesc(displayText(inv.projectDescription));
+      setInvoiceNumber(displayText((inv as any).invoiceNumber));
+      setInvoiceDate(displayText((inv as any).invoiceDate));
+      setDueDate(displayText((inv as any).dueDate));
+      setNotes(displayText(inv.notes));
       setVatRate(Number((inv as any).vatRate ?? 20));
       const savedDepositPercent = Number((inv as any).depositPercent ?? 0);
       if (inv.depositType === "fixed") {
@@ -414,14 +417,14 @@ export default function InvoiceEditor() {
       {/* Top bar */}
       <div className="flex flex-wrap items-center gap-3">
         <Link href="/invoices">
-          <button className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors">
+          <button className="flex min-h-11 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground transition-colors">
             <ArrowLeft className="w-4 h-4" /> Invoices
           </button>
         </Link>
         <span className="text-muted-foreground/40">/</span>
         <span className="text-sm font-bold">{invoiceNumber || `Invoice #${id}`}</span>
-        <StatusChip status={invoice.status} />
-        <LinkedRecordHeader current={{ kind: "invoice", id: invoice.id }} customer={invoice.customerDetails?.split("\n")[0]} project={invoice.projectDescription ?? undefined} />
+        <StatusChip status={invoice.status} overdue={matchesInvoiceAttention(invoice, "overdue")} />
+        <LinkedRecordHeader current={{ kind: "invoice", id: invoice.id }} customer={displayText(invoice.customerDetails?.split("\n")[0], "Customer")} />
 
         <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
           <Button

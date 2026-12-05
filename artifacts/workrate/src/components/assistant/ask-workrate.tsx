@@ -264,7 +264,7 @@ export function AskWorkRate() {
 
   return (
     <>
-      <Button onClick={() => setOpen(true)} className="fixed bottom-[calc(5rem+env(safe-area-inset-bottom))] md:bottom-6 right-4 md:right-6 z-40 shadow-lg rounded-full gap-2" aria-label="Open Ask WorkRate assistant" data-testid="button-open-assistant">
+      <Button onClick={() => setOpen(true)} className="hidden md:inline-flex fixed bottom-6 right-6 z-40 shadow-lg rounded-full gap-2" aria-label="Open Ask WorkRate assistant" data-testid="button-open-assistant">
         <Sparkles className="w-4 h-4" /> Ask WorkRate
       </Button>
 

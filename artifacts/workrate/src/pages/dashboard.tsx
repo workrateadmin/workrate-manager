@@ -19,6 +19,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
+import { displayText } from "@/lib/display-text";
 import { useToast } from "@/hooks/use-toast";
 import { FIRST_ENQUIRY_SEEN_KEY } from "@/components/setup-banner";
 import { awaitingResponse } from "@/lib/attention-filters";
@@ -378,18 +379,18 @@ function RecentEnquiries({ items }: { items: { id: number; customerName: string;
         ) : (
           <ul className="flex flex-col divide-y">
             {items.map((enq) => {
-              const initials = (enq.customerName || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+              const initials = displayText(enq.customerName, "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
               return (
                 <li key={enq.id}>
                   <Link href={`/enquiries/${enq.id}`} className="flex items-center gap-3 py-3 hover:bg-secondary/50 -mx-2 px-2 rounded-lg transition-colors" data-testid={`row-enquiry-${enq.id}`}>
                     <div className="w-9 h-9 rounded-full bg-secondary text-foreground flex items-center justify-center text-xs font-bold shrink-0">{initials}</div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-sm font-semibold text-foreground truncate">{enq.customerName}</p>
-                      <p className="text-xs text-muted-foreground truncate">{enq.projectType || "Enquiry"}</p>
+                      <p className="text-sm font-semibold text-foreground truncate">{displayText(enq.customerName, "Unnamed customer")}</p>
+                      <p className="text-xs text-muted-foreground truncate">{displayText(enq.projectType, "Enquiry")}</p>
                     </div>
-                    {enq.location && (
+                    {displayText(enq.location) && (
                       <span className="hidden sm:flex items-center gap-1 text-xs text-muted-foreground min-w-0 max-w-40 truncate">
-                        <MapPin className="w-3 h-3 shrink-0" /> {enq.location}
+                        <MapPin className="w-3 h-3 shrink-0" /> {displayText(enq.location)}
                       </span>
                     )}
                     <span className="hidden sm:block text-xs text-muted-foreground shrink-0 w-20 text-right">{formatDate(enq.createdAt)}</span>

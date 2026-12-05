@@ -122,8 +122,17 @@ function MobileHeader({ onMore }: { onMore: () => void }) {
       <div className="flex items-center gap-2">
         <button
           type="button"
+          onClick={() => openAssistant()}
+          className="min-h-11 px-3 inline-flex items-center gap-1.5 rounded-lg text-sm font-semibold text-sidebar-foreground hover:bg-sidebar-accent"
+          aria-label="Open Ask WorkRate assistant"
+          data-testid="button-mobile-assistant"
+        >
+          <Sparkles className="w-4 h-4" /> Ask
+        </button>
+        <button
+          type="button"
           onClick={onMore}
-          className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold"
+          className="w-11 h-11 rounded-full bg-primary text-primary-foreground flex items-center justify-center text-xs font-bold"
           aria-label="Open menu"
           data-testid="button-mobile-profile"
         >

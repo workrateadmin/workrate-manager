@@ -18,6 +18,7 @@ import { cn, formatCurrency } from "@/lib/utils";
 import { JobStatusBadge } from "@/components/job-status";
 import { EmptyTab } from "@/components/job-workspace";
 import { filterJobs, jobRef, type JobFilter } from "@/lib/job-workspace";
+import { displayText } from "@/lib/display-text";
 import { JobDetailContent } from "./job-detail";
 
 // Re-exported for existing importers (schedule.tsx).
@@ -129,13 +130,13 @@ export default function Jobs() {
                     >
                       <div className="flex items-start justify-between gap-2">
                         <p className="min-w-0 text-sm font-bold text-foreground truncate">
-                          {jobRef(job.id)} · {job.projectType || job.customerName}
+                          {jobRef(job.id)} · {displayText(job.projectType) || displayText(job.customerName, "Job")}
                         </p>
                         <JobStatusBadge status={job.status} />
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-1 text-xs text-muted-foreground">
                         <span className="min-w-0 truncate flex items-center gap-1">
-                          {job.customerName}{job.location && <><MapPin className="w-3 h-3 ml-1 shrink-0" />{job.location}</>}
+                          {displayText(job.customerName, "Unnamed customer")}{displayText(job.location) && <><MapPin className="w-3 h-3 ml-1 shrink-0" />{displayText(job.location)}</>}
                         </span>
                         {job.totalWithVat > 0 && <span className="font-semibold text-foreground shrink-0">{formatCurrency(job.totalWithVat)}</span>}
                       </div>

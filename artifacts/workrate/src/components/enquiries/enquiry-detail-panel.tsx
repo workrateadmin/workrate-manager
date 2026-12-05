@@ -8,6 +8,7 @@ import {
 } from "@workspace/api-client-react";
 import { EnquiryTimeline } from "@/components/activity-timeline";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
+import { displayText } from "@/lib/display-text";
 import { Link, useLocation, useSearch } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -227,24 +228,24 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
     canConvert,
   });
   const currentStatusVal = statusVal || enquiry.status;
-  const reqLines = requirementLines(enquiry.description);
+  const reqLines = requirementLines(displayText(enquiry.description));
 
   // ── Sections ──────────────────────────────────────────────────────────────
   const contactSection = (
     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-      {enquiry.customerPhone && (
+      {displayText(enquiry.customerPhone) && (
         <a href={`tel:${enquiry.customerPhone}`} data-testid="link-call" className="flex items-center gap-3 rounded-xl border border-border/60 bg-background px-4 py-3 min-h-12 hover:border-primary/50 hover:bg-primary/5 transition-colors">
           <Phone className="w-4 h-4 text-muted-foreground shrink-0" />
-          <span className="text-sm font-bold truncate">{enquiry.customerPhone}</span>
+          <span className="text-sm font-bold truncate">{displayText(enquiry.customerPhone)}</span>
         </a>
       )}
-      {enquiry.customerEmail && (
+      {displayText(enquiry.customerEmail) && (
         <a href={`mailto:${enquiry.customerEmail}`} data-testid="link-email" className="flex items-center gap-3 rounded-xl border border-border/60 bg-background px-4 py-3 min-h-12 hover:border-primary/50 hover:bg-primary/5 transition-colors">
           <Mail className="w-4 h-4 text-muted-foreground shrink-0" />
-          <span className="text-sm font-bold truncate">{enquiry.customerEmail}</span>
+          <span className="text-sm font-bold truncate">{displayText(enquiry.customerEmail)}</span>
         </a>
       )}
-      {!enquiry.customerPhone && !enquiry.customerEmail && (
+      {!displayText(enquiry.customerPhone) && !displayText(enquiry.customerEmail) && (
         <p className="text-sm text-muted-foreground font-medium">No contact details captured.</p>
       )}
     </div>
@@ -263,16 +264,16 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
       ) : (
         <p className="text-sm text-muted-foreground font-medium">No description captured yet.</p>
       )}
-      {(enquiry.budget || enquiry.timescale) && (
+      {(displayText(enquiry.budget) || displayText(enquiry.timescale)) && (
         <div className="flex flex-wrap gap-2">
-          {enquiry.budget && (
+          {displayText(enquiry.budget) && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-background px-3 py-1.5 text-sm font-bold">
-              <PoundSterling className="w-3.5 h-3.5 text-muted-foreground" /> {enquiry.budget}
+              <PoundSterling className="w-3.5 h-3.5 text-muted-foreground" /> {displayText(enquiry.budget)}
             </span>
           )}
-          {enquiry.timescale && (
+          {displayText(enquiry.timescale) && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/60 bg-background px-3 py-1.5 text-sm font-bold">
-              <Clock className="w-3.5 h-3.5 text-muted-foreground" /> {enquiry.timescale}
+              <Clock className="w-3.5 h-3.5 text-muted-foreground" /> {displayText(enquiry.timescale)}
             </span>
           )}
         </div>
@@ -564,10 +565,10 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
               Test data
             </span>
           )}
-          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground truncate" data-testid="text-customer-name">{enquiry.customerName}</h1>
+          <h1 className="text-2xl sm:text-3xl font-black tracking-tight text-foreground truncate" data-testid="text-customer-name">{displayText(enquiry.customerName, "Unnamed customer")}</h1>
           <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold text-muted-foreground">
-            <span className="text-foreground/80">{enquiry.projectType || "General enquiry"}</span>
-            {enquiry.location && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {enquiry.location}</span>}
+            <span className="text-foreground/80">{displayText(enquiry.projectType, "General enquiry")}</span>
+            {displayText(enquiry.location) && <span className="flex items-center gap-1"><MapPin className="w-3.5 h-3.5" /> {displayText(enquiry.location)}</span>}
             {enquiry.channel === "phone" && <span className="flex items-center gap-1"><PhoneCall className="w-3.5 h-3.5" /> Phone</span>}
             <span>{formatDate(enquiry.createdAt)}</span>
           </p>
@@ -583,6 +584,7 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
         current={{ kind: "enquiry", id }}
         customer={enquiry.customerName}
         project={enquiry.projectType ?? undefined}
+        location={enquiry.location}
         enquiryId={id}
         sourceQuote={quote}
       />

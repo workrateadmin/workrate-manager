@@ -6,6 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { displayText } from "@/lib/display-text";
 import { INBOX_FILTERS, filterEnquiries, relativeTime, statusLabel, parseFilterParam, type InboxFilter } from "@/lib/enquiry-inbox";
 import { EnquiryDetailPanel } from "./enquiry-detail-panel";
 import { PipelineView } from "./enquiry-pipeline";
@@ -123,12 +124,12 @@ export function EnquiryWorkspace({ selectedId }: { selectedId?: number }) {
                       )}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-sm text-foreground truncate">{e.customerName}</p>
+                        <p className="font-bold text-sm text-foreground truncate">{displayText(e.customerName, "Unnamed customer")}</p>
                         <StatusPill status={e.status} />
                       </div>
-                      <p className="text-sm font-medium text-foreground/80 truncate mt-0.5">{e.projectType || "General enquiry"}</p>
+                      <p className="text-sm font-medium text-foreground/80 truncate mt-0.5">{displayText(e.projectType, "General enquiry")}</p>
                       <p className="text-xs font-medium text-muted-foreground truncate mt-0.5 flex items-center gap-1.5">
-                        <span className="truncate">{[e.location, relativeTime(e.createdAt)].filter(Boolean).join(" · ")}</span>
+                        <span className="truncate">{[displayText(e.location), relativeTime(e.createdAt)].filter(Boolean).join(" · ")}</span>
                         {e.attachmentCount > 0 && (
                           <span className="inline-flex items-center gap-0.5 shrink-0"><ImageIcon className="w-3 h-3" />{e.attachmentCount}</span>
                         )}

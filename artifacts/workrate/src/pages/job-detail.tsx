@@ -554,7 +554,7 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
 
   return (
     <div className={cn("min-w-0 space-y-6 animate-in fade-in-0 duration-300 motion-reduce:animate-none", embedded ? "pb-8" : "max-w-5xl mx-auto pb-24")}>
-      <LinkedRecordHeader current={{ kind: "job", id: job.id }} customer={job.customerName} project={job.projectType ?? undefined} sourceQuote={quote} />
+      <LinkedRecordHeader current={{ kind: "job", id: job.id }} customer={job.customerName} project={job.projectType ?? undefined} location={job.location} sourceQuote={quote} />
       <JobWorkspaceHeader
         job={job}
         status={currentStatus}

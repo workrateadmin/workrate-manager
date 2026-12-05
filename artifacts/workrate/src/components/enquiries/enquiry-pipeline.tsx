@@ -3,6 +3,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Link } from "wouter";
 import { useState } from "react";
 import { formatDate } from "@/lib/utils";
+import { displayText } from "@/lib/display-text";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   MapPin,
@@ -208,7 +209,7 @@ function PipelineCard({
             {/* Name + date */}
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-bold text-sm leading-tight text-foreground line-clamp-1">
-                {enq.customerName}
+                {displayText(enq.customerName, "Unnamed customer")}
               </h3>
               <span className="text-[10px] text-muted-foreground font-semibold whitespace-nowrap shrink-0 pt-0.5">
                 {formatDate(enq.createdAt)}
@@ -216,18 +217,18 @@ function PipelineCard({
             </div>
 
             {/* Project type */}
-            {enq.projectType && (
+            {displayText(enq.projectType) && (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-semibold">
                 <Hammer className="w-3 h-3 shrink-0" />
-                <span className="truncate">{enq.projectType}</span>
+                <span className="truncate">{displayText(enq.projectType)}</span>
               </div>
             )}
 
             {/* Location */}
-            {enq.location && (
+            {displayText(enq.location) && (
               <div className="flex items-center gap-1.5 text-xs text-muted-foreground font-medium">
                 <MapPin className="w-3 h-3 shrink-0" />
-                <span className="truncate">{enq.location}</span>
+                <span className="truncate">{displayText(enq.location)}</span>
               </div>
             )}
 

@@ -5,6 +5,7 @@ import { useListQuotes, getListQuotesQueryKey } from "@workspace/api-client-reac
 import type { QuoteListItem } from "@workspace/api-client-react";
 import { Link, useSearch } from "wouter";
 import { awaitingResponse } from "@/lib/attention-filters";
+import { displayText } from "@/lib/display-text";
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -216,12 +217,12 @@ function QuoteRow({ quote }: { quote: QuoteListItem }) {
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-1">
-            <span className="font-bold text-foreground truncate">{quote.customerName}</span>
+            <span className="font-bold text-foreground truncate">{displayText(quote.customerName, "Unnamed customer")}</span>
             <Badge variant={statusVariant(quote)}>{quoteStatus(quote)}</Badge>
           </div>
           <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-            {quote.projectType && <span className="font-medium">{quote.projectType}</span>}
-            {quote.location && <span>{quote.location}</span>}
+            {displayText(quote.projectType) && <span className="font-medium">{displayText(quote.projectType)}</span>}
+            {displayText(quote.location) && <span>{displayText(quote.location)}</span>}
             {isManual && <span>Manual quote</span>}
             <span className="flex items-center gap-1">
               <Clock className="w-3 h-3" />

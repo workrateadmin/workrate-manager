@@ -45,6 +45,7 @@ import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
 import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
+import { displayText } from "@/lib/display-text";
 import { JobQuotePrefill } from "@/components/job-quote-prefill";
 import { parseIdParam, quoteDraftFromJob, withJobId, canCreateJobFromQuote } from "@/lib/quote-flow";
 
@@ -95,12 +96,12 @@ const statusText: Record<string, string> = {
 
 function toDraft(quote: Quote): Draft {
   return {
-    customerName: quote.customerName ?? "",
-    customerEmail: quote.emailRecipient ?? "",
-    customerPhone: quote.customerPhone ?? "",
-    projectType: quote.projectType ?? "",
-    location: quote.location ?? "",
-    projectDescription: quote.projectDescription ?? "",
+    customerName: displayText(quote.customerName),
+    customerEmail: displayText(quote.emailRecipient),
+    customerPhone: displayText(quote.customerPhone),
+    projectType: displayText(quote.projectType),
+    location: displayText(quote.location),
+    projectDescription: displayText(quote.projectDescription),
     lineItems: quote.lineItems?.map((line) => ({
       description: line.description,
       quantity: String(line.quantity),
@@ -108,9 +109,9 @@ function toDraft(quote: Quote): Draft {
       unitPrice: String(line.unitPrice),
     })) ?? [blankLine()],
     vatRate: String(quote.vatRate ?? 20),
-    notes: quote.notes ?? "",
-    assumptions: quote.assumptions ?? "",
-    termsAndConditions: quote.termsAndConditions ?? "",
+    notes: displayText(quote.notes),
+    assumptions: displayText(quote.assumptions),
+    termsAndConditions: displayText(quote.termsAndConditions),
     depositType: (quote.depositType === "percentage" || quote.depositType === "fixed" ? quote.depositType : "none"),
     depositPercent: quote.depositPercent == null ? "" : String(quote.depositPercent),
     depositFixed: quote.depositFixed == null ? "" : String(quote.depositFixed),
@@ -401,10 +402,10 @@ export default function ManualQuoteEditor() {
 
   return (
     <main className="mx-auto w-full min-w-0 max-w-6xl space-y-6 pb-16">
-      {quote && <LinkedRecordHeader current={{ kind: "quote", id: quote.id }} customer={quote.customerName ?? undefined} project={quote.projectType ?? undefined} sourceQuote={quote} />}
+      {quote && <LinkedRecordHeader current={{ kind: "quote", id: quote.id }} customer={quote.customerName ?? undefined} project={quote.projectType ?? undefined} location={quote.location} sourceQuote={quote} />}
       <div className="flex flex-col gap-4 border-b border-border pb-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
-          <Button asChild variant="outline" size="icon" aria-label="Back to quotes">
+          <Button asChild variant="outline" size="icon" className="min-h-11 min-w-11" aria-label="Back to quotes">
             <Link href="/quotes"><ArrowLeft className="size-4" /></Link>
           </Button>
           <div>
@@ -504,7 +505,7 @@ export default function ManualQuoteEditor() {
                   <div className="sm:col-span-2"><Field label="Price each"><Input data-testid={`input-item-unit-price-${index}`} type="number" min="0" step="0.01" value={line.unitPrice} onChange={(event) => setLine(index, "unitPrice", event.target.value)} placeholder="0.00" /></Field></div>
                   <div className="flex items-center justify-between gap-2 sm:col-span-1 sm:justify-end">
                     <span className="text-sm font-semibold">{formatCurrency((Number(line.quantity) || 0) * (Number(line.unitPrice) || 0))}</span>
-                    <Button variant="ghost" size="icon" aria-label={`Remove item ${index + 1}`} onClick={() => update("lineItems", draft.lineItems.length > 1 ? draft.lineItems.filter((_, lineIndex) => lineIndex !== index) : [blankLine()])}>
+                    <Button variant="ghost" size="icon" className="min-h-11 min-w-11" aria-label={`Remove item ${index + 1}`} onClick={() => update("lineItems", draft.lineItems.length > 1 ? draft.lineItems.filter((_, lineIndex) => lineIndex !== index) : [blankLine()])}>
                       <Trash2 className="size-4" />
                     </Button>
                   </div>

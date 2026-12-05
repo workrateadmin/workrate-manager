@@ -11,6 +11,7 @@ import { cn, formatCurrency, formatDate } from "@/lib/utils";
 import { JobStatusBadge } from "@/components/job-status";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { openAssistant } from "@/lib/assistant-events";
+import { displayText, shortRecordTitle } from "@/lib/display-text";
 import { createQuoteHrefForJob, createInvoiceHrefForJob, quoteEditorHref } from "@/lib/quote-flow";
 import {
   jobRef, nextAction, paymentSummary, projectDetails, outstandingFor,
@@ -56,13 +57,13 @@ export function JobWorkspaceHeader({
   canComplete: boolean;
 }) {
   const action = nextAction(job, hasQuote, invoices);
-  const title = job.projectType || job.customerName;
+  const title = shortRecordTitle(displayText(job.projectType) || displayText(job.customerName, "Job"));
   const targetDate = job.installationEndDate || job.installationStartDate || job.installDate;
 
 
   return (
     <section className="min-w-0 rounded-2xl border bg-card p-4 sm:p-5 md:p-6 space-y-5" data-testid="job-header">
-      <Link href="/jobs" className={cn("inline-flex items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground", embedded && "md:hidden")} data-testid="link-back-jobs">
+      <Link href="/jobs" className={cn("inline-flex min-h-11 items-center gap-1.5 text-sm font-semibold text-muted-foreground hover:text-foreground", embedded && "md:hidden")} data-testid="link-back-jobs">
         <ArrowLeft className="w-4 h-4" /> Jobs
       </Link>
 
@@ -71,8 +72,8 @@ export function JobWorkspaceHeader({
           <span className="inline-block text-xs font-bold text-muted-foreground border rounded-md px-2 py-0.5 mb-2">{jobRef(job.id)}</span>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground break-words" data-testid="text-job-title">{title}</h1>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-sm text-muted-foreground">
-            {job.projectType && <span className="flex min-w-0 items-center gap-1.5"><User className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.customerName}</span></span>}
-            {job.location && <span className="flex min-w-0 items-center gap-1.5"><MapPin className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.location}</span></span>}
+            {displayText(job.projectType) && <span className="flex min-w-0 items-center gap-1.5"><User className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{displayText(job.customerName, "Unnamed customer")}</span></span>}
+            {displayText(job.location) && <span className="flex min-w-0 items-center gap-1.5"><MapPin className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{displayText(job.location)}</span></span>}
             {targetDate && <span className="flex items-center gap-1.5"><CalendarDays className="w-4 h-4" aria-hidden="true" /> Target: {formatDate(targetDate)}</span>}
             {job.totalWithVat != null && job.totalWithVat > 0 && <span className="font-semibold text-foreground">{formatCurrency(job.totalWithVat)}</span>}
           </div>
@@ -110,6 +111,7 @@ export function JobWorkspaceHeader({
 }
 
 function Row({ icon: Icon, label, value }: { icon: LucideIcon; label: string; value?: ReactNode }) {
+  if (typeof value === "string") value = displayText(value);
   if (!value) return null;
   return (
     <div className="flex items-start gap-3">
@@ -135,11 +137,11 @@ export function ProjectDetailsCard({ job, quote, enquiry }: {
       <Card className="rounded-2xl">
         <CardContent className="p-5 space-y-4">
           <h2 className="text-base font-bold text-foreground">Customer</h2>
-          <Row icon={User} label="Name" value={job.customerName} />
-          <Row icon={Phone} label="Phone" value={job.customerPhone && <a className="hover:underline" href={`tel:${job.customerPhone}`}>{job.customerPhone}</a>} />
-          <Row icon={Mail} label="Email" value={job.customerEmail && <a className="hover:underline" href={`mailto:${job.customerEmail}`}>{job.customerEmail}</a>} />
-          <Row icon={MapPin} label="Site" value={job.location} />
-          {!job.customerPhone && !job.customerEmail && !job.location && (
+          <Row icon={User} label="Name" value={displayText(job.customerName, "Unnamed customer")} />
+          <Row icon={Phone} label="Phone" value={displayText(job.customerPhone) && <a className="inline-flex items-center min-h-11 break-all hover:underline" href={`tel:${job.customerPhone}`}>{displayText(job.customerPhone)}</a>} />
+          <Row icon={Mail} label="Email" value={displayText(job.customerEmail) && <a className="inline-flex items-center min-h-11 break-all hover:underline" href={`mailto:${job.customerEmail}`}>{displayText(job.customerEmail)}</a>} />
+          <Row icon={MapPin} label="Site" value={displayText(job.location)} />
+          {!displayText(job.customerPhone) && !displayText(job.customerEmail) && !displayText(job.location) && (
             <p className="text-sm text-muted-foreground">No contact details recorded.</p>
           )}
         </CardContent>
@@ -147,7 +149,7 @@ export function ProjectDetailsCard({ job, quote, enquiry }: {
       <Card className="rounded-2xl">
         <CardContent className="p-5 space-y-4">
           <h2 className="text-base font-bold text-foreground">Job details</h2>
-          <Row icon={FileText} label="Project" value={job.projectType} />
+          <Row icon={FileText} label="Project" value={displayText(job.projectType)} />
           <Row icon={FileText} label="Description" value={description || details.summary} />
           <Row icon={Ruler} label="Measurements" value={details.measurements} />
           <Row icon={Layers} label="Specification" value={details.materials} />
