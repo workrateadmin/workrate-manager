@@ -22,4 +22,5 @@ export interface InvoiceCreate {
   notes?: string;
   depositType?: string;
   depositPercent?: number;
+  depositFixed?: number;
 }

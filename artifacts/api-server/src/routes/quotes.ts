@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { getAuth } from "@clerk/express";
-import { db, enquiriesTable, quotesTable, companiesTable } from "@workspace/db";
+import { db, enquiriesTable, quotesTable, companiesTable, jobsTable } from "@workspace/db";
 import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { eq, and } from "drizzle-orm";
@@ -341,8 +341,14 @@ Return ONLY a valid JSON object with these exact fields (numbers as integers or 
   const totalWithVat = Math.round((estimatedTotal + vatAmount) * 100) / 100;
 
   const quote = await db.transaction(async tx => {
-    await tx.delete(quotesTable).where(eq(quotesTable.enquiryId, enquiry.id));
-    return insertQuoteDraft(tx, {
+    // Retain IDs and historical links on regeneration. A job uses this row as
+    // its source; deleting it would leave the hub pointing at a missing quote.
+    await tx.select({ id: enquiriesTable.id }).from(enquiriesTable)
+      .where(eq(enquiriesTable.id, enquiry.id)).for("update");
+    const [prior] = await tx.select().from(quotesTable)
+      .where(and(eq(quotesTable.enquiryId, enquiry.id), eq(quotesTable.documentType, "quote"))).for("update").limit(1);
+    if (prior && (prior.status !== "draft" || prior.proposalStatus !== "draft")) return null;
+    const values = {
       enquiryId: enquiry.id,
       customerDetails: `${enquiry.customerName}${enquiry.customerEmail ? ` | ${enquiry.customerEmail}` : ""}${enquiry.customerPhone ? ` | ${enquiry.customerPhone}` : ""}`,
       projectDescription: aiData.projectDescription ?? enquiry.description ?? "",
@@ -355,8 +361,19 @@ Return ONLY a valid JSON object with these exact fields (numbers as integers or 
       notes: aiData.notes ?? "",
       assumptions: aiData.assumptions ?? "",
       status: "draft",
-    });
+    };
+    const saved = prior
+      ? (await tx.update(quotesTable).set({ ...values, brandingSnapshot: prior.brandingSnapshot ?? values.brandingSnapshot })
+        .where(eq(quotesTable.id, prior.id)).returning())[0]
+      : await insertQuoteDraft(tx, values);
+    const [job] = await tx.select().from(jobsTable).where(eq(jobsTable.enquiryId, enquiry.id)).for("update").limit(1);
+    if (job && (job.quoteId == null || job.quoteId === saved.id)) {
+      await tx.update(jobsTable).set({ quoteId: saved.id }).where(eq(jobsTable.id, job.id));
+      return (await tx.update(quotesTable).set({ jobId: job.id }).where(eq(quotesTable.id, saved.id)).returning())[0];
+    }
+    return saved;
   });
+  if (!quote) { res.status(409).json({ error: "Issued quotes cannot be regenerated. Open the existing quote." }); return; }
 
   res.status(201).json(GenerateQuoteResponse.parse(parseQuote(quote)));
 });

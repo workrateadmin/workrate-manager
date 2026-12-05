@@ -916,6 +916,35 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
 
+  /quotes/{id}/convert-to-invoice:
+    post:
+      operationId: convertQuoteToInvoice
+      tags: [quotes]
+      summary: Convert an accepted quote to its linked job invoice without duplicating it
+      security:
+        - ClerkAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number }
+      responses:
+        "200":
+          description: Existing or newly created draft invoice
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Invoice" }
+        "404":
+          description: Quote not found
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+        "409":
+          description: Quote is not accepted or has conflicting linked records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+
   /quotes/{id}/convert-to-job:
     post:
       operationId: convertManualQuoteToJob
@@ -4210,6 +4239,7 @@ components:
     QuoteCreate:
       type: object
       properties:
+        jobId: { type: number, minimum: 1 }
         customerName: { type: string, minLength: 1 }
         customerEmail: { type: string }
         customerPhone: { type: string }
@@ -4336,6 +4366,8 @@ components:
           type: ["string", "null"]
         depositPercent:
           type: ["number", "null"]
+        depositFixed:
+          type: ["number", "null"]
         depositAmount:
           type: ["number", "null"]
         remainingBalance:
@@ -4397,6 +4429,8 @@ components:
           type: string
         depositPercent:
           type: number
+        depositFixed:
+          type: number
 
     InvoiceUpdate:
       type: object
@@ -4434,6 +4468,8 @@ components:
         depositType:
           type: string
         depositPercent:
+          type: number
+        depositFixed:
           type: number
 
     InvoiceMarkPaidBody:
@@ -4706,11 +4742,14 @@ components:
       type: object
       properties:
         enquiryId:
-          type: number
+          type: ["number", "null"]
+          minimum: 1
         quoteId:
           type: number
+          minimum: 1
         customerName:
           type: string
+          minLength: 1
         customerEmail:
           type: string
         customerPhone:
@@ -4740,7 +4779,6 @@ components:
         attachmentUrls:
           type: string
       required:
-        - enquiryId
         - customerName
 
     JobUpdate:

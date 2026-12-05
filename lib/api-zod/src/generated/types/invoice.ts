@@ -51,6 +51,8 @@ export interface Invoice {
   /** @nullable */
   depositPercent?: number | null;
   /** @nullable */
+  depositFixed?: number | null;
+  /** @nullable */
   depositAmount?: number | null;
   /** @nullable */
   remainingBalance?: number | null;

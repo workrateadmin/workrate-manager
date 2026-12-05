@@ -9,6 +9,8 @@ import type { QuoteCreateDepositType } from './quoteCreateDepositType';
 import type { QuoteLineItemInput } from './quoteLineItemInput';
 
 export interface QuoteCreate {
+  /** @minimum 1 */
+  jobId?: number;
   /** @minLength 1 */
   customerName: string;
   customerEmail?: string;

@@ -133,7 +133,8 @@ export async function findOwnedJob(id: number, userId: string) {
       .where(and(eq(enquiriesTable.id, job.enquiryId), eq(enquiriesTable.ownerUserId, userId))).limit(1);
     return enquiry ? { job, enquiry } : null;
   }
-  if (job.ownerUserId !== userId || job.quoteId == null) return null;
+  if (job.ownerUserId !== userId) return null;
+  if (job.quoteId == null) return { job, enquiry: null };
   const [quote] = await db.select({ id: quotesTable.id }).from(quotesTable)
     .where(and(
       eq(quotesTable.id, job.quoteId),
@@ -266,10 +267,10 @@ export async function loadManualJobTimelinePageFromDatabase(input: {
       eq(jobsTable.ownerUserId, input.userId),
       isNull(jobsTable.enquiryId),
     )).limit(1);
-  if (!job || job.quoteId == null) return null;
+  if (!job) return null;
   const quotes = await db.select().from(quotesTable)
     .where(or(
-      and(eq(quotesTable.id, job.quoteId), eq(quotesTable.ownerUserId, input.userId), isNull(quotesTable.enquiryId)),
+      and(eq(quotesTable.id, job.quoteId ?? -1), eq(quotesTable.ownerUserId, input.userId), isNull(quotesTable.enquiryId)),
       and(eq(quotesTable.jobId, job.id), eq(quotesTable.ownerUserId, input.userId)),
     ))
     .orderBy(desc(quotesTable.createdAt), desc(quotesTable.id));

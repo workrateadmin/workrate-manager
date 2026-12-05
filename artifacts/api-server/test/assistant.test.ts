@@ -25,6 +25,10 @@ import assistantRouter from "../src/routes/assistant";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import quotesRouter from "../src/routes/quotes";
 import { hasBrandingSnapshot } from "../src/lib/manual-quote-storage";
+import lifecycleRouter from "../src/routes/quote-lifecycle";
+import invoicesRouter from "../src/routes/invoices";
+import { createManualQuoteDraft } from "../src/lib/manual-quote-draft";
+import { findOwnedJob, loadManualJobTimelinePageFromDatabase } from "../src/lib/timeline";
 
 test("tool schemas deny unrestricted/risky operations and invalid prices/fields", () => {
   for (const name of ["delete_record", "execute_sql", "send_quote", "mark_paid", "change_invoice", "move_job", "submit_hmrc"]) {
@@ -102,7 +106,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         brandColourSecondary: "#abcdef", companyRegNumber: "12345678", vatNumber: "GB123456789" },
       { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
-    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter);
+    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter); app.use("/api", lifecycleRouter); app.use("/api", invoicesRouter);
     app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(500).json({ error: err.message }); });
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -113,9 +117,9 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       });
       return { status: res.status, body: await res.json() };
     };
-    const apiRequest = async (url: string, method = "GET", body?: unknown) => {
+    const apiRequest = async (url: string, method = "GET", body?: unknown, owner = "owner-a") => {
       const res = await fetch(`http://127.0.0.1:${address.port}/api${url}`, {
-        method, headers: { "content-type": "application/json", "x-test-owner": "owner-a" },
+        method, headers: { "content-type": "application/json", "x-test-owner": owner },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       return { status: res.status, body: await res.json() };
@@ -505,6 +509,78 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(captureOff.body.capture, false);
       assert.equal(captureOff.body.activeQuoteId, id);
       setTranscribedText("Change width to 2460 mm");
+    });
+    await t.test("standalone jobs keep explicit owner scope and their quote links", async () => {
+      const [job] = await db.insert(jobsTable).values({ ownerUserId: "owner-a", customerName: "Hub customer", location: "Test site" }).returning();
+      assert.ok(await findOwnedJob(job.id, "owner-a"));
+      assert.equal(await findOwnedJob(job.id, "owner-b"), null);
+      const quote = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", { ...quoteInput, jobId: job.id }));
+      const stored = (await pool.query("SELECT quote_id FROM jobs WHERE id=$1", [job.id])).rows[0];
+      assert.equal(stored.quote_id, quote.id);
+      assert.equal(quote.jobId, job.id);
+      await assert.rejects(db.transaction(tx => createManualQuoteDraft(tx, "owner-a", { ...quoteInput, jobId: job.id })), /already has a quote/);
+      await assert.rejects(db.transaction(tx => createManualQuoteDraft(tx, "owner-b", { ...quoteInput, jobId: job.id })));
+      const page = await loadManualJobTimelinePageFromDatabase({ jobId: job.id, userId: "owner-a", limit: 50, offset: 0, order: "newest" });
+      assert.ok(page?.events.some((event: any) => event.eventType === "quote_created"));
+    });
+    await t.test("quote to invoice is tenant-safe, retry-safe and preserves frozen finance and branding", async () => {
+      for (const enquiryOrigin of [false, true]) {
+        const linkedEnquiry = enquiryOrigin ? (await db.insert(enquiriesTable).values({
+          ownerUserId: "owner-a", customerName: "Hub enquiry", customerEmail: "hub@example.test",
+        }).returning())[0] : null;
+        const original = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", {
+          ...quoteInput, customerEmail: "hub@example.test", projectDescription: "Gates 2.6m x 1.8m, painted white",
+        }));
+        const snapshot = original.brandingSnapshot!;
+        await pool.query(`UPDATE quotes SET enquiry_id=$2,status='accepted',proposal_status='deposit_paid',
+          deposit_type='percentage',deposit_percent=50,deposit_amount=540,deposit_paid_amount=540,deposit_paid_at=now()
+          WHERE id=$1`, [original.id, linkedEnquiry?.id ?? null]);
+        const denied = await apiRequest(`/quotes/${original.id}/convert-to-invoice`, "POST", undefined, "owner-b");
+        assert.equal(denied.status, 404);
+        const results = await Promise.all(Array.from({ length: 3 }, () =>
+          apiRequest(`/quotes/${original.id}/convert-to-invoice`, "POST")));
+        for (const response of results) assert.equal(response.status, 200, JSON.stringify(response.body));
+        const invoice = results[0].body;
+        assert.ok(results.every(response => response.body.id === invoice.id));
+        assert.equal(invoice.brandingSnapshot, snapshot);
+        assert.equal(invoice.projectDescription, original.projectDescription);
+        assert.equal(invoice.lineItems, original.lineItems);
+        assert.equal(invoice.totalWithVat, 1080);
+        assert.equal(invoice.vatRate, 20);
+        assert.equal(invoice.depositPaidAmount, 540);
+        assert.equal(invoice.remainingBalance, 540);
+        const savedJob = (await pool.query("SELECT * FROM jobs WHERE id=$1", [invoice.jobId])).rows[0];
+        assert.equal(savedJob.quote_id, original.id);
+        assert.equal(savedJob.enquiry_id, linkedEnquiry?.id ?? null);
+        const savedQuote = (await pool.query("SELECT * FROM quotes WHERE id=$1", [original.id])).rows[0];
+        assert.equal(savedQuote.job_id, invoice.jobId);
+        assert.equal(savedQuote.branding_snapshot, snapshot);
+      }
+      const draft = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", quoteInput));
+      assert.equal((await apiRequest(`/quotes/${draft.id}/convert-to-invoice`, "POST")).status, 409);
+      assert.equal((await apiRequest("/quotes/0/convert-to-invoice", "POST")).status, 400);
+    });
+    await t.test("converted invoices reopen, retain fixed deposits on edit and lock received finance", async () => {
+      const source = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", {
+        ...quoteInput, depositType: "fixed", depositFixed: 200,
+      }));
+      await pool.query("UPDATE quotes SET status='accepted',proposal_status='accepted',deposit_amount=200,remaining_balance=880 WHERE id=$1", [source.id]);
+      const converted = await apiRequest(`/quotes/${source.id}/convert-to-invoice`, "POST");
+      assert.equal(converted.status, 200, JSON.stringify(converted.body));
+      const invoiceId = converted.body.id;
+      const reopened = await apiRequest(`/invoices/${invoiceId}`);
+      assert.equal(reopened.body.depositType, "fixed");
+      assert.equal(reopened.body.depositFixed, 200);
+      assert.equal(reopened.body.remainingBalance, 880);
+      const saved = await apiRequest(`/invoices/${invoiceId}`, "PATCH", {
+        notes: "Changed note", totalWithVat: 1080, depositType: "fixed", depositFixed: 200,
+      });
+      assert.equal(saved.status, 200, JSON.stringify(saved.body));
+      assert.equal(saved.body.depositAmount, 200);
+      assert.equal(saved.body.brandingSnapshot, source.brandingSnapshot);
+      await pool.query("UPDATE quotes SET deposit_paid_at=now(),deposit_paid_amount=200 WHERE id=$1", [invoiceId]);
+      assert.equal((await apiRequest(`/invoices/${invoiceId}`, "PATCH", { depositFixed: 250 })).status, 400);
+      assert.equal((await apiRequest(`/invoices/${invoiceId}`, "GET", undefined, "owner-b")).status, 404);
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

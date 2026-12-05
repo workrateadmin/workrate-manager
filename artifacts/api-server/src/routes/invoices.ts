@@ -3,6 +3,7 @@ import { getAuth } from "@clerk/express";
 import { db, quotesTable, companiesTable, jobsTable, enquiriesTable } from "@workspace/db";
 import { sendInvoiceEmail } from "../services/customer-comms";
 import { renderInvoicePdf } from "../services/invoice-pdf";
+import { hasBrandingSnapshot } from "../lib/manual-quote-storage";
 import { eq, and, desc, isNull, or } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -55,6 +56,7 @@ function parseInvoice(q: any) {
     jobId: q.jobId ?? null,
     enquiryId: q.enquiryId ?? null,
     depositPercent: q.depositPercent != null ? Number(q.depositPercent) : null,
+    depositFixed: q.depositFixed != null ? Number(q.depositFixed) : null,
     depositAmount: q.depositAmount != null ? Number(q.depositAmount) : null,
     remainingBalance: q.remainingBalance != null ? Number(q.remainingBalance) : null,
     depositPaidAmount: q.depositPaidAmount != null ? Number(q.depositPaidAmount) : null,
@@ -79,6 +81,7 @@ function calculateInvoiceDeposit(
   totalValue: unknown,
   depositTypeValue: unknown,
   depositPercentValue: unknown,
+  depositFixedValue?: unknown,
 ): { values?: Record<string, string | null>; error?: string } {
   const total = Number(totalValue);
   if (!Number.isFinite(total) || total < 0) {
@@ -99,8 +102,14 @@ function calculateInvoiceDeposit(
     };
   }
 
+  if (depositType === "fixed") {
+    const fixed = Number(depositFixedValue);
+    if (!Number.isFinite(fixed) || fixed <= 0 || fixed > roundedTotal) return { error: "Fixed deposit must be greater than 0 and no more than the invoice total" };
+    return { values: { depositType: "fixed", depositPercent: null, depositFixed: roundMoney(fixed).toFixed(2),
+      depositAmount: roundMoney(fixed).toFixed(2), remainingBalance: roundMoney(roundedTotal - fixed).toFixed(2) } };
+  }
   if (depositType !== "percentage") {
-    return { error: "Deposit type must be 'none' or 'percentage'" };
+    return { error: "Deposit type must be 'none', 'percentage' or 'fixed'" };
   }
 
   const depositPercent = Number(depositPercentValue);
@@ -182,6 +191,7 @@ router.post("/invoices", requireAuth, async (req, res): Promise<void> => {
     body.totalWithVat ?? "0",
     body.depositType,
     body.depositPercent,
+    body.depositFixed,
   );
   if (deposit.error) {
     res.status(400).json({ error: deposit.error });
@@ -329,6 +339,7 @@ router.patch("/invoices/:id", requireAuth, async (req, res): Promise<void> => {
 
   const depositsAreChanging =
     body.depositType !== undefined ||
+    body.depositFixed !== undefined ||
     body.depositPercent !== undefined ||
     body.totalWithVat !== undefined;
   if (financialDetailsLocked && depositsAreChanging) {
@@ -342,7 +353,9 @@ router.patch("/invoices/:id", requireAuth, async (req, res): Promise<void> => {
       body.depositPercent !== undefined &&
       roundMoney(Number(body.depositPercent)) !== roundMoney(Number(existing.depositPercent ?? 0));
 
-    if (totalChanged || depositTypeChanged || depositPercentChanged) {
+    const depositFixedChanged = body.depositFixed !== undefined &&
+      roundMoney(Number(body.depositFixed)) !== roundMoney(Number(existing.depositFixed ?? 0));
+    if (totalChanged || depositTypeChanged || depositPercentChanged || depositFixedChanged) {
       res.status(400).json({ error: "Deposit details cannot be changed after the deposit has been recorded" });
       return;
     }
@@ -393,6 +406,7 @@ router.patch("/invoices/:id", requireAuth, async (req, res): Promise<void> => {
       body.totalWithVat ?? existing.totalWithVat,
       body.depositType ?? existing.depositType,
       body.depositPercent ?? existing.depositPercent,
+      body.depositFixed ?? existing.depositFixed,
     );
     if (deposit.error) {
       res.status(400).json({ error: deposit.error });
@@ -436,7 +450,8 @@ router.post("/invoices/:id/send", requireAuth, async (req, res): Promise<void> =
     .limit(1);
 
   // Snapshot branding at send time
-  const brandingSnapshot = await snapshotBranding(userId!);
+  const brandingSnapshot = hasBrandingSnapshot(invoice.brandingSnapshot)
+    ? invoice.brandingSnapshot : await snapshotBranding(userId!);
 
   // Persist the branding that the attachment will use. The sent status is only
   // applied after Resend accepts the email.

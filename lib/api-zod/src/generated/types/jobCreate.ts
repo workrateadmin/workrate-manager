@@ -7,8 +7,14 @@
  */
 
 export interface JobCreate {
-  enquiryId: number;
+  /**
+     * @minimum 1
+     * @nullable
+     */
+  enquiryId?: number | null;
+  /** @minimum 1 */
   quoteId?: number;
+  /** @minLength 1 */
   customerName: string;
   customerEmail?: string;
   customerPhone?: string;

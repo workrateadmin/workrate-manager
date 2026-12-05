@@ -17,7 +17,6 @@ import QuoteEditor from "./pages/quote-editor";
 import QuotesPage from "./pages/quotes";
 import ManualQuoteEditor from "./pages/manual-quote-editor";
 import Jobs from "./pages/jobs";
-import JobDetail from "./pages/job-detail";
 import Schedule from "./pages/schedule";
 import AiReceptionist from "./pages/ai-receptionist";
 import WidgetPage from "./pages/widget";
@@ -307,7 +306,7 @@ function ClerkProviderWithRoutes() {
           <Route path="/quotes/manual/:id"><ProtectedRoute component={ManualQuoteEditor} /></Route>
           <Route path="/quotes/:id"><ProtectedRoute component={QuoteEditor} /></Route>
           <Route path="/jobs"><ProtectedRoute component={Jobs} /></Route>
-          <Route path="/jobs/:id"><ProtectedRoute component={JobDetail} /></Route>
+          <Route path="/jobs/:id"><ProtectedRoute component={Jobs} /></Route>
           <Route path="/schedule"><ProtectedRoute component={Schedule} /></Route>
           <Route path="/invoices"><ProtectedRoute component={InvoicesPage} /></Route>
           <Route path="/invoices/:id"><ProtectedRoute component={InvoiceEditor} /></Route>

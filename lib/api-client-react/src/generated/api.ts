@@ -3047,6 +3047,77 @@ export const useMarkManualQuoteDepositPaid = <TError = ErrorType<ApiError>,
       return useMutation(getMarkManualQuoteDepositPaidMutationOptions(options));
     }
 
+export const getConvertQuoteToInvoiceUrl = (id: number,) => {
+
+
+
+
+  return `/api/quotes/${id}/convert-to-invoice`
+}
+
+/**
+ * @summary Convert an accepted quote to its linked job invoice without duplicating it
+ */
+export const convertQuoteToInvoice = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<Invoice> => {
+
+  return customFetch<Invoice>(getConvertQuoteToInvoiceUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getConvertQuoteToInvoiceMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof convertQuoteToInvoice>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof convertQuoteToInvoice>>, TError,{id: number}, TContext> => {
+
+const mutationKey = ['convertQuoteToInvoice'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof convertQuoteToInvoice>>, {id: number}> = (props) => {
+          const {id} = props ?? {};
+
+          return  convertQuoteToInvoice(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ConvertQuoteToInvoiceMutationResult = NonNullable<Awaited<ReturnType<typeof convertQuoteToInvoice>>>
+
+    export type ConvertQuoteToInvoiceMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Convert an accepted quote to its linked job invoice without duplicating it
+ */
+export const useConvertQuoteToInvoice = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof convertQuoteToInvoice>>, TError,{id: number}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof convertQuoteToInvoice>>,
+        TError,
+        {id: number},
+        TContext
+      > => {
+      return useMutation(getConvertQuoteToInvoiceMutationOptions(options));
+    }
+
 export const getConvertManualQuoteToJobUrl = (id: number,) => {
 
 

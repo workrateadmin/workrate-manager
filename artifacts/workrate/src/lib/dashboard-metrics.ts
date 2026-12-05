@@ -83,7 +83,7 @@ export function invoicedThisMonth(invoices: InvoiceLike[], now = new Date()) {
 
 export function outstandingAmount(i: InvoiceLike): number {
   if (i.status === "paid" || i.paidAt) return 0;
-  if (i.remainingBalance != null) return Math.max(0, i.remainingBalance);
+  // remainingBalance is the agreed post-deposit schedule, not cash received.
   return Math.max(0, (Number(i.totalWithVat) || 0) - (i.depositPaidAmount ?? 0));
 }
 

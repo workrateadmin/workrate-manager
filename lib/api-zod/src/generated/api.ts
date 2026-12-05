@@ -1078,6 +1078,7 @@ export const ListQuotesResponse = zod.array(ListQuotesResponseItem)
  */
 
 
+
 export const createManualQuoteBodyLineItemsItemQuantityExclusiveMin = 0;
 
 export const createManualQuoteBodyLineItemsItemUnitPriceMin = 0;
@@ -1094,6 +1095,7 @@ export const createManualQuoteBodyDepositFixedMin = 0;
 
 
 export const CreateManualQuoteBody = zod.object({
+  "jobId": zod.number().min(1).optional(),
   "customerName": zod.string().min(1),
   "customerEmail": zod.string().optional(),
   "customerPhone": zod.string().optional(),
@@ -1507,6 +1509,50 @@ export const MarkManualQuoteDepositPaidResponse = zod.object({
 
 
 /**
+ * @summary Convert an accepted quote to its linked job invoice without duplicating it
+ */
+export const ConvertQuoteToInvoiceParams = zod.object({
+  "id": zod.coerce.number()
+})
+
+export const ConvertQuoteToInvoiceResponse = zod.object({
+  "id": zod.number(),
+  "documentType": zod.string(),
+  "enquiryId": zod.number().nullish(),
+  "jobId": zod.number().nullish(),
+  "invoiceNumber": zod.string().nullish(),
+  "invoiceDate": zod.string().nullish(),
+  "dueDate": zod.string().nullish(),
+  "customerDetails": zod.string().nullish(),
+  "projectDescription": zod.string().nullish(),
+  "emailRecipient": zod.string().nullish(),
+  "emailDeliveryStatus": zod.string().nullish(),
+  "emailSentAt": zod.coerce.date().nullish(),
+  "emailError": zod.string().nullish(),
+  "materialsAllowance": zod.number(),
+  "labourAllowance": zod.number(),
+  "estimatedTotal": zod.number(),
+  "vatAmount": zod.number(),
+  "vatRate": zod.number(),
+  "totalWithVat": zod.number(),
+  "lineItems": zod.string().nullish(),
+  "notes": zod.string().nullish(),
+  "status": zod.string(),
+  "brandingSnapshot": zod.string().nullish(),
+  "paidAt": zod.coerce.date().nullish(),
+  "depositType": zod.string().nullish(),
+  "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
+  "depositAmount": zod.number().nullish(),
+  "remainingBalance": zod.number().nullish(),
+  "depositPaidAt": zod.coerce.date().nullish(),
+  "depositPaidAmount": zod.number().nullish(),
+  "createdAt": zod.coerce.date(),
+  "updatedAt": zod.coerce.date()
+})
+
+
+/**
  * @summary Convert an accepted standalone quote into a job
  */
 export const ConvertManualQuoteToJobParams = zod.object({
@@ -1784,10 +1830,15 @@ export const ListJobsResponse = zod.array(ListJobsResponseItem)
 /**
  * @summary Create a new job
  */
+
+
+
+
+
 export const CreateJobBody = zod.object({
-  "enquiryId": zod.number(),
-  "quoteId": zod.number().optional(),
-  "customerName": zod.string(),
+  "enquiryId": zod.number().min(1).nullish(),
+  "quoteId": zod.number().min(1).optional(),
+  "customerName": zod.string().min(1),
   "customerEmail": zod.string().optional(),
   "customerPhone": zod.string().optional(),
   "location": zod.string().optional(),
@@ -2606,6 +2657,7 @@ export const ListInvoicesResponseItem = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2634,7 +2686,8 @@ export const CreateInvoiceBody = zod.object({
   "lineItems": zod.string().optional(),
   "notes": zod.string().optional(),
   "depositType": zod.string().optional(),
-  "depositPercent": zod.number().optional()
+  "depositPercent": zod.number().optional(),
+  "depositFixed": zod.number().optional()
 })
 
 export const CreateInvoiceResponse = zod.object({
@@ -2664,6 +2717,7 @@ export const CreateInvoiceResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2707,6 +2761,7 @@ export const GetInvoiceResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2740,7 +2795,8 @@ export const UpdateInvoiceBody = zod.object({
   "notes": zod.string().optional(),
   "status": zod.string().optional(),
   "depositType": zod.string().optional(),
-  "depositPercent": zod.number().optional()
+  "depositPercent": zod.number().optional(),
+  "depositFixed": zod.number().optional()
 })
 
 export const UpdateInvoiceResponse = zod.object({
@@ -2770,6 +2826,7 @@ export const UpdateInvoiceResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2823,6 +2880,7 @@ export const SendInvoiceResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2870,6 +2928,7 @@ export const MarkInvoicePaidResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),
@@ -2913,6 +2972,7 @@ export const MarkInvoiceDepositPaidResponse = zod.object({
   "paidAt": zod.coerce.date().nullish(),
   "depositType": zod.string().nullish(),
   "depositPercent": zod.number().nullish(),
+  "depositFixed": zod.number().nullish(),
   "depositAmount": zod.number().nullish(),
   "remainingBalance": zod.number().nullish(),
   "depositPaidAt": zod.coerce.date().nullish(),

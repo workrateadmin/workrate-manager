@@ -80,7 +80,7 @@ export function Sidebar({ className }: { className?: string }) {
           );
         })}
         <div className="my-3 border-t border-sidebar-border" />
-        <button type="button" onClick={openAssistant} className={sideItem(false)} data-testid="nav-ask-workrate">
+        <button type="button" onClick={() => openAssistant()} className={sideItem(false)} data-testid="nav-ask-workrate">
           <Sparkles className="w-4 h-4 shrink-0" />
           Ask WorkRate
         </button>

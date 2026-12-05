@@ -24,4 +24,5 @@ export interface InvoiceUpdate {
   status?: string;
   depositType?: string;
   depositPercent?: number;
+  depositFixed?: number;
 }

@@ -1,11 +1,12 @@
 import { CreateManualQuoteBody } from "@workspace/api-zod";
 import { and, eq } from "drizzle-orm";
-import { db, companiesTable, quotesTable } from "@workspace/db";
+import { db, companiesTable, quotesTable, jobsTable } from "@workspace/db";
 import { normalizeManualQuoteLineItems, calculateManualQuoteTotals } from "./manual-quote-financials";
 import { companyBrandingSnapshot } from "./document-branding";
 import { hasBrandingSnapshot, readManualQuoteDetails, storeManualQuoteDetails, type ManualQuoteDetails } from "./manual-quote-storage";
 
 export type QuoteDraftTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export class JobQuoteLinkError extends Error {}
 
 export function mergeManualQuoteBrandingSnapshot(
   existingSnapshot: string | null | undefined,
@@ -29,7 +30,7 @@ export function manualQuoteDraftValues(input: unknown, ownerUserId: string): typ
   const email = body.customerEmail?.trim() || null;
   const phone = body.customerPhone?.trim() || null;
   return {
-    ownerUserId, documentType: "quote", enquiryId: null,
+    ownerUserId, documentType: "quote", enquiryId: null, jobId: body.jobId ?? null,
     brandingSnapshot: storeManualQuoteDetails(null, {
       customerName, customerPhone: phone, projectType: body.projectType?.trim() || null,
       location: body.location?.trim() || null, termsAndConditions: body.termsAndConditions?.trim() || null,
@@ -68,6 +69,13 @@ export async function createManualQuoteDraft(
   input: unknown,
 ) {
   const values = manualQuoteDraftValues(input, ownerUserId);
+  if (values.jobId != null) {
+    const [job] = await tx.select().from(jobsTable).where(and(
+      eq(jobsTable.id, values.jobId), eq(jobsTable.ownerUserId, ownerUserId),
+    )).for("update").limit(1);
+    if (!job || job.enquiryId != null) throw new JobQuoteLinkError("Open the job's enquiry to create its quote.");
+    if (job.quoteId != null) throw new JobQuoteLinkError("This job already has a quote. Open its linked quote instead.");
+  }
   const [company] = await tx.select().from(companiesTable)
     .where(eq(companiesTable.ownerUserId, ownerUserId)).limit(1);
   const details = readManualQuoteDetails(values as Pick<typeof quotesTable.$inferSelect, "brandingSnapshot" | "customerDetails">);
@@ -76,5 +84,7 @@ export async function createManualQuoteDraft(
     companyBrandingSnapshot(company as Record<string, unknown> | undefined, details.termsAndConditions),
     details,
   );
-  return insertQuoteDraft(tx, values);
+  const quote = await insertQuoteDraft(tx, values);
+  if (values.jobId != null) await tx.update(jobsTable).set({ quoteId: quote.id }).where(eq(jobsTable.id, values.jobId));
+  return quote;
 }

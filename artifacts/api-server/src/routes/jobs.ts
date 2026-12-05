@@ -15,7 +15,7 @@ import { uploadBufferToStorage, storageServingUrl } from "../lib/storageUpload";
 import { extractDocumentIntelligence, EXTRACTION_METHOD } from "../lib/intelligenceExtractor";
 import { requireBillingFeature } from "../services/billing/authorization";
 import { buildJobEvidenceSummary, evidenceState, finiteNonNegative } from "../services/jobCostEvidence";
-import { CreateMaterialBody } from "@workspace/api-zod";
+import { CreateMaterialBody, CreateJobBody } from "@workspace/api-zod";
 
 const router: IRouter = Router();
 
@@ -60,7 +60,8 @@ async function verifyJobOwnership(jobId: number, userId: string): Promise<{ job:
   if (!job) return null;
 
   if (job.enquiryId == null) {
-    if (job.ownerUserId !== userId || job.quoteId == null) return null;
+    if (job.ownerUserId !== userId) return null;
+    if (job.quoteId == null) return { job };
     const [quote] = await db
       .select({ id: quotesTable.id })
       .from(quotesTable)
@@ -154,23 +155,35 @@ router.get("/jobs/:id", requireAuth, async (req, res): Promise<void> => {
 // Create job
 router.post("/jobs", requireAuth, async (req, res): Promise<void> => {
   const { userId } = getAuth(req);
-  const body = req.body;
-  if (!body?.enquiryId || !body?.customerName) {
-    res.status(400).json({ error: "enquiryId and customerName are required" });
+  const parsed = CreateJobBody.safeParse(req.body);
+  if (!parsed.success || !parsed.data.customerName.trim()) {
+    res.status(400).json({ error: "Enter a customer name and valid job details." });
     return;
   }
-
-  // Verify enquiry ownership
-  const [enquiry] = await db
-    .select({ id: enquiriesTable.id })
-    .from(enquiriesTable)
-    .where(and(eq(enquiriesTable.id, Number(body.enquiryId)), eq(enquiriesTable.ownerUserId, userId!)));
-  if (!enquiry) { res.status(404).json({ error: "Enquiry not found" }); return; }
-
-  const [job] = await db
+  const body = parsed.data;
+  if (body.quoteId != null && !body.enquiryId) {
+    res.status(400).json({ error: "Use the accepted quote's Convert to Job action." }); return;
+  }
+  const result = await db.transaction(async tx => {
+    if (body.enquiryId != null) {
+      const [enquiry] = await tx.select().from(enquiriesTable)
+        .where(and(eq(enquiriesTable.id, body.enquiryId), eq(enquiriesTable.ownerUserId, userId!)))
+        .for("update").limit(1);
+      if (!enquiry) return { error: "Enquiry not found", status: 404 };
+      const [existing] = await tx.select().from(jobsTable).where(eq(jobsTable.enquiryId, enquiry.id)).limit(1);
+      if (existing) return { job: existing };
+      if (body.quoteId != null) {
+        const [quote] = await tx.select().from(quotesTable).where(and(
+          eq(quotesTable.id, body.quoteId), eq(quotesTable.enquiryId, enquiry.id), eq(quotesTable.documentType, "quote"),
+        )).limit(1);
+        if (!quote) return { error: "Quote does not belong to this enquiry", status: 404 };
+      }
+    }
+    const [job] = await tx
     .insert(jobsTable)
     .values({
-      enquiryId: Number(body.enquiryId),
+      ownerUserId: userId!,
+      enquiryId: body.enquiryId ?? null,
       quoteId: body.quoteId ? Number(body.quoteId) : null,
       customerName: body.customerName,
       customerEmail: body.customerEmail ?? null,
@@ -189,8 +202,11 @@ router.post("/jobs", requireAuth, async (req, res): Promise<void> => {
       attachmentUrls: body.attachmentUrls ?? null,
     })
     .returning();
-
-  res.status(201).json(parseJob(job));
+    if (body.quoteId != null) await tx.update(quotesTable).set({ jobId: job.id }).where(eq(quotesTable.id, body.quoteId));
+    return { job };
+  });
+  if (result.error) { res.status(result.status!).json({ error: result.error }); return; }
+  res.status(201).json(parseJob(result.job));
 });
 
 // Update job

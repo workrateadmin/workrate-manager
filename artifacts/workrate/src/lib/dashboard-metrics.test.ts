@@ -28,16 +28,19 @@ describe("invoice metrics", () => {
     { status: "sent", totalWithVat: 1200, invoiceDate: "2025-01-05", dueDate: "2025-01-10" },
     { status: "paid", totalWithVat: 800, invoiceDate: "2025-01-15", paidAt: "2025-01-16" },
     { status: "draft", totalWithVat: 5000, invoiceDate: "2025-01-18" },
-    { status: "sent", totalWithVat: 2000, invoiceDate: "2024-12-20", dueDate: "2025-02-01", remainingBalance: 1500 },
+    { status: "sent", totalWithVat: 2000, invoiceDate: "2024-12-20", dueDate: "2025-02-01", remainingBalance: 1500, depositPaidAmount: 500 },
   ];
   it("invoiced MTD ignores drafts and other months", () => {
     expect(invoicedThisMonth(invoices, now)).toEqual({ total: 2000, count: 2 });
   });
-  it("payments due uses remaining balance and flags overdue", () => {
+  it("payments due subtracts received cash and flags overdue", () => {
     expect(paymentsDue(invoices, now)).toEqual({ total: 2700, count: 2, overdue: 1 });
   });
   it("subtracts paid deposits when no remaining balance", () => {
     expect(outstandingAmount({ status: "sent", totalWithVat: 1000, depositPaidAmount: 300 })).toBe(700);
+  });
+  it("does not mistake an unpaid scheduled deposit for money received", () => {
+    expect(outstandingAmount({ status: "sent", totalWithVat: 2000, remainingBalance: 1500 })).toBe(2000);
   });
 });
 

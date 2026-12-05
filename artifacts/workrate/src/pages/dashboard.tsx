@@ -276,7 +276,7 @@ function QuickActions() {
         <h2 className="text-base font-bold text-foreground mb-3">Quick actions</h2>
         <div className="flex flex-col gap-2">
           {/* Enquiries are created from captured details; the assistant's Enquiries mode saves a real enquiry. */}
-          <Button className={neutral} onClick={openAssistant} data-testid="action-new-enquiry">
+          <Button className={neutral} onClick={() => openAssistant("enquiries")} data-testid="action-new-enquiry">
             <Plus className="w-4 h-4" /> New enquiry
           </Button>
           <Button asChild variant="outline" className={neutral}>
@@ -286,9 +286,9 @@ function QuickActions() {
             <Link href="/invoices?new=1" data-testid="action-create-invoice"><FileText className="w-4 h-4" /> Create invoice</Link>
           </Button>
           <Button asChild variant="outline" className={neutral}>
-            <Link href="/jobs" data-testid="action-add-job"><Briefcase className="w-4 h-4" /> Go to jobs</Link>
+            <Link href="/jobs?new=1" data-testid="action-add-job"><Briefcase className="w-4 h-4" /> Add job</Link>
           </Button>
-          <Button variant="outline" className={neutral} onClick={openAssistant} data-testid="action-ask-workrate">
+          <Button variant="outline" className={neutral} onClick={() => openAssistant()} data-testid="action-ask-workrate">
             <Sparkles className="w-4 h-4" /> Ask WorkRate
           </Button>
         </div>

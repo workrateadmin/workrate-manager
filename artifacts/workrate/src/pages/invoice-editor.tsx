@@ -52,7 +52,7 @@ const VAT_OPTS = [
   { label: "20%", value: 20 },
 ];
 
-type DepositChoice = "none" | "fifty" | "custom";
+type DepositChoice = "none" | "fifty" | "custom" | "fixed";
 
 function roundMoney(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
@@ -145,7 +145,9 @@ export default function InvoiceEditor() {
       setNotes(inv.notes ?? "");
       setVatRate(Number((inv as any).vatRate ?? 20));
       const savedDepositPercent = Number((inv as any).depositPercent ?? 0);
-      if ((inv as any).depositType === "percentage" && savedDepositPercent > 0) {
+      if (inv.depositType === "fixed") {
+        setDepositChoice("fixed");
+      } else if ((inv as any).depositType === "percentage" && savedDepositPercent > 0) {
         setDepositChoice(Math.abs(savedDepositPercent - 50) < 0.001 ? "fifty" : "custom");
         setCustomDepositPercent(savedDepositPercent);
       } else {
@@ -180,12 +182,14 @@ export default function InvoiceEditor() {
   // ── Derived totals ──────────────────────────────────────────────────────────
   const { subtotal, vatAmount, total } = calcTotals(lines, simpleTotal, isItemised, vatRate);
   const selectedDepositPercent = depositChoice === "fifty" ? 50 : customDepositPercent;
+  const fixedDeposit = Number(invoice?.depositFixed ?? invoice?.depositAmount ?? 0);
   const depositIsValid =
     depositChoice === "none" ||
-    (Number.isFinite(selectedDepositPercent) && selectedDepositPercent > 0 && selectedDepositPercent <= 100);
+    (depositChoice === "fixed" ? Number.isFinite(fixedDeposit) && fixedDeposit > 0 && fixedDeposit <= total :
+    (Number.isFinite(selectedDepositPercent) && selectedDepositPercent > 0 && selectedDepositPercent <= 100));
   const depositAmount = depositChoice === "none" || !depositIsValid
     ? 0
-    : roundMoney(total * (selectedDepositPercent / 100));
+    : depositChoice === "fixed" ? fixedDeposit : roundMoney(total * (selectedDepositPercent / 100));
   const remainingBalance = roundMoney(total - depositAmount);
 
   // ── Mutations ───────────────────────────────────────────────────────────────
@@ -262,8 +266,9 @@ export default function InvoiceEditor() {
         estimatedTotal: subtotal,
         vatAmount,
         totalWithVat: total,
-        depositType: depositChoice === "none" ? "none" : "percentage",
-        depositPercent: depositChoice === "none" ? 0 : selectedDepositPercent,
+        depositType: depositChoice === "none" ? "none" : depositChoice === "fixed" ? "fixed" : "percentage",
+        depositPercent: depositChoice === "none" || depositChoice === "fixed" ? 0 : selectedDepositPercent,
+        ...(depositChoice === "fixed" ? { depositFixed: fixedDeposit } : {}),
         lineItems: isItemised ? JSON.stringify(lines) : null,
       });
     }
@@ -718,6 +723,9 @@ export default function InvoiceEditor() {
               ))}
             </div>
 
+            {depositChoice === "fixed" && (
+              <p className="text-sm text-muted-foreground">Fixed deposit carried from the quote: {formatCurrency(fixedDeposit)}</p>
+            )}
             {depositChoice === "custom" && (
               <div className="space-y-1.5">
                 <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -916,8 +924,8 @@ export default function InvoiceEditor() {
               vatRate,
               vatAmount,
               total,
-              depositType: depositChoice === "none" ? "none" : "percentage",
-              depositPercent: depositChoice === "none" ? null : selectedDepositPercent,
+              depositType: depositChoice === "none" ? "none" : depositChoice === "fixed" ? "fixed" : "percentage",
+              depositPercent: depositChoice === "none" || depositChoice === "fixed" ? null : selectedDepositPercent,
               depositAmount: depositChoice === "none" ? 0 : depositAmount,
               remainingBalance: depositChoice === "none" ? total : displayedRemainingBalance,
               depositPaidAmount: (invoice as any).depositPaidAmount ?? null,

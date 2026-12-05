@@ -36,7 +36,7 @@ import {
 import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
 import { getWorkRatePublicUrl } from "../lib/public-url";
-import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot } from "../lib/manual-quote-draft";
+import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot, JobQuoteLinkError } from "../lib/manual-quote-draft";
 import { companyBrandingSnapshot } from "../lib/document-branding";
 import {
   calculateManualQuoteDeposit,
@@ -239,7 +239,13 @@ router.post("/", requireAuth, async (req, res): Promise<void> => {
   }
 
   res.locals.quoteCreationStage = "database_insert";
-  const quote = await db.transaction((tx) => createManualQuoteDraft(tx, userId!, body.data));
+  let quote;
+  try {
+    quote = await db.transaction((tx) => createManualQuoteDraft(tx, userId!, body.data));
+  } catch (error) {
+    if (error instanceof JobQuoteLinkError) { res.status(409).json({ error: error.message }); return; }
+    throw error;
+  }
   res.locals.createdQuoteId = quote.id;
   res.locals.quoteCreationStage = "response_validation";
   res.status(201).json(CreateManualQuoteResponse.parse(parseManualQuote(quote)));

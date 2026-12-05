@@ -74,7 +74,10 @@ import {
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { JobStatusBadge, JOB_STATUSES } from "./jobs";
+import { JobStatusBadge, JOB_STATUSES } from "@/components/job-status";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { JobWorkspaceHeader, ProjectDetailsCard, LinkedQuoteCard, LinkedInvoicesCard, EmptyTab, JOB_TABS } from "@/components/job-workspace";
+import { invoicesForJob, quoteHref } from "@/lib/job-workspace";
 
 // ── Intelligence types ────────────────────────────────────────────────────────
 type IntelComponent = {
@@ -104,11 +107,17 @@ type Intelligence = { components: IntelComponent[]; invoiceLines: IntelInvoiceLi
 
 export default function JobDetail() {
   const params = useParams();
-  const id = Number(params.id);
+  return <JobDetailContent jobId={Number(params.id)} />;
+}
+
+/** Reusable job workspace body. `embedded` hides page chrome for the split view. */
+export function JobDetailContent({ jobId, embedded = false }: { jobId: number; embedded?: boolean }) {
+  const id = jobId;
+  const [tab, setTab] = useState("overview");
   const { toast } = useToast();
   const queryClient = useQueryClient();
 
-  const { data: job, isLoading } = useGetJob(id);
+  const { data: job, isLoading, isError, refetch } = useGetJob(id);
   const enquiryId = job?.enquiryId ?? 0;
   const { data: enquiry } = useGetEnquiry(enquiryId, {
     query: { enabled: !!job?.enquiryId, queryKey: getGetEnquiryQueryKey(enquiryId) },
@@ -211,7 +220,7 @@ export default function JobDetail() {
   });
 
   const handleSaveStatus = () => {
-    if (!statusVal || statusVal === job.status) return;
+    if (!job || !statusVal || statusVal === job.status) return;
     updateJob.mutate({ id, data: { status: statusVal } });
   };
 
@@ -224,6 +233,7 @@ export default function JobDetail() {
   };
 
   const handleOpenSchedule = () => {
+    if (!job) return;
     setSurveyDate(job.siteSurveyDate ?? "");
     setInstallStartDate(job.installationStartDate ?? "");
     setInstallEndDate(job.installationEndDate ?? "");
@@ -420,6 +430,17 @@ export default function JobDetail() {
     loadIntelligence();
   }, [id, job]);
 
+  if (isError && !job) {
+    return (
+      <EmptyTab
+        icon={AlertCircle}
+        title="Couldn't load this job"
+        body="It may have been removed, or the connection dropped."
+        action={<Button variant="outline" onClick={() => refetch()}>Retry</Button>}
+      />
+    );
+  }
+
   if (isLoading || !job) {
     return (
       <div className="space-y-4 max-w-5xl mx-auto">
@@ -504,7 +525,13 @@ export default function JobDetail() {
   // ── Completion actuals (cast — new fields not yet in generated types) ──────
   const jx = job as any;
   const isCompleted = jx.completedAt != null;
-  const jobInvoice = invoices.find((invoice: any) => Number(invoice.jobId) === id);
+  // All invoices linked to this job; the final-invoice card acts on the most relevant one
+  // (an outstanding sent invoice, else a draft, else the latest) rather than an arbitrary first match.
+  const linkedInvoices = invoicesForJob(invoices as any[], id);
+  const jobInvoice: any =
+    linkedInvoices.find((i: any) => i.status === "sent") ??
+    linkedInvoices.find((i: any) => i.status === "draft") ??
+    linkedInvoices[linkedInvoices.length - 1];
   const finalPaymentAccepted = jobInvoice?.status === "paid";
   const finalCharged: number | null = jx.finalAmountCharged ?? null;
   const quoteVariance = finalCharged != null ? finalCharged - job.totalWithVat : null;
@@ -525,52 +552,18 @@ export default function JobDetail() {
   const hasIntelligence = intelligence.components.length > 0 || intelligence.invoiceLines.length > 0;
 
   return (
-    <div className="max-w-5xl mx-auto space-y-6 pb-24 animate-in fade-in-0 duration-300">
-      {/* Back */}
-      <div className="flex items-center gap-2 text-sm font-bold text-muted-foreground">
-        <Link href="/jobs" className="hover:text-foreground flex items-center gap-1.5 transition-colors">
-          <ArrowLeft className="w-4 h-4" /> Back to Jobs
-        </Link>
-      </div>
-
-      {/* Hero card */}
-      <Card className="shadow-sm border-border/60 overflow-hidden rounded-2xl">
-        <div className="bg-secondary/40 px-8 py-8 border-b border-border/60">
-          <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-3 mb-3 flex-wrap">
-                <h1 className="text-3xl font-black tracking-tight">{job.customerName}</h1>
-                <JobStatusBadge status={currentStatus} />
-              </div>
-              <div className="flex flex-wrap items-center gap-x-6 gap-y-3 text-sm font-semibold text-muted-foreground">
-                {job.projectType && (
-                  <span className="flex items-center gap-2 text-foreground/80 bg-background/50 px-3 py-1.5 rounded-md border border-border/40">
-                    <Hammer className="w-4 h-4" /> {job.projectType}
-                  </span>
-                )}
-                {job.location && (
-                  <span className="flex items-center gap-2"><MapPin className="w-4 h-4" /> {job.location}</span>
-                )}
-                <span className="flex items-center gap-2"><ClipboardList className="w-4 h-4" /> Job #{job.id}</span>
-                <span className="flex items-center gap-2"><Calendar className="w-4 h-4" /> Created {formatDate(job.createdAt)}</span>
-              </div>
-            </div>
-            <div className="text-right shrink-0">
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-widest mb-1">Job Value</p>
-              <p className="text-3xl font-black text-primary">{formatCurrency(job.totalWithVat)}</p>
-            </div>
-          </div>
-        </div>
-
-        <CardContent className="p-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-            <InfoBox icon={Mail} label="Email" value={job.customerEmail} />
-            <InfoBox icon={Phone} label="Phone" value={job.customerPhone} />
-            <InfoBox icon={PoundSterling} label="Materials" value={job.materialsAllowance ? formatCurrency(job.materialsAllowance) : undefined} />
-            <InfoBox icon={PoundSterling} label="Labour" value={job.labourAllowance ? formatCurrency(job.labourAllowance) : undefined} />
-          </div>
-        </CardContent>
-      </Card>
+    <div className={cn("space-y-6 animate-in fade-in-0 duration-300", embedded ? "pb-8" : "max-w-5xl mx-auto pb-24")}>
+      <JobWorkspaceHeader
+        job={job}
+        status={currentStatus}
+        embedded={embedded}
+        hasQuote={!!quote}
+        quoteLink={quoteHref(quote as any)}
+        invoices={linkedInvoices}
+        onTab={setTab}
+        onComplete={() => { setTab("overview"); setCompletingJob(true); }}
+        canComplete={!isCompleted && !completingJob}
+      />
 
       {/* ── Complete Job form (full-width, shown when completing) ─────────── */}
       {completingJob && (
@@ -679,666 +672,682 @@ export default function JobDetail() {
         </Card>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left col — main info */}
-        <div className="lg:col-span-2 space-y-6">
+      <Tabs value={tab} onValueChange={setTab}>
+        <div className="-mx-1 overflow-x-auto">
+          <TabsList className="bg-transparent p-0 h-auto gap-1 border-b rounded-none w-full justify-start min-w-max px-1">
+            {JOB_TABS.map((t) => (
+              <TabsTrigger key={t.value} value={t.value} data-testid={`tab-job-${t.value}`}
+                className="rounded-none border-b-2 border-transparent data-[state=active]:border-primary data-[state=active]:shadow-none data-[state=active]:bg-transparent px-3 py-2 font-semibold">
+                {t.label}
+              </TabsTrigger>
+            ))}
+          </TabsList>
+        </div>
 
-          {/* Project description */}
-          {job.projectDescription && (
+        <TabsContent value="overview" className="mt-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-6">
+              <ProjectDetailsCard job={job} quote={quote as any} enquiry={enquiry as any} />
+            </div>
+            <div className="space-y-6">
+            {/* Status card */}
             <Card className="shadow-sm border-border/60 rounded-2xl">
               <div className="px-6 py-5 border-b border-border/60">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-muted-foreground" /> Project Description
-                </h2>
+                <h2 className="text-lg font-bold">Job Status</h2>
               </div>
-              <CardContent className="p-6">
-                <p className="text-sm text-muted-foreground font-medium leading-relaxed whitespace-pre-line">
-                  {job.projectDescription}
-                </p>
+              <CardContent className="p-6 space-y-4 text-center">
+                <div className="flex justify-center">
+                  <JobStatusBadge status={currentStatus} />
+                </div>
+                <Select value={currentStatus} onValueChange={setStatusVal} disabled={updateJob.isPending}>
+                  <SelectTrigger className="bg-background border-border/60 font-bold h-12 shadow-sm rounded-xl">
+                    <SelectValue placeholder="Update Status" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {JOB_STATUSES.map((s) => (
+                      <SelectItem key={s} value={s} className="font-semibold cursor-pointer">{s}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {statusVal && statusVal !== job.status && (
+                  <Button onClick={handleSaveStatus} disabled={updateJob.isPending}
+                    className="w-full font-bold hover-elevate h-12 rounded-xl">
+                    <Check className="w-4 h-4 mr-2" /> Save Status
+                  </Button>
+                )}
+                {!isCompleted && !completingJob && (
+                  <Button onClick={() => setCompletingJob(true)} variant="outline"
+                    className="w-full font-bold h-12 rounded-xl border-green-500/40 text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-950/30">
+                    <CheckCircle2 className="w-4 h-4 mr-2" /> Complete Job
+                  </Button>
+                )}
+                {isCompleted && (
+                  <div className="flex items-center justify-center gap-2 text-sm text-green-600 dark:text-green-400 font-bold">
+                    <CheckCircle2 className="w-4 h-4" /> Completed {jx.completedAt}
+                  </div>
+                )}
               </CardContent>
             </Card>
-          )}
 
-          {/* AI Summary */}
-          {summaryText && (
+            {/* Financial snapshot */}
             <Card className="shadow-sm border-border/60 rounded-2xl">
               <div className="px-6 py-5 border-b border-border/60">
                 <h2 className="text-lg font-bold flex items-center gap-2">
-                  <span className="text-primary">✦</span> AI Summary
+                  <PoundSterling className="w-5 h-5 text-muted-foreground" /> Financial
                 </h2>
               </div>
               <CardContent className="p-6 space-y-4">
-                <p className="text-sm font-medium leading-relaxed">{summaryText}</p>
-                {summaryMeasurements && (
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Measurements</p>
-                    <p className="text-sm font-medium text-muted-foreground">{summaryMeasurements}</p>
-                  </div>
-                )}
-                {summaryMaterials && (
-                  <div>
-                    <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Materials Noted</p>
-                    <p className="text-sm font-medium text-muted-foreground">{summaryMaterials}</p>
-                  </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-muted-foreground">Total (inc VAT)</span>
+                  <span className="text-base font-black">{formatCurrency(job.totalWithVat)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-muted-foreground">Materials</span>
+                  <span className="text-sm font-bold">{formatCurrency(job.materialsAllowance)}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm font-semibold text-muted-foreground">Labour</span>
+                  <span className="text-sm font-bold">{formatCurrency(job.labourAllowance)}</span>
+                </div>
+                {isCompleted && finalCharged != null && (
+                  <>
+                    <div className="border-t border-border/40 pt-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-semibold text-muted-foreground">Final Charged</span>
+                        <span className="text-base font-black text-primary">{formatCurrency(finalCharged)}</span>
+                      </div>
+                      {quoteVariance != null && (
+                        <div className="flex items-center justify-between mt-1">
+                          <span className="text-xs font-semibold text-muted-foreground">Variance</span>
+                          <span className={cn(
+                            "text-xs font-bold",
+                            quoteVariance >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500"
+                          )}>
+                            {quoteVariance >= 0 ? "+" : ""}{formatCurrency(quoteVariance)}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </>
                 )}
               </CardContent>
             </Card>
-          )}
 
-          {/* Notes */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-6 py-5 border-b border-border/60 flex items-center justify-between">
-              <h2 className="text-lg font-bold">Notes</h2>
-              {!editingNotes && (
-                <Button variant="ghost" size="sm"
-                  onClick={() => { setNotesVal(job.notes ?? ""); setEditingNotes(true); }}
-                  className="rounded-lg">
-                  <Pencil className="w-4 h-4 mr-1" /> Edit
-                </Button>
+            {/* Enquiry link */}
+            {enquiry && (
+              <Card className="shadow-sm border-border/60 rounded-2xl">
+                <div className="px-6 py-5 border-b border-border/60">
+                  <h2 className="text-lg font-bold flex items-center gap-2">
+                    <User className="w-5 h-5 text-muted-foreground" /> Enquiry
+                  </h2>
+                </div>
+                <CardContent className="p-6 space-y-3">
+                  <p className="text-sm font-semibold">{enquiry.customerName}</p>
+                  {enquiry.customerEmail && (
+                    <p className="text-sm text-muted-foreground font-medium flex items-center gap-2">
+                      <Mail className="w-4 h-4 shrink-0" /> {enquiry.customerEmail}
+                    </p>
+                  )}
+                  {enquiry.description && (
+                    <p className="text-sm text-muted-foreground font-medium line-clamp-3">{enquiry.description}</p>
+                  )}
+                  <Link href={`/enquiries/${enquiry.id}`}>
+                    <Button variant="outline" size="sm" className="w-full rounded-xl font-bold mt-2">
+                      View Enquiry
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
+            )}
+            </div>
+          </div>
+        </TabsContent>
+
+        <TabsContent value="quote" className="mt-6 space-y-6">
+          <LinkedQuoteCard quote={quote as any} enquiryId={job.enquiryId ?? null} />
+        </TabsContent>
+
+        <TabsContent value="invoice" className="mt-6">
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 space-y-6">
+              <LinkedInvoicesCard invoices={linkedInvoices} loading={invoicesLoading} />
+            </div>
+            <div className="space-y-6">
+            {/* Final invoice — only available once the work is complete */}
+            {isCompleted && (
+              <Card className="shadow-sm border-border/60 rounded-2xl">
+                <div className="px-6 py-5 border-b border-border/60">
+                  <h2 className="text-lg font-bold flex items-center gap-2">
+                    <FileText className="w-5 h-5 text-muted-foreground" /> Final Invoice
+                  </h2>
+                </div>
+                <CardContent className="p-5 space-y-3">
+                  {invoicesLoading ? (
+                    <Skeleton className="h-11 w-full rounded-xl" />
+                  ) : finalPaymentAccepted ? (
+                    <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-left">
+                      <div className="flex items-center gap-2 text-sm font-bold text-green-800">
+                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                        Final payment accepted
+                      </div>
+                      <p className="mt-1 text-xs font-medium text-green-700">
+                        {formatCurrency(Number(jobInvoice.totalWithVat))} received
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      {jobInvoice?.status === "sent" && (
+                        <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-left">
+                          <p className="text-sm font-bold text-violet-800">Invoice sent</p>
+                          <p className="mt-1 text-xs font-medium text-violet-700">Final payment is still outstanding.</p>
+                        </div>
+                      )}
+                      {!job.customerEmail && (
+                        <p className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
+                          Add the customer’s email to send the final invoice.
+                        </p>
+                      )}
+                      <Button
+                        onClick={() => handleSendFinalInvoice(jobInvoice)}
+                        disabled={!job.customerEmail || sendingFinalInvoice}
+                        className="w-full font-bold h-11 rounded-xl gap-2"
+                      >
+                        <Send className="w-4 h-4" />
+                        {sendingFinalInvoice
+                          ? "Sending…"
+                          : jobInvoice?.status === "sent"
+                            ? "Resend Invoice"
+                            : "Send Invoice"}
+                      </Button>
+                    </>
+                  )}
+                  {jobInvoice && (
+                    <Link href={`/invoices/${jobInvoice.id}`}>
+                      <Button variant="outline" className="w-full font-bold h-10 rounded-xl">
+                        View Invoice
+                      </Button>
+                    </Link>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+              {!isCompleted && (
+                <p className="text-sm text-muted-foreground">The final invoice can be sent once the job is marked complete.</p>
               )}
             </div>
-            <CardContent className="p-6">
-              {editingNotes ? (
-                <div className="space-y-3">
-                  <Textarea rows={5} value={notesVal}
-                    onChange={(e) => setNotesVal(e.target.value)}
-                    className="field-input resize-none font-medium"
-                    placeholder="Job notes, special requirements, access info…" />
-                  <div className="flex gap-2">
-                    <Button size="sm" onClick={handleSaveNotes} disabled={updateJob.isPending} className="rounded-xl font-bold">
-                      <Check className="w-4 h-4 mr-1" /> Save
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setEditingNotes(false)} className="rounded-xl font-bold">
-                      <X className="w-4 h-4 mr-1" /> Cancel
-                    </Button>
-                  </div>
-                </div>
-              ) : job.notes ? (
-                <p className="text-sm font-medium leading-relaxed whitespace-pre-line text-muted-foreground">{job.notes}</p>
-              ) : (
-                <p className="text-sm text-muted-foreground font-medium italic">No notes yet.</p>
-              )}
-            </CardContent>
-          </Card>
+          </div>
+        </TabsContent>
 
-          {/* ── Job Actuals (only shown after completion) ─────────────────────── */}
-          {isCompleted && (
-            <Card className="shadow-sm border-green-500/25 rounded-2xl">
+        <TabsContent value="files" className="mt-6 space-y-6">
+            {/* Photos from enquiry */}
+            {attachments && attachments.length > 0 && (
+              <Card className="shadow-sm border-border/60 rounded-2xl">
+                <div className="px-6 py-5 border-b border-border/60">
+                  <h2 className="text-lg font-bold flex items-center gap-2">
+                    <ImageIcon className="w-5 h-5 text-muted-foreground" /> Site Photos
+                  </h2>
+                </div>
+                <CardContent className="p-6">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    {attachments.map((att: any) => (
+                      <a key={att.id} href={att.url} target="_blank" rel="noopener noreferrer"
+                        className="group relative aspect-square rounded-xl overflow-hidden border border-border/60 bg-secondary/40 hover:border-primary/30 transition-all">
+                        {att.mimetype?.startsWith("image/") ? (
+                          <img src={att.url} alt={att.filename} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                        ) : (
+                          <div className="flex flex-col items-center justify-center h-full gap-2">
+                            <FileText className="w-8 h-8 text-muted-foreground" />
+                            <span className="text-xs font-semibold text-muted-foreground truncate px-2 text-center">{att.filename}</span>
+                          </div>
+                        )}
+                        <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
+                          <ExternalLink className="w-5 h-5 text-white drop-shadow" />
+                        </div>
+                      </a>
+                    ))}
+                  </div>
+                </CardContent>
+              </Card>
+            )}
+          {!(attachments && attachments.length > 0) && completionPhotos.length === 0 && (
+            <EmptyTab icon={ImageIcon} title="No files yet" body="Site photos from the enquiry and completion photos will appear here." />
+          )}
+          {completionPhotos.length > 0 && (
+            <Card className="shadow-sm border-border/60 rounded-2xl">
+              <div className="px-6 py-5 border-b border-border/60">
+                <h2 className="text-lg font-bold flex items-center gap-2"><Camera className="w-5 h-5 text-muted-foreground" /> Completion photos</h2>
+              </div>
+              <CardContent className="p-6 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {completionPhotos.map((url) => (
+                  <a key={url} href={url} target="_blank" rel="noopener noreferrer" className="aspect-square rounded-xl overflow-hidden border border-border/60 bg-secondary/40">
+                    <img src={url} alt="Completion" className="w-full h-full object-cover" />
+                  </a>
+                ))}
+              </CardContent>
+            </Card>
+          )}
+        </TabsContent>
+
+        <TabsContent value="notes" className="mt-6 space-y-6">
+            {/* Notes */}
+            <Card className="shadow-sm border-border/60 rounded-2xl">
               <div className="px-6 py-5 border-b border-border/60 flex items-center justify-between">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <CheckCircle2 className="w-5 h-5 text-green-600" /> Job Actuals
-                </h2>
-                {!editingActuals && (
-                  <Button variant="ghost" size="sm" onClick={handleOpenEditActuals} className="rounded-lg">
+                <h2 className="text-lg font-bold">Notes</h2>
+                {!editingNotes && (
+                  <Button variant="ghost" size="sm"
+                    onClick={() => { setNotesVal(job.notes ?? ""); setEditingNotes(true); }}
+                    className="rounded-lg">
                     <Pencil className="w-4 h-4 mr-1" /> Edit
                   </Button>
                 )}
               </div>
-              <CardContent className="p-6 space-y-5">
+              <CardContent className="p-6">
+                {editingNotes ? (
+                  <div className="space-y-3">
+                    <Textarea rows={5} value={notesVal}
+                      onChange={(e) => setNotesVal(e.target.value)}
+                      className="field-input resize-none font-medium"
+                      placeholder="Job notes, special requirements, access info…" />
+                    <div className="flex gap-2">
+                      <Button size="sm" onClick={handleSaveNotes} disabled={updateJob.isPending} className="rounded-xl font-bold">
+                        <Check className="w-4 h-4 mr-1" /> Save
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setEditingNotes(false)} className="rounded-xl font-bold">
+                        <X className="w-4 h-4 mr-1" /> Cancel
+                      </Button>
+                    </div>
+                  </div>
+                ) : job.notes ? (
+                  <p className="text-sm font-medium leading-relaxed whitespace-pre-line text-muted-foreground">{job.notes}</p>
+                ) : (
+                  <p className="text-sm text-muted-foreground font-medium italic">No notes yet.</p>
+                )}
+              </CardContent>
+            </Card>
+</TabsContent>
 
-                {/* ── Edit actuals inline form ──────────────────────────── */}
-                {editingActuals ? (
-                  <div className="space-y-4">
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Final Charged (£)</Label>
-                        <Input type="number" min="0" step="0.01" value={actualsForm.finalAmountCharged}
-                          onChange={e => setActualsForm(f => ({ ...f, finalAmountCharged: e.target.value }))}
-                          className="field-input font-medium h-10" />
+        <TabsContent value="activity" className="mt-6 space-y-6">
+            {/* Job Activity Timeline */}
+            <Card className="shadow-sm border-border/60 rounded-2xl overflow-hidden">
+              <div className="px-6 py-5 border-b border-border/60 bg-card">
+                <h2 className="text-lg font-bold">Job Activity</h2>
+                <p className="text-xs text-muted-foreground mt-0.5">Calls, quotes, invoices, and status changes linked to this job.</p>
+              </div>
+              <div className="p-5">
+                <JobTimeline jobId={id} compact />
+              </div>
+            </Card>
+        </TabsContent>
+
+        <TabsContent value="costs" className="mt-6 space-y-6">
+            {/* ── Job Actuals (only shown after completion) ─────────────────────── */}
+            {isCompleted && (
+              <Card className="shadow-sm border-green-500/25 rounded-2xl">
+                <div className="px-6 py-5 border-b border-border/60 flex items-center justify-between">
+                  <h2 className="text-lg font-bold flex items-center gap-2">
+                    <CheckCircle2 className="w-5 h-5 text-green-600" /> Job Actuals
+                  </h2>
+                  {!editingActuals && (
+                    <Button variant="ghost" size="sm" onClick={handleOpenEditActuals} className="rounded-lg">
+                      <Pencil className="w-4 h-4 mr-1" /> Edit
+                    </Button>
+                  )}
+                </div>
+                <CardContent className="p-6 space-y-5">
+
+                  {/* ── Edit actuals inline form ──────────────────────────── */}
+                  {editingActuals ? (
+                    <div className="space-y-4">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Final Charged (£)</Label>
+                          <Input type="number" min="0" step="0.01" value={actualsForm.finalAmountCharged}
+                            onChange={e => setActualsForm(f => ({ ...f, finalAmountCharged: e.target.value }))}
+                            className="field-input font-medium h-10" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Completion Date</Label>
+                          <Input type="date" value={actualsForm.completedAt}
+                            onChange={e => setActualsForm(f => ({ ...f, completedAt: e.target.value }))}
+                            className="field-input font-medium h-10" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Labour Hours</Label>
+                          <Input type="number" min="0" step="0.5" value={actualsForm.actualLabourHours}
+                            onChange={e => setActualsForm(f => ({ ...f, actualLabourHours: e.target.value }))}
+                            className="field-input font-medium h-10" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Labour Cost (£)</Label>
+                          <Input type="number" min="0" step="0.01" value={actualsForm.actualLabourCost}
+                            onChange={e => setActualsForm(f => ({ ...f, actualLabourCost: e.target.value }))}
+                            className="field-input font-medium h-10" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Materials Cost (£)</Label>
+                          <Input type="number" min="0" step="0.01" value={actualsForm.actualMaterialsCost}
+                            onChange={e => setActualsForm(f => ({ ...f, actualMaterialsCost: e.target.value }))}
+                            className="field-input font-medium h-10" />
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Variation (£)</Label>
+                          <Input type="number" step="0.01" value={actualsForm.variationAmount}
+                            onChange={e => setActualsForm(f => ({ ...f, variationAmount: e.target.value }))}
+                            className="field-input font-medium h-10" placeholder="0" />
+                        </div>
                       </div>
+                      {actualsForm.variationAmount && (
+                        <div className="space-y-1.5">
+                          <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Variation Reason</Label>
+                          <Input value={actualsForm.variationNote}
+                            onChange={e => setActualsForm(f => ({ ...f, variationNote: e.target.value }))}
+                            placeholder="e.g. Extra shelf run added on site"
+                            className="field-input font-medium h-10" />
+                        </div>
+                      )}
                       <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Completion Date</Label>
-                        <Input type="date" value={actualsForm.completedAt}
-                          onChange={e => setActualsForm(f => ({ ...f, completedAt: e.target.value }))}
-                          className="field-input font-medium h-10" />
+                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Completion Notes</Label>
+                        <Textarea rows={3} value={actualsForm.completionNotes}
+                          onChange={e => setActualsForm(f => ({ ...f, completionNotes: e.target.value }))}
+                          className="field-input resize-none font-medium" />
                       </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Labour Hours</Label>
-                        <Input type="number" min="0" step="0.5" value={actualsForm.actualLabourHours}
-                          onChange={e => setActualsForm(f => ({ ...f, actualLabourHours: e.target.value }))}
-                          className="field-input font-medium h-10" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Labour Cost (£)</Label>
-                        <Input type="number" min="0" step="0.01" value={actualsForm.actualLabourCost}
-                          onChange={e => setActualsForm(f => ({ ...f, actualLabourCost: e.target.value }))}
-                          className="field-input font-medium h-10" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Materials Cost (£)</Label>
-                        <Input type="number" min="0" step="0.01" value={actualsForm.actualMaterialsCost}
-                          onChange={e => setActualsForm(f => ({ ...f, actualMaterialsCost: e.target.value }))}
-                          className="field-input font-medium h-10" />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Variation (£)</Label>
-                        <Input type="number" step="0.01" value={actualsForm.variationAmount}
-                          onChange={e => setActualsForm(f => ({ ...f, variationAmount: e.target.value }))}
-                          className="field-input font-medium h-10" placeholder="0" />
+                      <div className="flex gap-3 pt-1 border-t border-border/40">
+                        <Button onClick={handleSaveActuals} disabled={actualsSaving}
+                          className="font-bold h-10 rounded-xl px-5">
+                          <Check className="w-4 h-4 mr-1.5" />{actualsSaving ? "Saving…" : "Save Changes"}
+                        </Button>
+                        <Button variant="outline" onClick={() => setEditingActuals(false)} className="font-bold h-10 rounded-xl">
+                          <X className="w-4 h-4 mr-1" /> Cancel
+                        </Button>
                       </div>
                     </div>
-                    {actualsForm.variationAmount && (
-                      <div className="space-y-1.5">
-                        <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Variation Reason</Label>
-                        <Input value={actualsForm.variationNote}
-                          onChange={e => setActualsForm(f => ({ ...f, variationNote: e.target.value }))}
-                          placeholder="e.g. Extra shelf run added on site"
-                          className="field-input font-medium h-10" />
+                  ) : (
+                    <>
+                      {/* ── Read-only actuals display ─────────────────────── */}
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+                        <ActualBox label="Quoted" value={formatCurrency(job.totalWithVat)} />
+                        {finalCharged != null && <ActualBox label="Final Charged" value={formatCurrency(finalCharged)} highlight />}
+                        {quoteVariance != null && (
+                          <ActualBox
+                            label="Quote Variance"
+                            value={`${quoteVariance >= 0 ? "+" : ""}${formatCurrency(quoteVariance)}${quoteVariancePct != null ? ` (${quoteVariancePct >= 0 ? "+" : ""}${quoteVariancePct.toFixed(1)}%)` : ""}`}
+                            trend={quoteVariance >= 0 ? "up" : "down"}
+                          />
+                        )}
+                        {jx.actualLabourHours != null && (
+                          <ActualBox label="Labour Hours" value={`${jx.actualLabourHours}h`} />
+                        )}
+                        {jx.actualLabourCost != null && (
+                          <ActualBox
+                            label="Labour Cost"
+                            value={formatCurrency(jx.actualLabourCost)}
+                            sub={labourVariance != null ? `${labourVariance >= 0 ? "+" : ""}${formatCurrency(labourVariance)} vs quoted` : undefined}
+                            trend={labourVariance != null ? (labourVariance <= 0 ? "up" : "down") : undefined}
+                          />
+                        )}
+                        {jx.actualMaterialsCost != null && (
+                          <ActualBox
+                            label="Materials Cost"
+                            value={formatCurrency(jx.actualMaterialsCost)}
+                            sub={materialVariance != null ? `${materialVariance >= 0 ? "+" : ""}${formatCurrency(materialVariance)} vs quoted` : undefined}
+                            trend={materialVariance != null ? (materialVariance <= 0 ? "up" : "down") : undefined}
+                          />
+                        )}
+                        {grossProfit != null && <ActualBox label="Gross Profit" value={formatCurrency(grossProfit)} highlight />}
+                        {grossMarginPct != null && <ActualBox label="Gross Margin" value={`${grossMarginPct.toFixed(1)}%`} highlight />}
+                      </div>
+                      {jx.variationAmount != null && (
+                        <div className="bg-secondary/40 rounded-xl border border-border/40 p-4">
+                          <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Variation</p>
+                          <p className="text-sm font-bold">
+                            {Number(jx.variationAmount) >= 0 ? "+" : ""}{formatCurrency(Number(jx.variationAmount))}
+                            {jx.variationNote && <span className="font-normal text-muted-foreground ml-2">— {jx.variationNote}</span>}
+                          </p>
+                        </div>
+                      )}
+                      {jx.completionNotes && (
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Completion Notes</p>
+                          <p className="text-sm font-medium text-muted-foreground whitespace-pre-line">{jx.completionNotes}</p>
+                        </div>
+                      )}
+                      {completionPhotos.length > 0 && (
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-3 flex items-center gap-1.5">
+                            <Camera className="w-3.5 h-3.5" /> Finished Photos
+                          </p>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                            {completionPhotos.map((url, i) => (
+                              <a key={i} href={url} target="_blank" rel="noopener noreferrer"
+                                className="group relative aspect-square rounded-xl overflow-hidden border border-border/60 bg-secondary/40 hover:border-primary/30 transition-all">
+                                <img src={url} alt={`Finished photo ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
+                                <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
+                                  <ExternalLink className="w-5 h-5 text-white drop-shadow" />
+                                </div>
+                              </a>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                      {!completingJob && (
+                        <label className={cn(
+                          "flex items-center gap-2 text-sm font-semibold text-muted-foreground cursor-pointer hover:text-primary transition-colors",
+                          photoUploading && "opacity-50 pointer-events-none"
+                        )}>
+                          <Camera className="w-4 h-4" />
+                          {photoUploading ? "Uploading…" : "Add finished photo"}
+                          <input type="file" accept="image/*" className="hidden" disabled={photoUploading} onChange={handleUploadCompletionPhoto} />
+                        </label>
+                      )}
+                    </>
+                  )}
+
+                  {/* ── Production Documents ──────────────────────────────── */}
+                  <div className="pt-4 border-t border-border/40 space-y-4">
+                    <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
+                      <FileTextIcon className="w-3.5 h-3.5" /> Production Documents
+                      <span className="font-normal normal-case text-muted-foreground/60 ml-1">— cutting lists, drawings, invoices, BOMs</span>
+                    </p>
+
+                    {prodDocs.length > 0 && (
+                      <div className="space-y-2">
+                        {prodDocs.map((doc: any) => (
+                          <div key={doc.id} className="flex items-center gap-3 p-3 rounded-xl border border-border/40 bg-secondary/30">
+                            {doc.mimeType?.startsWith("image/") ? (
+                              <div className="w-9 h-9 rounded-lg overflow-hidden border border-border/40 shrink-0 bg-secondary">
+                                <img src={doc.url} alt="" className="w-full h-full object-cover" />
+                              </div>
+                            ) : doc.mimeType?.includes("spreadsheet") || doc.mimeType === "text/csv" || doc.mimeType?.includes("ms-excel") ? (
+                              <div className="w-9 h-9 rounded-lg bg-green-500/10 border border-green-500/20 flex items-center justify-center shrink-0">
+                                <FileSpreadsheet className="w-4 h-4 text-green-600" />
+                              </div>
+                            ) : (
+                              <div className="w-9 h-9 rounded-lg bg-primary/8 border border-primary/15 flex items-center justify-center shrink-0">
+                                <FileTextIcon className="w-4 h-4 text-primary" />
+                              </div>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <a href={doc.url} target="_blank" rel="noopener noreferrer"
+                                className="text-sm font-semibold truncate block hover:text-primary transition-colors">
+                                {doc.originalName}
+                              </a>
+                              <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
+                                {DOC_TYPE_LABELS[doc.docType as keyof typeof DOC_TYPE_LABELS] ?? doc.docType}
+                                {doc.fileSizeBytes && <span className="opacity-60">· {formatFileSize(doc.fileSizeBytes)}</span>}
+                                {doc.extractionStatus === "completed" && (
+                                  <span className="text-green-600 dark:text-green-400">· ✓ extracted</span>
+                                )}
+                                {doc.extractionStatus === "failed" && (
+                                  <span className="text-amber-600">· extraction failed</span>
+                                )}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <a href={doc.url} target="_blank" rel="noopener noreferrer">
+                                <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg">
+                                  <ExternalLink className="w-3.5 h-3.5" />
+                                </Button>
+                              </a>
+                              {confirmDeleteId === doc.id ? (
+                                <div className="flex items-center gap-1">
+                                  <Button size="sm" variant="destructive"
+                                    className="h-7 px-2 text-xs font-bold rounded-lg"
+                                    onClick={() => handleDeleteDoc(doc.id)}>
+                                    Remove
+                                  </Button>
+                                  <Button size="sm" variant="ghost"
+                                    className="h-7 px-2 text-xs rounded-lg"
+                                    onClick={() => setConfirmDeleteId(null)}>
+                                    Keep
+                                  </Button>
+                                </div>
+                              ) : (
+                                <Button variant="ghost" size="sm"
+                                  className="h-8 w-8 p-0 rounded-lg text-muted-foreground hover:text-destructive"
+                                  onClick={() => setConfirmDeleteId(doc.id)}>
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </Button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     )}
-                    <div className="space-y-1.5">
-                      <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Completion Notes</Label>
-                      <Textarea rows={3} value={actualsForm.completionNotes}
-                        onChange={e => setActualsForm(f => ({ ...f, completionNotes: e.target.value }))}
-                        className="field-input resize-none font-medium" />
+
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <Select value={newDocType} onValueChange={setNewDocType}>
+                        <SelectTrigger className="h-9 w-[200px] text-sm font-semibold rounded-xl border-border/60">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
+                            <SelectItem key={value} value={value} className="font-semibold">{label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <label className={cn(
+                        "flex items-center gap-1.5 h-9 px-4 rounded-xl border border-border/60 bg-background text-sm font-semibold cursor-pointer hover:bg-secondary/60 transition-colors",
+                        docUploading && "opacity-50 pointer-events-none"
+                      )}>
+                        <Upload className="w-3.5 h-3.5" />
+                        {docUploading ? "Uploading & extracting…" : "Add document"}
+                        <input
+                          type="file" className="hidden" disabled={docUploading}
+                          accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
+                          onChange={handleUploadDoc}
+                        />
+                      </label>
                     </div>
-                    <div className="flex gap-3 pt-1 border-t border-border/40">
-                      <Button onClick={handleSaveActuals} disabled={actualsSaving}
-                        className="font-bold h-10 rounded-xl px-5">
-                        <Check className="w-4 h-4 mr-1.5" />{actualsSaving ? "Saving…" : "Save Changes"}
+                  </div>
+
+                  {/* ── Extracted Intelligence ────────────────────────────── */}
+                  <div className="pt-4 border-t border-border/40">
+                    <IntelligenceSection
+                      jobId={id}
+                      prodDocs={prodDocs}
+                      intelligence={intelligence}
+                      setIntelligence={setIntelligence}
+                      loading={intelLoading}
+                    />
+                  </div>
+
+                </CardContent>
+              </Card>
+            )}
+
+            {/* ── Job Evidence & Finance Allocations (always visible) ──────── */}
+            <Card className="shadow-sm border-border/60 rounded-2xl">
+              <div className="px-5 py-4 border-b border-border/60">
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <ClipboardList className="w-4 h-4 text-muted-foreground" /> Cost Evidence
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Capture individual labour, material, and direct cost rows — or link finance records.
+                  Evidence is optional and can be added at any stage, before or after completion.
+                  Never visible on customer or public pages.
+                </p>
+              </div>
+              <CardContent className="p-5 space-y-6">
+                <JobEvidenceSection
+                  jobId={id}
+                  summary={evidenceSummary as any ?? null}
+                />
+                <div className="pt-4 border-t border-border/40">
+                  <JobFinanceAllocations jobId={id} />
+                </div>
+              </CardContent>
+            </Card>
+
+            {/* ── Materials Library (always visible — private, not on customer pages) ── */}
+            <Card className="shadow-sm border-border/60 rounded-2xl">
+              <div className="px-5 py-4 border-b border-border/60">
+                <h2 className="text-base font-bold flex items-center gap-2">
+                  <Package className="w-4 h-4 text-muted-foreground" /> Materials Library
+                </h2>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Private company catalogue — search, create, and track price history. Never visible to customers.
+                </p>
+              </div>
+              <CardContent className="p-5">
+                <MaterialsLibrary />
+              </CardContent>
+            </Card>
+          {!isCompleted && (
+            <p className="text-sm text-muted-foreground">Job actuals, production documents and extracted intelligence appear here once the job is completed.</p>
+          )}
+        </TabsContent>
+
+        <TabsContent value="schedule" className="mt-6 max-w-xl">
+            {/* Scheduling card */}
+            <Card className="shadow-sm border-border/60 rounded-2xl">
+              <div className="px-6 py-5 border-b border-border/60 flex items-center justify-between">
+                <h2 className="text-lg font-bold flex items-center gap-2">
+                  <CalendarDays className="w-5 h-5 text-muted-foreground" /> Schedule
+                </h2>
+                {!editingSchedule && (
+                  <Button variant="ghost" size="sm" onClick={handleOpenSchedule} className="rounded-lg">
+                    <Pencil className="w-4 h-4 mr-1" /> Edit
+                  </Button>
+                )}
+              </div>
+              <CardContent className="p-6 space-y-4">
+                {editingSchedule ? (
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Site Survey</Label>
+                      <Input type="date" value={surveyDate} onChange={e => setSurveyDate(e.target.value)} className="field-input h-10 font-medium" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Install Start</Label>
+                      <Input type="date" value={installStartDate} onChange={e => setInstallStartDate(e.target.value)} className="field-input h-10 font-medium" />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Install End</Label>
+                      <Input type="date" value={installEndDate} onChange={e => setInstallEndDate(e.target.value)} className="field-input h-10 font-medium" />
+                    </div>
+                    <div className="flex gap-2 pt-1">
+                      <Button size="sm" onClick={handleSaveSchedule} disabled={scheduleJobMutation.isPending} className="rounded-xl font-bold">
+                        <Check className="w-4 h-4 mr-1" /> Save
                       </Button>
-                      <Button variant="outline" onClick={() => setEditingActuals(false)} className="font-bold h-10 rounded-xl">
+                      <Button size="sm" variant="outline" onClick={() => setEditingSchedule(false)} className="rounded-xl font-bold">
                         <X className="w-4 h-4 mr-1" /> Cancel
                       </Button>
                     </div>
                   </div>
                 ) : (
-                  <>
-                    {/* ── Read-only actuals display ─────────────────────── */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-                      <ActualBox label="Quoted" value={formatCurrency(job.totalWithVat)} />
-                      {finalCharged != null && <ActualBox label="Final Charged" value={formatCurrency(finalCharged)} highlight />}
-                      {quoteVariance != null && (
-                        <ActualBox
-                          label="Quote Variance"
-                          value={`${quoteVariance >= 0 ? "+" : ""}${formatCurrency(quoteVariance)}${quoteVariancePct != null ? ` (${quoteVariancePct >= 0 ? "+" : ""}${quoteVariancePct.toFixed(1)}%)` : ""}`}
-                          trend={quoteVariance >= 0 ? "up" : "down"}
-                        />
-                      )}
-                      {jx.actualLabourHours != null && (
-                        <ActualBox label="Labour Hours" value={`${jx.actualLabourHours}h`} />
-                      )}
-                      {jx.actualLabourCost != null && (
-                        <ActualBox
-                          label="Labour Cost"
-                          value={formatCurrency(jx.actualLabourCost)}
-                          sub={labourVariance != null ? `${labourVariance >= 0 ? "+" : ""}${formatCurrency(labourVariance)} vs quoted` : undefined}
-                          trend={labourVariance != null ? (labourVariance <= 0 ? "up" : "down") : undefined}
-                        />
-                      )}
-                      {jx.actualMaterialsCost != null && (
-                        <ActualBox
-                          label="Materials Cost"
-                          value={formatCurrency(jx.actualMaterialsCost)}
-                          sub={materialVariance != null ? `${materialVariance >= 0 ? "+" : ""}${formatCurrency(materialVariance)} vs quoted` : undefined}
-                          trend={materialVariance != null ? (materialVariance <= 0 ? "up" : "down") : undefined}
-                        />
-                      )}
-                      {grossProfit != null && <ActualBox label="Gross Profit" value={formatCurrency(grossProfit)} highlight />}
-                      {grossMarginPct != null && <ActualBox label="Gross Margin" value={`${grossMarginPct.toFixed(1)}%`} highlight />}
-                    </div>
-                    {jx.variationAmount != null && (
-                      <div className="bg-secondary/40 rounded-xl border border-border/40 p-4">
-                        <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Variation</p>
-                        <p className="text-sm font-bold">
-                          {Number(jx.variationAmount) >= 0 ? "+" : ""}{formatCurrency(Number(jx.variationAmount))}
-                          {jx.variationNote && <span className="font-normal text-muted-foreground ml-2">— {jx.variationNote}</span>}
-                        </p>
-                      </div>
+                  <div className="space-y-3">
+                    <DateRow icon={Clock} label="Site Survey" value={job.siteSurveyDate} />
+                    <DateRow icon={Calendar} label="Install Start" value={job.installationStartDate} />
+                    <DateRow icon={Calendar} label="Install End" value={job.installationEndDate} />
+                    {!job.siteSurveyDate && !job.installationStartDate && !job.installationEndDate && (
+                      <p className="text-sm text-muted-foreground font-medium italic">No dates scheduled yet.</p>
                     )}
-                    {jx.completionNotes && (
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-1">Completion Notes</p>
-                        <p className="text-sm font-medium text-muted-foreground whitespace-pre-line">{jx.completionNotes}</p>
-                      </div>
-                    )}
-                    {completionPhotos.length > 0 && (
-                      <div>
-                        <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground mb-3 flex items-center gap-1.5">
-                          <Camera className="w-3.5 h-3.5" /> Finished Photos
-                        </p>
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                          {completionPhotos.map((url, i) => (
-                            <a key={i} href={url} target="_blank" rel="noopener noreferrer"
-                              className="group relative aspect-square rounded-xl overflow-hidden border border-border/60 bg-secondary/40 hover:border-primary/30 transition-all">
-                              <img src={url} alt={`Finished photo ${i + 1}`} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                              <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-                                <ExternalLink className="w-5 h-5 text-white drop-shadow" />
-                              </div>
-                            </a>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                    {!completingJob && (
-                      <label className={cn(
-                        "flex items-center gap-2 text-sm font-semibold text-muted-foreground cursor-pointer hover:text-primary transition-colors",
-                        photoUploading && "opacity-50 pointer-events-none"
-                      )}>
-                        <Camera className="w-4 h-4" />
-                        {photoUploading ? "Uploading…" : "Add finished photo"}
-                        <input type="file" accept="image/*" className="hidden" disabled={photoUploading} onChange={handleUploadCompletionPhoto} />
-                      </label>
-                    )}
-                  </>
-                )}
-
-                {/* ── Production Documents ──────────────────────────────── */}
-                <div className="pt-4 border-t border-border/40 space-y-4">
-                  <p className="text-xs font-bold uppercase tracking-widest text-muted-foreground flex items-center gap-1.5">
-                    <FileTextIcon className="w-3.5 h-3.5" /> Production Documents
-                    <span className="font-normal normal-case text-muted-foreground/60 ml-1">— cutting lists, drawings, invoices, BOMs</span>
-                  </p>
-
-                  {prodDocs.length > 0 && (
-                    <div className="space-y-2">
-                      {prodDocs.map((doc: any) => (
-                        <div key={doc.id} className="flex items-center gap-3 p-3 rounded-xl border border-border/40 bg-secondary/30">
-                          {doc.mimeType?.startsWith("image/") ? (
-                            <div className="w-9 h-9 rounded-lg overflow-hidden border border-border/40 shrink-0 bg-secondary">
-                              <img src={doc.url} alt="" className="w-full h-full object-cover" />
-                            </div>
-                          ) : doc.mimeType?.includes("spreadsheet") || doc.mimeType === "text/csv" || doc.mimeType?.includes("ms-excel") ? (
-                            <div className="w-9 h-9 rounded-lg bg-green-500/10 border border-green-500/20 flex items-center justify-center shrink-0">
-                              <FileSpreadsheet className="w-4 h-4 text-green-600" />
-                            </div>
-                          ) : (
-                            <div className="w-9 h-9 rounded-lg bg-primary/8 border border-primary/15 flex items-center justify-center shrink-0">
-                              <FileTextIcon className="w-4 h-4 text-primary" />
-                            </div>
-                          )}
-                          <div className="flex-1 min-w-0">
-                            <a href={doc.url} target="_blank" rel="noopener noreferrer"
-                              className="text-sm font-semibold truncate block hover:text-primary transition-colors">
-                              {doc.originalName}
-                            </a>
-                            <p className="text-xs text-muted-foreground font-medium flex items-center gap-2">
-                              {DOC_TYPE_LABELS[doc.docType as keyof typeof DOC_TYPE_LABELS] ?? doc.docType}
-                              {doc.fileSizeBytes && <span className="opacity-60">· {formatFileSize(doc.fileSizeBytes)}</span>}
-                              {doc.extractionStatus === "completed" && (
-                                <span className="text-green-600 dark:text-green-400">· ✓ extracted</span>
-                              )}
-                              {doc.extractionStatus === "failed" && (
-                                <span className="text-amber-600">· extraction failed</span>
-                              )}
-                            </p>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <a href={doc.url} target="_blank" rel="noopener noreferrer">
-                              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 rounded-lg">
-                                <ExternalLink className="w-3.5 h-3.5" />
-                              </Button>
-                            </a>
-                            {confirmDeleteId === doc.id ? (
-                              <div className="flex items-center gap-1">
-                                <Button size="sm" variant="destructive"
-                                  className="h-7 px-2 text-xs font-bold rounded-lg"
-                                  onClick={() => handleDeleteDoc(doc.id)}>
-                                  Remove
-                                </Button>
-                                <Button size="sm" variant="ghost"
-                                  className="h-7 px-2 text-xs rounded-lg"
-                                  onClick={() => setConfirmDeleteId(null)}>
-                                  Keep
-                                </Button>
-                              </div>
-                            ) : (
-                              <Button variant="ghost" size="sm"
-                                className="h-8 w-8 p-0 rounded-lg text-muted-foreground hover:text-destructive"
-                                onClick={() => setConfirmDeleteId(doc.id)}>
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <Select value={newDocType} onValueChange={setNewDocType}>
-                      <SelectTrigger className="h-9 w-[200px] text-sm font-semibold rounded-xl border-border/60">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(DOC_TYPE_LABELS).map(([value, label]) => (
-                          <SelectItem key={value} value={value} className="font-semibold">{label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <label className={cn(
-                      "flex items-center gap-1.5 h-9 px-4 rounded-xl border border-border/60 bg-background text-sm font-semibold cursor-pointer hover:bg-secondary/60 transition-colors",
-                      docUploading && "opacity-50 pointer-events-none"
-                    )}>
-                      <Upload className="w-3.5 h-3.5" />
-                      {docUploading ? "Uploading & extracting…" : "Add document"}
-                      <input
-                        type="file" className="hidden" disabled={docUploading}
-                        accept="image/*,application/pdf,.xlsx,.xls,.csv,.docx,.doc"
-                        onChange={handleUploadDoc}
-                      />
-                    </label>
                   </div>
-                </div>
-
-                {/* ── Extracted Intelligence ────────────────────────────── */}
-                <div className="pt-4 border-t border-border/40">
-                  <IntelligenceSection
-                    jobId={id}
-                    prodDocs={prodDocs}
-                    intelligence={intelligence}
-                    setIntelligence={setIntelligence}
-                    loading={intelLoading}
-                  />
-                </div>
-
-              </CardContent>
-            </Card>
-          )}
-
-          {/* ── Job Evidence & Finance Allocations (always visible) ──────── */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-5 py-4 border-b border-border/60">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <ClipboardList className="w-4 h-4 text-muted-foreground" /> Cost Evidence
-              </h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Capture individual labour, material, and direct cost rows — or link finance records.
-                Evidence is optional and can be added at any stage, before or after completion.
-                Never visible on customer or public pages.
-              </p>
-            </div>
-            <CardContent className="p-5 space-y-6">
-              <JobEvidenceSection
-                jobId={id}
-                summary={evidenceSummary as any ?? null}
-              />
-              <div className="pt-4 border-t border-border/40">
-                <JobFinanceAllocations jobId={id} />
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* ── Materials Library (always visible — private, not on customer pages) ── */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-5 py-4 border-b border-border/60">
-              <h2 className="text-base font-bold flex items-center gap-2">
-                <Package className="w-4 h-4 text-muted-foreground" /> Materials Library
-              </h2>
-              <p className="text-xs text-muted-foreground mt-0.5">
-                Private company catalogue — search, create, and track price history. Never visible to customers.
-              </p>
-            </div>
-            <CardContent className="p-5">
-              <MaterialsLibrary />
-            </CardContent>
-          </Card>
-
-          {/* Photos from enquiry */}
-          {attachments && attachments.length > 0 && (
-            <Card className="shadow-sm border-border/60 rounded-2xl">
-              <div className="px-6 py-5 border-b border-border/60">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <ImageIcon className="w-5 h-5 text-muted-foreground" /> Site Photos
-                </h2>
-              </div>
-              <CardContent className="p-6">
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                  {attachments.map((att: any) => (
-                    <a key={att.id} href={att.url} target="_blank" rel="noopener noreferrer"
-                      className="group relative aspect-square rounded-xl overflow-hidden border border-border/60 bg-secondary/40 hover:border-primary/30 transition-all">
-                      {att.mimetype?.startsWith("image/") ? (
-                        <img src={att.url} alt={att.filename} className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" />
-                      ) : (
-                        <div className="flex flex-col items-center justify-center h-full gap-2">
-                          <FileText className="w-8 h-8 text-muted-foreground" />
-                          <span className="text-xs font-semibold text-muted-foreground truncate px-2 text-center">{att.filename}</span>
-                        </div>
-                      )}
-                      <div className="absolute inset-0 bg-black/0 group-hover:bg-black/20 transition-colors flex items-center justify-center opacity-0 group-hover:opacity-100">
-                        <ExternalLink className="w-5 h-5 text-white drop-shadow" />
-                      </div>
-                    </a>
-                  ))}
-                </div>
-              </CardContent>
-            </Card>
-          )}
-
-          {/* Job Activity Timeline */}
-          <Card className="shadow-sm border-border/60 rounded-2xl overflow-hidden">
-            <div className="px-6 py-5 border-b border-border/60 bg-card">
-              <h2 className="text-lg font-bold">Job Activity</h2>
-              <p className="text-xs text-muted-foreground mt-0.5">Calls, quotes, invoices, and status changes linked to this job.</p>
-            </div>
-            <div className="p-5">
-              <JobTimeline jobId={id} compact />
-            </div>
-          </Card>
-        </div>
-
-        {/* Right col — status & scheduling */}
-        <div className="space-y-6">
-
-          {/* Status card */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-6 py-5 border-b border-border/60">
-              <h2 className="text-lg font-bold">Job Status</h2>
-            </div>
-            <CardContent className="p-6 space-y-4 text-center">
-              <div className="flex justify-center">
-                <JobStatusBadge status={currentStatus} />
-              </div>
-              <Select value={currentStatus} onValueChange={setStatusVal} disabled={updateJob.isPending}>
-                <SelectTrigger className="bg-background border-border/60 font-bold h-12 shadow-sm rounded-xl">
-                  <SelectValue placeholder="Update Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  {JOB_STATUSES.map((s) => (
-                    <SelectItem key={s} value={s} className="font-semibold cursor-pointer">{s}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {statusVal && statusVal !== job.status && (
-                <Button onClick={handleSaveStatus} disabled={updateJob.isPending}
-                  className="w-full font-bold hover-elevate h-12 rounded-xl">
-                  <Check className="w-4 h-4 mr-2" /> Save Status
-                </Button>
-              )}
-              {!isCompleted && !completingJob && (
-                <Button onClick={() => setCompletingJob(true)} variant="outline"
-                  className="w-full font-bold h-12 rounded-xl border-green-500/40 text-green-700 dark:text-green-400 hover:bg-green-50 dark:hover:bg-green-950/30">
-                  <CheckCircle2 className="w-4 h-4 mr-2" /> Complete Job
-                </Button>
-              )}
-              {isCompleted && (
-                <div className="flex items-center justify-center gap-2 text-sm text-green-600 dark:text-green-400 font-bold">
-                  <CheckCircle2 className="w-4 h-4" /> Completed {jx.completedAt}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Final invoice — only available once the work is complete */}
-          {isCompleted && (
-            <Card className="shadow-sm border-border/60 rounded-2xl">
-              <div className="px-6 py-5 border-b border-border/60">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <FileText className="w-5 h-5 text-muted-foreground" /> Final Invoice
-                </h2>
-              </div>
-              <CardContent className="p-5 space-y-3">
-                {invoicesLoading ? (
-                  <Skeleton className="h-11 w-full rounded-xl" />
-                ) : finalPaymentAccepted ? (
-                  <div className="rounded-xl border border-green-200 bg-green-50 px-4 py-3 text-left">
-                    <div className="flex items-center gap-2 text-sm font-bold text-green-800">
-                      <CheckCircle2 className="w-4 h-4 shrink-0" />
-                      Final payment accepted
-                    </div>
-                    <p className="mt-1 text-xs font-medium text-green-700">
-                      {formatCurrency(Number(jobInvoice.totalWithVat))} received
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    {jobInvoice?.status === "sent" && (
-                      <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-left">
-                        <p className="text-sm font-bold text-violet-800">Invoice sent</p>
-                        <p className="mt-1 text-xs font-medium text-violet-700">Final payment is still outstanding.</p>
-                      </div>
-                    )}
-                    {!job.customerEmail && (
-                      <p className="text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2.5">
-                        Add the customer’s email to send the final invoice.
-                      </p>
-                    )}
-                    <Button
-                      onClick={() => handleSendFinalInvoice(jobInvoice)}
-                      disabled={!job.customerEmail || sendingFinalInvoice}
-                      className="w-full font-bold h-11 rounded-xl gap-2"
-                    >
-                      <Send className="w-4 h-4" />
-                      {sendingFinalInvoice
-                        ? "Sending…"
-                        : jobInvoice?.status === "sent"
-                          ? "Resend Invoice"
-                          : "Send Invoice"}
-                    </Button>
-                  </>
-                )}
-                {jobInvoice && (
-                  <Link href={`/invoices/${jobInvoice.id}`}>
-                    <Button variant="outline" className="w-full font-bold h-10 rounded-xl">
-                      View Invoice
-                    </Button>
-                  </Link>
                 )}
               </CardContent>
             </Card>
-          )}
-
-          {/* Financial snapshot */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-6 py-5 border-b border-border/60">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <PoundSterling className="w-5 h-5 text-muted-foreground" /> Financial
-              </h2>
-            </div>
-            <CardContent className="p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-muted-foreground">Total (inc VAT)</span>
-                <span className="text-base font-black">{formatCurrency(job.totalWithVat)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-muted-foreground">Materials</span>
-                <span className="text-sm font-bold">{formatCurrency(job.materialsAllowance)}</span>
-              </div>
-              <div className="flex items-center justify-between">
-                <span className="text-sm font-semibold text-muted-foreground">Labour</span>
-                <span className="text-sm font-bold">{formatCurrency(job.labourAllowance)}</span>
-              </div>
-              {isCompleted && finalCharged != null && (
-                <>
-                  <div className="border-t border-border/40 pt-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-muted-foreground">Final Charged</span>
-                      <span className="text-base font-black text-primary">{formatCurrency(finalCharged)}</span>
-                    </div>
-                    {quoteVariance != null && (
-                      <div className="flex items-center justify-between mt-1">
-                        <span className="text-xs font-semibold text-muted-foreground">Variance</span>
-                        <span className={cn(
-                          "text-xs font-bold",
-                          quoteVariance >= 0 ? "text-green-600 dark:text-green-400" : "text-red-500"
-                        )}>
-                          {quoteVariance >= 0 ? "+" : ""}{formatCurrency(quoteVariance)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-                </>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Scheduling card */}
-          <Card className="shadow-sm border-border/60 rounded-2xl">
-            <div className="px-6 py-5 border-b border-border/60 flex items-center justify-between">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <CalendarDays className="w-5 h-5 text-muted-foreground" /> Schedule
-              </h2>
-              {!editingSchedule && (
-                <Button variant="ghost" size="sm" onClick={handleOpenSchedule} className="rounded-lg">
-                  <Pencil className="w-4 h-4 mr-1" /> Edit
-                </Button>
-              )}
-            </div>
-            <CardContent className="p-6 space-y-4">
-              {editingSchedule ? (
-                <div className="space-y-3">
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Site Survey</Label>
-                    <Input type="date" value={surveyDate} onChange={e => setSurveyDate(e.target.value)} className="field-input h-10 font-medium" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Install Start</Label>
-                    <Input type="date" value={installStartDate} onChange={e => setInstallStartDate(e.target.value)} className="field-input h-10 font-medium" />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Install End</Label>
-                    <Input type="date" value={installEndDate} onChange={e => setInstallEndDate(e.target.value)} className="field-input h-10 font-medium" />
-                  </div>
-                  <div className="flex gap-2 pt-1">
-                    <Button size="sm" onClick={handleSaveSchedule} disabled={scheduleJobMutation.isPending} className="rounded-xl font-bold">
-                      <Check className="w-4 h-4 mr-1" /> Save
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => setEditingSchedule(false)} className="rounded-xl font-bold">
-                      <X className="w-4 h-4 mr-1" /> Cancel
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  <DateRow icon={Clock} label="Site Survey" value={job.siteSurveyDate} />
-                  <DateRow icon={Calendar} label="Install Start" value={job.installationStartDate} />
-                  <DateRow icon={Calendar} label="Install End" value={job.installationEndDate} />
-                  {!job.siteSurveyDate && !job.installationStartDate && !job.installationEndDate && (
-                    <p className="text-sm text-muted-foreground font-medium italic">No dates scheduled yet.</p>
-                  )}
-                </div>
-              )}
-            </CardContent>
-          </Card>
-
-          {/* Enquiry link */}
-          {enquiry && (
-            <Card className="shadow-sm border-border/60 rounded-2xl">
-              <div className="px-6 py-5 border-b border-border/60">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <User className="w-5 h-5 text-muted-foreground" /> Enquiry
-                </h2>
-              </div>
-              <CardContent className="p-6 space-y-3">
-                <p className="text-sm font-semibold">{enquiry.customerName}</p>
-                {enquiry.customerEmail && (
-                  <p className="text-sm text-muted-foreground font-medium flex items-center gap-2">
-                    <Mail className="w-4 h-4 shrink-0" /> {enquiry.customerEmail}
-                  </p>
-                )}
-                {enquiry.description && (
-                  <p className="text-sm text-muted-foreground font-medium line-clamp-3">{enquiry.description}</p>
-                )}
-                <Link href={`/enquiries/${enquiry.id}`}>
-                  <Button variant="outline" size="sm" className="w-full rounded-xl font-bold mt-2">
-                    View Enquiry
-                  </Button>
-                </Link>
-              </CardContent>
-            </Card>
-          )}
-        </div>
-      </div>
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

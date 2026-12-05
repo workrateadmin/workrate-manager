@@ -1565,6 +1565,8 @@ export const QuoteCreateDepositType = {
 } as const;
 
 export interface QuoteCreate {
+  /** @minimum 1 */
+  jobId?: number;
   /** @minLength 1 */
   customerName: string;
   customerEmail?: string;
@@ -1670,6 +1672,8 @@ export interface Invoice {
   /** @nullable */
   depositPercent?: number | null;
   /** @nullable */
+  depositFixed?: number | null;
+  /** @nullable */
   depositAmount?: number | null;
   /** @nullable */
   remainingBalance?: number | null;
@@ -1697,6 +1701,7 @@ export interface InvoiceCreate {
   notes?: string;
   depositType?: string;
   depositPercent?: number;
+  depositFixed?: number;
 }
 
 export interface InvoiceUpdate {
@@ -1717,6 +1722,7 @@ export interface InvoiceUpdate {
   status?: string;
   depositType?: string;
   depositPercent?: number;
+  depositFixed?: number;
 }
 
 export interface InvoiceMarkPaidBody {
@@ -1878,8 +1884,14 @@ export interface Job {
 }
 
 export interface JobCreate {
-  enquiryId: number;
+  /**
+     * @minimum 1
+     * @nullable
+     */
+  enquiryId?: number | null;
+  /** @minimum 1 */
   quoteId?: number;
+  /** @minLength 1 */
   customerName: string;
   customerEmail?: string;
   customerPhone?: string;

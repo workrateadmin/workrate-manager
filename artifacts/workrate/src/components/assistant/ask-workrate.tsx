@@ -19,7 +19,7 @@ import { ActionCard } from "./action-card";
 import { ModeSelector } from "./mode-selector";
 import { MODE_LABEL, MODE_PLACEHOLDER, type CaptureMode } from "./capture-modes";
 import { publicReply } from "./action-presentation";
-import { OPEN_ASSISTANT_EVENT } from "@/lib/assistant-events";
+import { OPEN_ASSISTANT_EVENT, type OpenAssistantDetail } from "@/lib/assistant-events";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
 type Op =
@@ -203,7 +203,11 @@ export function AskWorkRate() {
 
   useEffect(() => { if (!open) abortRecRef.current(); }, [open]);
   useEffect(() => {
-    const onOpen = () => setOpen(true);
+    const onOpen = (e: Event) => {
+      const mode = (e as CustomEvent<OpenAssistantDetail | undefined>).detail?.mode;
+      if (mode) setMode(mode);
+      setOpen(true);
+    };
     window.addEventListener(OPEN_ASSISTANT_EVENT, onOpen);
     return () => window.removeEventListener(OPEN_ASSISTANT_EVENT, onOpen);
   }, []);

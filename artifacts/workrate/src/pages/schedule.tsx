@@ -54,7 +54,7 @@ import {
   Save,
   X,
 } from "lucide-react";
-import { JOB_STATUSES, JobStatusBadge } from "./jobs";
+import { JOB_STATUSES, JobStatusBadge } from "@/components/job-status";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 

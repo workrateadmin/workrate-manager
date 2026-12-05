@@ -36,9 +36,9 @@ try {
                    constructor() {}
                  }`
               : args.path === "email"
-                ? 'export const sendProposalEmail = async () => { throw new Error("Email provider forbidden in this test"); };'
+                ? 'export const sendProposalEmail = async () => { throw new Error("Email provider forbidden in this test"); }; export const sendInvoiceEmail = sendProposalEmail;'
                 : args.path === "pdf"
-                  ? 'export const renderQuotePdf = () => { throw new Error("PDF provider forbidden in this test"); };'
+                  ? 'export const renderQuotePdf = () => { throw new Error("PDF provider forbidden in this test"); }; export const renderInvoicePdf = renderQuotePdf;'
                   : 'export const tenantEntitlements = async owner => ({access: owner === "unpaid" ? "none" : "legacy"});',
           resolveDir: dir,
         }));
