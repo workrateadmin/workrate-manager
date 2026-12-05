@@ -53,6 +53,8 @@ describe("explicit linked-record navigation", () => {
   });
   it("payment completion requires actual evidence and all invoices paid", () => {
     expect(paymentState([])).toBe("Not recorded");
+    expect(paymentState([], [{ id: 1, enquiryId: null, depositPaidAmount: 200 }])).toBe("Part paid");
+    expect(paymentState([], [{ id: 1, enquiryId: null, proposalStatus: "deposit_paid" }])).toBe("Not recorded");
     expect(paymentState([{ id: 1, status: "sent" }])).toBe("Not recorded");
     expect(paymentState([{ id: 1, depositPaidAmount: 25 }])).toBe("Part paid");
     expect(paymentState([{ id: 1, status: "paid" }, { id: 2, status: "sent" }])).toBe("Part paid");

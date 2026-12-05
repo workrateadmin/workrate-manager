@@ -3,18 +3,22 @@ import {
   useListQuotes, getListQuotesQueryKey, useListJobs, getListJobsQueryKey,
   useListInvoices, getListInvoicesQueryKey,
 } from "@workspace/api-client-react";
-import { linkedRecords, paymentState, type RecordRef } from "@/lib/linked-records";
+import { linkedRecords, paymentState, type RecordRef, type LinkedQuote } from "@/lib/linked-records";
 import { quoteEditorHref } from "@/lib/quote-flow";
 import { cn } from "@/lib/utils";
 
 /** Compact local navigation; unavailable collections are never shown as absent facts. */
-export function LinkedRecordHeader({ current, customer, project, enquiryId }: {
-  current: RecordRef; customer?: string; project?: string; enquiryId?: number;
+export function LinkedRecordHeader({ current, customer, project, enquiryId, sourceQuote }: {
+  current: RecordRef; customer?: string; project?: string; enquiryId?: number; sourceQuote?: LinkedQuote;
 }) {
   const quotes = useListQuotes({ query: { queryKey: getListQuotesQueryKey() } });
   const jobs = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
   const invoices = useListInvoices({ query: { queryKey: getListInvoicesQueryKey() } });
-  const graph = linkedRecords(current, enquiryId, quotes.data ?? [], jobs.data ?? [], invoices.data ?? []);
+  const knownQuotes = sourceQuote
+    ? [...(quotes.data ?? []).filter(q => q.id !== sourceQuote.id), sourceQuote]
+    : quotes.data ?? [];
+  const graph = linkedRecords(current, enquiryId, knownQuotes, jobs.data ?? [], invoices.data ?? []);
+  const payment = paymentState(graph.invoices, graph.quotes);
   const queries = [quotes, jobs, invoices];
   const unavailable = queries.some(q => q.isError);
   const pending = queries.some(q => q.isLoading);
@@ -32,7 +36,7 @@ export function LinkedRecordHeader({ current, customer, project, enquiryId }: {
     { label: "Quote", exists: !!graph.quotes.length, done: graph.quotes.length > 0 && graph.quotes.every(q => q.status === "accepted" || ["accepted", "deposit_paid", "deposit_awaiting_payment"].includes(q.proposalStatus ?? "")) },
     { label: "Job", exists: !!graph.jobs.length, done: graph.jobs.length > 0 && graph.jobs.every(j => j.status === "Completed") },
     { label: "Invoice", exists: !!graph.invoices.length, done: graph.invoices.length > 0 && graph.invoices.every(i => i.status === "sent" || i.status === "paid") },
-    { label: "Payment", exists: paymentState(graph.invoices) === "Part paid", done: paymentState(graph.invoices) === "Paid" },
+    { label: "Payment", exists: payment === "Part paid", done: payment === "Paid" },
   ];
   return (
     <section className="min-w-0 rounded-xl border bg-card p-4 space-y-3 no-print" aria-label="Linked work records">
@@ -47,7 +51,7 @@ export function LinkedRecordHeader({ current, customer, project, enquiryId }: {
       </div> : <ol className="flex flex-wrap items-center gap-x-2 gap-y-2 text-xs" aria-label="Work lifecycle">
         {stages.map((s, index) => <li key={s.label} aria-current={s.label.toLowerCase() === current.kind ? "step" : undefined} className={cn("flex items-center gap-2", !s.exists && !s.done && "text-muted-foreground")}>
           {index > 0 && <span aria-hidden="true">→</span>}
-          <span>{s.label} <span aria-hidden="true">{s.done ? "✓" : s.exists ? "●" : "○"}</span>
+          <span>{s.label}{s.label === "Payment" && payment === "Part paid" ? " (part paid)" : ""} <span aria-hidden="true">{s.done ? "✓" : s.exists ? "●" : "○"}</span>
             <span className="sr-only">: {s.done ? "complete" : s.exists ? "in progress" : "not recorded"}</span>
           </span>
         </li>)}

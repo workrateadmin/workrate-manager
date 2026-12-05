@@ -446,7 +446,13 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
       )}
       {step.kind === "view-job" && (
         <div className="flex flex-col sm:flex-row gap-2">
-          <Button asChild className="h-12 rounded-xl font-bold flex-1">
+          {quoteStateFrom(quoteQ) === "none" && (
+            <Button onClick={() => generateDraftQuote.mutate({ id })} disabled={generateDraftQuote.isPending}
+              className="h-12 rounded-xl font-bold flex-1" data-testid="button-create-quote">
+              <Plus className="w-4 h-4 mr-2" />{generateDraftQuote.isPending ? "Drafting quote…" : "Create Quote"}
+            </Button>
+          )}
+          <Button asChild variant={quote ? "default" : "outline"} className="h-12 rounded-xl font-bold flex-1">
             <Link href={`/jobs/${step.jobId}`} data-testid="link-enquiry-job"><Briefcase className="w-4 h-4 mr-2" /> View Job</Link>
           </Button>
           {quote && (
@@ -578,6 +584,7 @@ export function EnquiryDetailPanel({ id, showBack = false }: { id: number; showB
         customer={enquiry.customerName}
         project={enquiry.projectType ?? undefined}
         enquiryId={id}
+        sourceQuote={quote}
       />
 
       {nextStepCard}

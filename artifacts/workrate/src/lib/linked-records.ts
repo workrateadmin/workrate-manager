@@ -3,6 +3,7 @@ export interface RecordRef { kind: RecordKind; id: number }
 export interface LinkedQuote {
   id: number; enquiryId: number | null; jobId?: number | null;
   status?: string | null; proposalStatus?: string | null;
+  depositPaidAmount?: number | null; depositPaidAt?: string | null;
 }
 export interface LinkedJob { id: number; enquiryId?: number | null; quoteId?: number | null; status?: string }
 export interface LinkedInvoice {
@@ -42,9 +43,10 @@ export function linkedRecords(current: RecordRef, enquiryId: number | undefined,
   return { enquiryId: sourceEnquiry, quotes: linkedQuotes, jobs: linkedJobs, invoices: linkedInvoices };
 }
 
-export function paymentState(invoices: LinkedInvoice[]) {
-  if (!invoices.length) return "Not recorded";
+export function paymentState(invoices: LinkedInvoice[], quotes: LinkedQuote[] = []) {
+  const quoteDeposit = quotes.some(q => Number(q.depositPaidAmount) > 0 || !!q.depositPaidAt);
+  if (!invoices.length) return quoteDeposit ? "Part paid" : "Not recorded";
   if (invoices.every(i => i.status === "paid" || !!i.paidAt)) return "Paid";
-  if (invoices.some(i => i.status === "paid" || !!i.paidAt || Number(i.depositPaidAmount) > 0)) return "Part paid";
+  if (quoteDeposit || invoices.some(i => i.status === "paid" || !!i.paidAt || Number(i.depositPaidAmount) > 0)) return "Part paid";
   return "Not recorded";
 }
