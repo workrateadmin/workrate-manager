@@ -793,11 +793,11 @@ export function JobDetailContent({ jobId, embedded = false }: { jobId: number; e
                   {enquiry.description && (
                     <p className="text-sm text-muted-foreground font-medium line-clamp-3">{enquiry.description}</p>
                   )}
-                  <Link href={`/enquiries/${enquiry.id}`}>
-                    <Button variant="outline" size="sm" className="w-full rounded-xl font-bold mt-2">
+                  <Button asChild variant="outline" size="sm" className="w-full min-h-11 rounded-xl font-bold mt-2">
+                    <Link href={`/enquiries/${enquiry.id}`}>
                       View Enquiry
-                    </Button>
-                  </Link>
+                    </Link>
+                  </Button>
                 </CardContent>
               </Card>
             )}
