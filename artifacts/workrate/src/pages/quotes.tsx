@@ -3,7 +3,8 @@
  */
 import { useListQuotes, getListQuotesQueryKey } from "@workspace/api-client-react";
 import type { QuoteListItem } from "@workspace/api-client-react";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
+import { awaitingResponse } from "@/lib/attention-filters";
 import { useState } from "react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -35,6 +36,7 @@ const PROPOSAL_LABEL: Record<string, string> = {
 
 const FILTERS = [
   { value: "all", label: "All" },
+  { value: "awaiting", label: "Awaiting response" },
   { value: "active", label: "In Progress" },
   { value: "sent", label: "Quote Sent" },
   { value: "won", label: "Won" },
@@ -57,6 +59,7 @@ function statusVariant(quote: QuoteListItem): "default" | "secondary" | "destruc
 }
 
 function matchesFilter(quote: QuoteListItem, filter: string) {
+  if (filter === "awaiting") return awaitingResponse(quote);
   const status = quoteStatus(quote);
   if (filter === "all") return true;
   if (filter === "active") return ["Reviewing", "Survey Required", "Draft"].includes(status);
@@ -68,8 +71,14 @@ function matchesFilter(quote: QuoteListItem, filter: string) {
 
 export default function QuotesPage() {
   const [search, setSearch] = useState("");
-  const [filter, setFilter] = useState("all");
-  const { data: quotes = [], isLoading } = useListQuotes({
+  const searchParams = useSearch();
+  const filter = new URLSearchParams(searchParams).get("filter") ?? "all";
+  const setFilter = (value: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("filter", value);
+    window.history.pushState(null, "", `${window.location.pathname}?${params}`);
+  };
+  const { data: quotes = [], isLoading, isError, refetch } = useListQuotes({
     query: { queryKey: getListQuotesQueryKey() },
   });
 
@@ -124,7 +133,7 @@ export default function QuotesPage() {
         ].map(({ label, count }) => (
           <Card key={label}>
             <CardContent className="p-4">
-              <p className="text-2xl font-black">{isLoading ? "—" : count}</p>
+              <p className="text-2xl font-black">{isLoading || isError ? "—" : count}</p>
               <p className="text-xs text-muted-foreground font-semibold mt-0.5">{label}</p>
             </CardContent>
           </Card>
@@ -159,7 +168,7 @@ export default function QuotesPage() {
         </div>
       </div>
 
-      {isLoading ? (
+      {isError ? <div role="alert" className="p-6 rounded-xl border">Quotes could not be loaded. <Button variant="outline" onClick={() => refetch()}>Retry</Button></div> : isLoading ? (
         <div className="space-y-3">
           {[...Array(5)].map((_, index) => (
             <Skeleton key={index} className="h-24 w-full" />
@@ -196,7 +205,7 @@ export default function QuotesPage() {
 
 function QuoteRow({ quote }: { quote: QuoteListItem }) {
   const isManual = quote.enquiryId == null;
-  const href = isManual ? `/quotes/manual/${quote.id}` : `/enquiries/${quote.enquiryId}`;
+  const href = isManual ? `/quotes/manual/${quote.id}` : `/quotes/${quote.enquiryId}`;
 
   return (
     <Card className="transition-all hover:shadow-md">

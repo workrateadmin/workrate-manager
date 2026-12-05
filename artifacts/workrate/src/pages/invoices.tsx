@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoiceFormFromJob, parseIdParam } from "@/lib/quote-flow";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { matchesInvoiceAttention } from "@/lib/attention-filters";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   useListInvoices, useCreateInvoice, useListJobs,
@@ -68,7 +69,13 @@ export default function InvoicesPage() {
       window.history.replaceState(null, "", window.location.pathname + (qs ? `?${qs}` : ""));
     }
   }, []);
-  const [statusFilter, setStatusFilter] = useState<string>("all");
+  const searchParams = useSearch();
+  const statusFilter = new URLSearchParams(searchParams).get("filter") ?? "all";
+  const setStatusFilter = (value: string) => {
+    const params = new URLSearchParams(searchParams);
+    params.set("filter", value);
+    window.history.pushState(null, "", `${window.location.pathname}?${params}`);
+  };
 
   // Form state for the create dialog
   const [form, setForm] = useState({
@@ -80,7 +87,7 @@ export default function InvoicesPage() {
     jobId: "",
   });
 
-  const { data: invoices, isLoading } = useListInvoices({
+  const { data: invoices, isLoading, isError, refetch } = useListInvoices({
     query: { queryKey: getListInvoicesQueryKey() },
   });
 
@@ -107,9 +114,7 @@ export default function InvoicesPage() {
     },
   });
 
-  const filtered = (invoices ?? []).filter((inv: any) =>
-    statusFilter === "all" || inv.status === statusFilter,
-  );
+  const filtered = (invoices ?? []).filter(inv => matchesInvoiceAttention(inv, statusFilter));
 
   function handleCreate() {
     if (!form.customerDetails.trim()) {
@@ -133,6 +138,8 @@ export default function InvoicesPage() {
     draft: (invoices ?? []).filter((i: any) => i.status === "draft").length,
     sent: (invoices ?? []).filter((i: any) => i.status === "sent").length,
     paid: (invoices ?? []).filter((i: any) => i.status === "paid").length,
+    overdue: (invoices ?? []).filter(i => matchesInvoiceAttention(i, "overdue")).length,
+    outstanding: (invoices ?? []).filter(i => matchesInvoiceAttention(i, "outstanding")).length,
   };
 
   return (
@@ -154,8 +161,8 @@ export default function InvoicesPage() {
       </div>
 
       {/* Status filter tabs */}
-      <div className="flex gap-1 bg-secondary/50 rounded-xl p-1 w-fit">
-        {(["all", "draft", "sent", "paid"] as const).map((s) => (
+      <div className="flex flex-wrap gap-1 bg-secondary/50 rounded-xl p-1 w-fit max-w-full">
+        {(["all", "draft", "sent", "paid", "overdue", "outstanding"] as const).map((s) => (
           <button
             key={s}
             onClick={() => setStatusFilter(s)}
@@ -168,7 +175,7 @@ export default function InvoicesPage() {
           >
             {s === "all" ? "All" : s.charAt(0).toUpperCase() + s.slice(1)}
             <span className="ml-1.5 text-xs font-semibold text-muted-foreground/70">
-              {counts[s]}
+              {isLoading || isError ? "—" : counts[s]}
             </span>
           </button>
         ))}
@@ -176,7 +183,7 @@ export default function InvoicesPage() {
 
       {/* Invoice list */}
       <Card className="shadow-sm border-border/60 rounded-2xl bg-card">
-        {isLoading ? (
+        {isError ? <div className="p-6 text-sm" role="alert">Invoices could not be loaded. <Button variant="outline" onClick={() => refetch()}>Retry</Button></div> : isLoading ? (
           <div className="p-6 space-y-4">
             {[1, 2, 3].map((i) => <Skeleton key={i} className="h-16 w-full rounded-xl" />)}
           </div>

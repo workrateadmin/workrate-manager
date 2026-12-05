@@ -21,7 +21,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { formatCurrency, formatDate, cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { FIRST_ENQUIRY_SEEN_KEY } from "@/components/setup-banner";
-import { SummaryCard, parseSummary } from "@/components/summary-card";
+import { awaitingResponse } from "@/lib/attention-filters";
 import { openAssistant } from "@/lib/assistant-events";
 import {
   pipelineSummary, activeJobs, invoicedThisMonth, paymentsDue, greetingFor,
@@ -75,9 +75,10 @@ export default function Dashboard() {
   const quotesQ = useListQuotes({ query: { queryKey: getListQuotesQueryKey(), refetchInterval: REFRESH } });
   const invoicesQ = useListInvoices({ query: { queryKey: getListInvoicesQueryKey(), refetchInterval: REFRESH } });
   const jobsQ = useListJobs({ query: { queryKey: getListJobsQueryKey(), refetchInterval: REFRESH } });
-  const { data: enquiries } = useListEnquiries(undefined, {
+  const enquiriesQ = useListEnquiries(undefined, {
     query: { queryKey: getListEnquiriesQueryKey(), refetchInterval: 30_000 },
   });
+  const enquiries = enquiriesQ.data;
 
   // One-time "widget is live" toast when the very first enquiry arrives.
   useEffect(() => {
@@ -115,7 +116,7 @@ export default function Dashboard() {
 
   const now = new Date();
   const firstName = user?.firstName || user?.fullName?.split(" ")[0] || "";
-  const queries = [dash, quotesQ, invoicesQ, jobsQ];
+  const queries = [dash, quotesQ, invoicesQ, jobsQ, enquiriesQ];
   const isLoading = queries.some((q) => q.isLoading);
   const isError = queries.some((q) => q.isError);
 
@@ -154,6 +155,17 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2 flex flex-col gap-6">
             <PipelineHero summary={metrics.pipeline} />
+            <section className="rounded-xl border bg-card p-5" aria-label="Needs your attention">
+              <h2 className="text-base font-bold mb-2">Needs your attention</h2>
+              <ul className="divide-y">
+                {[
+                  { text: `${quotes!.filter(awaitingResponse).length} Quotes awaiting response`, href: "/quotes?filter=awaiting" },
+                  { text: `${metrics.due.overdue} Invoices overdue`, href: "/invoices?filter=overdue" },
+                  { text: `${enquiries!.filter(e => e.status === "new_enquiry").length} New enquiries`, href: "/enquiries?filter=new_enquiry" },
+                  { text: `${formatCurrency(metrics.due.total)} awaiting payment`, href: "/invoices?filter=outstanding" },
+                ].map(row => <li key={row.href}><Link href={row.href} className="flex min-h-11 items-center justify-between gap-2 py-2 text-sm font-semibold hover:text-primary">{row.text}<ChevronRight className="size-4 shrink-0" /></Link></li>)}
+              </ul>
+            </section>
 
             <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <MetricTile icon={Quote} label="Open quotes" value={formatCurrency(metrics.pipeline.total)} sub={`${metrics.pipeline.count} active`} href="/quotes" testId="metric-quotes" />
@@ -184,7 +196,6 @@ export default function Dashboard() {
       {!isLoading && !isError && dash.data && (
         <div className="space-y-6 mt-6">
           <TodaysCallsWidget />
-          <AiSummariesSection recentEnquiries={dash.data.recentEnquiries} />
         </div>
       )}
     </div>
@@ -391,46 +402,6 @@ function RecentEnquiries({ items }: { items: { id: number; customerName: string;
         )}
       </CardContent>
     </Card>
-  );
-}
-
-/* ── AI Summaries Section ─────────────────────────────────────────────────── */
-function AiSummariesSection({ recentEnquiries }: { recentEnquiries: any[] }) {
-  const summarised = recentEnquiries.filter((e) => e.aiSummary && parseSummary(e.aiSummary));
-  if (summarised.length === 0) return null;
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between pb-2 border-b border-border/60">
-        <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-          <Sparkles className="w-5 h-5 text-primary" /> Latest AI Job Summaries
-        </h2>
-        <Link href="/enquiries" className="text-sm font-semibold text-primary hover:text-primary/80 transition-colors flex items-center gap-1">
-          All leads <ChevronRight className="w-4 h-4" />
-        </Link>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {summarised.map((enq) => (
-          <Link key={enq.id} href={`/enquiries/${enq.id}`}>
-            <Card className="border-border/60 shadow-sm hover:shadow-md transition-all cursor-pointer bg-card rounded-2xl overflow-hidden group hover:border-primary/30">
-              <div className="px-5 py-4 border-b border-border/60 bg-secondary/30 flex items-start justify-between gap-2">
-                <div>
-                  <h3 className="font-bold text-sm text-foreground leading-tight">{enq.customerName}</h3>
-                  <p className="text-xs text-muted-foreground font-semibold mt-0.5">{enq.projectType || "General Enquiry"}</p>
-                </div>
-                <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground font-semibold shrink-0 pt-0.5">
-                  <Calendar className="w-3 h-3" />
-                  {formatDate(enq.createdAt)}
-                </div>
-              </div>
-              <CardContent className="p-5">
-                <SummaryCard aiSummary={enq.aiSummary!} />
-              </CardContent>
-            </Card>
-          </Link>
-        ))}
-      </div>
-    </div>
   );
 }
 
