@@ -22,7 +22,7 @@ export function JobStatusBadge({ status }: { status: string }) {
   const s = STATUS_STYLES[status] ?? { bg: "bg-gray-50", text: "text-gray-600", border: "border-gray-200" };
   return (
     <span className={cn("px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-widest border shadow-sm whitespace-nowrap", s.bg, s.text, s.border)}>
-      {status}
+      <span className="sr-only">Job status: </span>{status}
     </span>
   );
 }

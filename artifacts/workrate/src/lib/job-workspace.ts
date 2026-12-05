@@ -14,6 +14,8 @@ export interface WorkspaceJob {
   aiSummary?: string | null;
   siteSurveyDate?: string | null;
   installationStartDate?: string | null;
+  installationEndDate?: string | null;
+  installDate?: string | null;
   completedAt?: string | null;
 }
 

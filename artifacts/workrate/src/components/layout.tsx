@@ -210,7 +210,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <div className="flex-1 min-w-0 flex flex-col">
         <MobileHeader onMore={() => setMoreOpen(true)} />
         <SetupBanner />
-        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 md:py-8 pb-28 md:pb-10">
+        <main className="flex-1 w-full px-4 sm:px-6 lg:px-8 py-6 md:py-8 pb-36 md:pb-10">
           {children}
         </main>
       </div>

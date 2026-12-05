@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Link } from "wouter";
 import {
   ArrowLeft, Check, MapPin, User, Mail, Phone, FileText, Ruler, Layers, ChevronRight,
-  CheckCircle2, ExternalLink, Plus, Sparkles, type LucideIcon,
+  CheckCircle2, ExternalLink, Plus, Sparkles, CalendarDays, type LucideIcon,
 } from "lucide-react";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -58,6 +58,7 @@ export function JobWorkspaceHeader({
   const steps = workflowSteps(job, hasQuote, invoices);
   const action = nextAction(job, hasQuote, invoices);
   const title = job.projectType || job.customerName;
+  const targetDate = job.installationEndDate || job.installationStartDate || job.installDate;
 
   const stepTarget = (key: string): { href?: string; tab?: string } => {
     if (key === "enquiry" && job.enquiryId) return { href: `/enquiries/${job.enquiryId}` };
@@ -80,6 +81,7 @@ export function JobWorkspaceHeader({
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 mt-1.5 text-sm text-muted-foreground">
             {job.projectType && <span className="flex min-w-0 items-center gap-1.5"><User className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.customerName}</span></span>}
             {job.location && <span className="flex min-w-0 items-center gap-1.5"><MapPin className="w-4 h-4 shrink-0" aria-hidden="true" /> <span className="break-words">{job.location}</span></span>}
+            {targetDate && <span className="flex items-center gap-1.5"><CalendarDays className="w-4 h-4" aria-hidden="true" /> Target: {formatDate(targetDate)}</span>}
             {job.totalWithVat != null && job.totalWithVat > 0 && <span className="font-semibold text-foreground">{formatCurrency(job.totalWithVat)}</span>}
           </div>
         </div>

@@ -2,7 +2,7 @@
  * Job Evidence Section
  * Structured cost rows (labour / materials / other-costs).
  * Always visible — can be used before or after job completion.
- * Imports all primitives/helpers from @workspace/memphis-bold per consuming-web.md.
+ * Uses the main WorkRate website's local primitives.
  */
 import { useState, useCallback } from "react";
 import {
@@ -16,19 +16,20 @@ import {
   getGetJobEvidenceSummaryQueryKey,
 } from "@workspace/api-client-react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Button } from "@workspace/memphis-bold/components/ui/button";
-import { Input } from "@workspace/memphis-bold/components/ui/input";
-import { Label } from "@workspace/memphis-bold/components/ui/label";
-import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
-import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
-} from "@workspace/memphis-bold/components/ui/dialog";
+} from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { cn } from "@workspace/memphis-bold/lib/utils";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
 import { formatCurrency } from "@/lib/utils";
 import {
   Plus,

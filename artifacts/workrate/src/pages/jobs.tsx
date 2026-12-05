@@ -75,14 +75,14 @@ export default function Jobs() {
   const panelId = selectedId ?? visible[0]?.id ?? null;
 
   return (
-    <div className="max-w-7xl mx-auto animate-in fade-in-0 duration-300">
+    <div className="max-w-7xl mx-auto min-w-0 animate-in fade-in-0 duration-300 motion-reduce:animate-none">
       <div className="flex items-start justify-between gap-4 mb-6">
         <div>
           <h1 className="text-2xl md:text-3xl font-extrabold tracking-tight text-foreground">Jobs</h1>
           <p className="text-sm text-muted-foreground mt-1">Manage jobs, linked enquiries, quotes, invoices and payments in one place.</p>
         </div>
         <Button onClick={() => setNewOpen(true)} className="gap-1.5 shrink-0" data-testid="button-new-job">
-          <Plus className="w-4 h-4" /> <span className="hidden sm:inline">New job</span>
+          <Plus className="w-4 h-4" aria-hidden="true" /> <span className="hidden sm:inline">New job</span><span className="sr-only sm:hidden">New job</span>
         </Button>
       </div>
 
@@ -110,7 +110,8 @@ export default function Jobs() {
             <EmptyTab icon={Briefcase} title="No jobs yet" body="Add a job directly, or win a quote to create one."
               action={<Button className="gap-1.5" onClick={() => setNewOpen(true)}><Plus className="w-4 h-4" /> New job</Button>} />
           ) : visible.length === 0 ? (
-            <p className="text-sm text-muted-foreground text-center py-8">No jobs match your search.</p>
+            <EmptyTab icon={Search} title="No matching jobs" body="Try a different search or filter."
+              action={<Button variant="outline" onClick={() => { setSearch(""); setFilter("all"); }} data-testid="button-clear-job-filters">Clear filters</Button>} />
           ) : (
             <ul className="space-y-2" data-testid="list-jobs">
               {visible.map((job) => {
@@ -121,19 +122,19 @@ export default function Jobs() {
                       href={`/jobs/${job.id}`}
                       aria-current={active ? "page" : undefined}
                       className={cn(
-                        "block rounded-xl border bg-card px-4 py-3 transition-colors",
+                        "block min-w-0 rounded-xl border bg-card px-4 py-3 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                         active ? "border-primary bg-primary/10" : "hover:border-primary/40",
                       )}
                       data-testid={`row-job-${job.id}`}
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <p className="text-sm font-bold text-foreground truncate">
+                        <p className="min-w-0 text-sm font-bold text-foreground truncate">
                           {jobRef(job.id)} · {job.projectType || job.customerName}
                         </p>
                         <JobStatusBadge status={job.status} />
                       </div>
                       <div className="flex items-center justify-between gap-2 mt-1 text-xs text-muted-foreground">
-                        <span className="truncate flex items-center gap-1">
+                        <span className="min-w-0 truncate flex items-center gap-1">
                           {job.customerName}{job.location && <><MapPin className="w-3 h-3 ml-1 shrink-0" />{job.location}</>}
                         </span>
                         {job.totalWithVat > 0 && <span className="font-semibold text-foreground shrink-0">{formatCurrency(job.totalWithVat)}</span>}
