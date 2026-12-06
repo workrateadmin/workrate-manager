@@ -23,6 +23,7 @@ import {
   Download,
   FileText,
   Plus,
+  Pencil,
   Save,
   Send,
   Trash2,
@@ -46,6 +47,8 @@ import { LinkedRecordHeader } from "@/components/linked-record-header";
 import { displayText } from "@/lib/display-text";
 import { JobQuotePrefill } from "@/components/job-quote-prefill";
 import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
+import { QuoteViewDetails } from "@/components/quote-view-details";
+import { QuoteSecondaryActions } from "@/components/quote-secondary-actions";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -124,6 +127,8 @@ export default function ManualQuoteEditor() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [draft, setDraft] = useState<Draft>(blankDraft);
+  const [editing, setEditing] = useState(false);
+  const editable = isNew || editing;
   const [depositDialogOpen, setDepositDialogOpen] = useState(false);
   const [depositAmount, setDepositAmount] = useState("");
   const [downloading, setDownloading] = useState(false);
@@ -234,6 +239,8 @@ export default function ManualQuoteEditor() {
     mutation: {
       onSuccess: (updated) => {
         updateQuoteCache(updated);
+        setDraft(toDraft(updated));
+        setEditing(false);
         toast({ title: "Quote saved", description: "Your changes are up to date." });
       },
       onError: (error) => toast({ title: "Could not save quote", description: manualQuoteErrorDescription(error), variant: "destructive" }),
@@ -320,7 +327,7 @@ export default function ManualQuoteEditor() {
       return;
     }
     try {
-      await saveQuote.mutateAsync({ id, data: buildUpdate() });
+      if (editable) await saveQuote.mutateAsync({ id, data: buildUpdate() });
       sendProposal.mutate({ id });
     } catch {
       toast({ title: "Save the quote before issuing it", variant: "destructive" });
@@ -331,7 +338,7 @@ export default function ManualQuoteEditor() {
     if (!validId) return;
     setDownloading(true);
     try {
-      await saveQuote.mutateAsync({ id, data: buildUpdate() });
+      if (editable) await saveQuote.mutateAsync({ id, data: buildUpdate() });
       const blob = await downloadManualQuotePdf(id);
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -353,7 +360,7 @@ export default function ManualQuoteEditor() {
   async function handleResend() {
     if (!validId || !quote) return;
     try {
-      await saveQuote.mutateAsync({ id, data: buildUpdate() });
+      if (editable) await saveQuote.mutateAsync({ id, data: buildUpdate() });
       resendProposal.mutate({ id });
     } catch {
       toast({ title: "Save the quote before resending", variant: "destructive" });
@@ -398,7 +405,7 @@ export default function ManualQuoteEditor() {
           </Button>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h1 className="text-2xl font-bold">{isNew ? "New manual quote" : `Quote #${id}`}</h1>
+              <h1 className="text-2xl font-bold">{isNew ? "New manual quote" : `${editing ? "Edit" : "View"} Quote #${id}`}</h1>
               {quote && <Badge variant={isAccepted ? "default" : quote.proposalStatus === "declined" ? "destructive" : "secondary"}>{statusText[quote.proposalStatus] ?? quote.proposalStatus}</Badge>}
             </div>
             {isNew && jobIdParam && (
@@ -415,9 +422,14 @@ export default function ManualQuoteEditor() {
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          {!isNew && <Button variant="outline" onClick={handleSave} disabled={isSaving}>
+          {!isNew && !editing && <Button variant="outline" className="min-h-11" onClick={() => { setDraft(toDraft(quote!)); setEditing(true); }}>
+            <Pencil className="mr-2 size-4" />Edit Quote
+          </Button>}
+          {!isNew && editing && <Button variant="outline" className="min-h-11" onClick={handleSave} disabled={isSaving}>
             <Save className="mr-2 size-4" />{isSaving ? "Saving…" : "Save quote"}
           </Button>}
+          {!isNew && editing && <Button variant="ghost" className="min-h-11" disabled={isSaving} onClick={() => { setDraft(toDraft(quote!)); setEditing(false); }}>Cancel</Button>}
+          {quote && <QuoteSecondaryActions>
           {quote && (
             <Button variant="outline" onClick={handleDownload} disabled={downloading || saveQuote.isPending}>
               <Download className="mr-2 size-4" />{downloading ? "Preparing PDF…" : "Download PDF"}
@@ -432,6 +444,7 @@ export default function ManualQuoteEditor() {
               <Send className="mr-2 size-4" />{sendProposal.isPending ? "Issuing…" : "Issue quote"}
             </Button>
           ))}
+          </QuoteSecondaryActions>}
           {isNew && <Button onClick={handleSave} disabled={isSaving}><Plus className="mr-2 size-4" />{createQuote.isPending ? "Creating…" : "Create quote"}</Button>}
         </div>
       </div>
@@ -463,6 +476,8 @@ export default function ManualQuoteEditor() {
 
       <div className="grid min-w-0 grid-cols-1 items-start gap-8 xl:grid-cols-2">
         <div className="min-w-0 space-y-6">
+          {!editable && quote && <QuoteViewDetails quote={quote} />}
+          {editable && <>
           <Card>
             <CardHeader><CardTitle>Customer and project</CardTitle></CardHeader>
             <CardContent className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -528,7 +543,9 @@ export default function ManualQuoteEditor() {
               <Field label="Terms and conditions"><Textarea rows={3} value={draft.termsAndConditions} onChange={(event) => update("termsAndConditions", event.target.value)} placeholder="Payment terms and quote validity." /></Field>
             </CardContent>
           </Card>
+          </>}
         <div className="space-y-4">
+          {editable && (
           <Card>
             <CardHeader><CardTitle>Quote total</CardTitle></CardHeader>
             <CardContent className="space-y-3">
@@ -544,10 +561,12 @@ export default function ManualQuoteEditor() {
               </Button>
             </CardContent>
           </Card>
+          )}
           {quote && (
             <Card>
               <CardHeader><CardTitle>Next steps</CardTitle></CardHeader>
               <CardContent className="space-y-3">
+                <QuoteSecondaryActions>
                 <QuoteFlowActions quote={quote} layout="stack" />
                 {(needsDeposit || payment.invoice) && (
                   <Button className="w-full" variant="secondary" disabled={payment.blocked} onClick={() => {
@@ -560,13 +579,14 @@ export default function ManualQuoteEditor() {
                 {payment.ambiguous && <p className="text-sm text-muted-foreground">Review the linked job invoices before recording payment.</p>}
                 {payment.invoice && <p className="text-sm text-muted-foreground">Invoice payment: {payment.status}. Payments are managed on the linked Invoice.</p>}
                 {!payment.invoice && quote.depositPaidAt && <p className="text-sm text-muted-foreground">Deposit recorded: {formatCurrency(Number(quote.depositPaidAmount ?? quote.depositAmount ?? 0))}</p>}
+                </QuoteSecondaryActions>
               </CardContent>
             </Card>
           )}
         </div>
         </div>
 
-        <aside className="min-w-0 space-y-3 xl:sticky xl:top-4">
+        <aside className="min-w-0 space-y-3 overflow-x-auto xl:sticky xl:top-4">
           <SavedQuotePreviewLabel />
           {quote ? (
             <QuoteDocumentPreview quote={quote} company={company} />

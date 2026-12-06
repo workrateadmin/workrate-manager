@@ -9,6 +9,7 @@ import { useToast } from "@/hooks/use-toast";
 import type { QuoteRef } from "@/lib/quote-flow";
 import type { LinkedJob } from "@/lib/linked-records";
 import { displayText } from "@/lib/display-text";
+import { AddJobCostAction } from "@/components/job-evidence-section";
 
 export function QuoteJobActions({ quote, jobs, linkedJobs, ready, className, onLinked }: {
   quote: QuoteRef; jobs: Job[]; linkedJobs: LinkedJob[]; ready: boolean;
@@ -32,6 +33,7 @@ export function QuoteJobActions({ quote, jobs, linkedJobs, ready, className, onL
       <Button asChild variant="outline" size="sm" className={`${className} min-h-11`}>
         <Link href={`/jobs/${job.id}`} data-testid="link-quote-job"><Briefcase className="size-4" />View Job{linkedJobs.length > 1 ? ` J-${job.id}` : ""}</Link>
       </Button>
+      {linkedJobs.length === 1 && ready && <AddJobCostAction jobId={job.id} className={className} />}
       <Button asChild variant="outline" size="sm" className={`${className} min-h-11`}>
         <Link href={`/jobs/${job.id}?tab=costs`} data-testid="link-quote-costs"><Receipt className="size-4" />View Costs{linkedJobs.length > 1 ? ` J-${job.id}` : ""}</Link>
       </Button>

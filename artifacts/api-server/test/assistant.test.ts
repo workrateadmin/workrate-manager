@@ -539,6 +539,34 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const page = await loadManualJobTimelinePageFromDatabase({ jobId: job.id, userId: "owner-a", limit: 50, offset: 0, order: "newest" });
       assert.ok(page?.events.some((event: any) => event.eventType === "quote_created"));
     });
+    await t.test("linked Quotes add costs through the existing tenant-owned Job evidence API only", async () => {
+      for (const enquiryOrigin of [false, true]) {
+        const enquiry = enquiryOrigin ? (await db.insert(enquiriesTable).values({
+          ownerUserId: "owner-a", customerName: "Cost entry enquiry",
+        }).returning())[0] : null;
+        const original = await db.transaction(tx => createManualQuoteDraft(tx, "owner-a", quoteInput));
+        if (enquiry) await pool.query("UPDATE quotes SET enquiry_id=$2 WHERE id=$1", [original.id, enquiry.id]);
+        const linked = await apiRequest(`/quotes/${original.id}/job`, "POST", {});
+        assert.equal(linked.status, 200, JSON.stringify(linked.body));
+        const job = linked.body.id;
+        for (const kind of ["labour", "materials", "other-costs"]) {
+          const payload = { kind, description: `Quote context ${kind}`, amount: 25, quantity: 1, notes: "Existing Job dialog payload" };
+          assert.equal((await apiRequest(`/jobs/${job}/evidence/${kind}`, "POST", payload, "owner-b")).status, 404);
+          const added = await apiRequest(`/jobs/${job}/evidence/${kind}`, "POST", payload);
+          assert.equal(added.status, 201, JSON.stringify(added.body));
+          assert.equal(added.body.jobId, job);
+          assert.equal(Number(added.body.amount), 25);
+          const listed = await apiRequest(`/jobs/${job}/evidence/${kind}`);
+          assert.equal(listed.status, 200);
+          assert.ok(listed.body.items.some((row: any) => row.id === added.body.id && row.jobId === job && Number(row.amount) === 25));
+          assert.equal((await apiRequest(`/jobs/${job}/evidence/${kind}`, "GET", undefined, "owner-b")).status, 404);
+        }
+        const saved = (await pool.query("SELECT * FROM quotes WHERE id=$1", [original.id])).rows[0];
+        assert.equal(saved.total_with_vat, String(Number(original.totalWithVat).toFixed(2)));
+        assert.equal(saved.branding_snapshot, original.brandingSnapshot);
+        assert.equal(saved.job_id, job);
+      }
+    });
     await t.test("quote to invoice is tenant-safe, retry-safe and preserves frozen finance and branding", async () => {
       for (const enquiryOrigin of [false, true]) {
         const linkedEnquiry = enquiryOrigin ? (await db.insert(enquiriesTable).values({

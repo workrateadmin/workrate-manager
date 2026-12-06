@@ -60,6 +60,8 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
+import { QuoteViewDetails } from "@/components/quote-view-details";
+import { QuoteSecondaryActions } from "@/components/quote-secondary-actions";
 
 type QuoteFormValues = z.infer<typeof quoteSchema>;
 
@@ -76,6 +78,7 @@ export default function QuoteEditor() {
   const { toast } = useToast();
   const queryClient = useQueryClient();
   const [vatRate, setVatRate] = useState(20);
+  const [editing, setEditing] = useState(false);
   const [mobileTab, setMobileTab] = useState<"edit" | "preview">("edit");
   const [sendDialogOpen, setSendDialogOpen] = useState(false);
   const [approveDialogOpen, setApproveDialogOpen] = useState(false);
@@ -96,6 +99,7 @@ export default function QuoteEditor() {
       onSuccess: (data) => {
         toast({ title: "Quote saved" });
         queryClient.setQueryData([`/api/enquiries/${id}/quote`], data);
+        setEditing(false);
       },
       onError: () => {
         toast({ title: "Failed to save quote", variant: "destructive" });
@@ -234,13 +238,14 @@ export default function QuoteEditor() {
   }
 
   function onSave(status?: "draft" | "sent" | "accepted") {
-    updateQuote.mutate(buildQuoteUpdate(status));
+    if (editing) updateQuote.mutate(buildQuoteUpdate(status));
+    else if (status) updateQuote.mutate({ id, data: { status } });
   }
 
   async function handleDownloadPdf() {
     setDownloadingPdf(true);
     try {
-      await updateQuote.mutateAsync(buildQuoteUpdate());
+      if (editing) await updateQuote.mutateAsync(buildQuoteUpdate());
       const blob = await downloadQuotePdf(id, { responseType: "blob" });
       const url = URL.createObjectURL(blob);
       const customerName = (form.getValues("customerDetails") || "Customer")
@@ -272,7 +277,7 @@ export default function QuoteEditor() {
 
   async function handleApproveAndSend() {
     try {
-      await updateQuote.mutateAsync(buildQuoteUpdate());
+      if (editing) await updateQuote.mutateAsync(buildQuoteUpdate());
       approveAndSend.mutate({ id });
     } catch {
       toast({ title: "Save the quote before sending", variant: "destructive" });
@@ -302,7 +307,8 @@ export default function QuoteEditor() {
     );
   }
 
-  const isSent = form.watch("status") === "sent" || form.watch("status") === "accepted";
+  const displayedStatus = editing ? form.watch("status") : quote.status;
+  const isSent = displayedStatus === "sent" || displayedStatus === "accepted";
 
   return (
     <div className="max-w-7xl mx-auto pb-24 space-y-6 animate-in fade-in-0 duration-300 no-print-page">
@@ -319,7 +325,7 @@ export default function QuoteEditor() {
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-black tracking-tight">
-                Quote #ENQ-{id}
+                {editing ? "Edit" : "View"} Quote #ENQ-{id}
               </h1>
               <span
                 className={cn(
@@ -329,7 +335,7 @@ export default function QuoteEditor() {
                     : "bg-gray-50 text-gray-600 border-gray-200"
                 )}
               >
-                {form.watch("status")}
+                {displayedStatus}
               </span>
             </div>
             <p className="text-sm text-muted-foreground font-semibold">
@@ -340,6 +346,22 @@ export default function QuoteEditor() {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
+          {!editing && <Button variant="outline" className="min-h-11" onClick={() => {
+            form.reset({
+              customerDetails: quote.customerDetails ?? "", projectDescription: quote.projectDescription ?? "",
+              materialsAllowance: Number(quote.materialsAllowance), labourAllowance: Number(quote.labourAllowance),
+              vatAmount: Number(quote.vatAmount), notes: quote.notes ?? "", assumptions: quote.assumptions ?? "",
+              status: (quote.status as QuoteFormValues["status"]) ?? "draft",
+            });
+            const sub = Number(quote.materialsAllowance) + Number(quote.labourAllowance);
+            const rate = sub > 0 ? Math.round(Number(quote.vatAmount) / sub * 100) : 20;
+            setVatRate([0, 5, 20].includes(rate) ? rate : 20);
+            setMobileTab("edit"); setEditing(true);
+          }}><Pencil className="mr-2 size-4" />Edit Quote</Button>}
+          {editing && <Button className="min-h-11" onClick={() => onSave()} disabled={updateQuote.isPending}><Save className="mr-2 size-4" />Save quote</Button>}
+          {editing && <Button variant="ghost" className="min-h-11" disabled={updateQuote.isPending} onClick={() => setEditing(false)}>Cancel</Button>}
+          <QuoteSecondaryActions>
+          {editing && <>
           <Button
             variant="outline"
             size="sm"
@@ -350,6 +372,7 @@ export default function QuoteEditor() {
             <RefreshCw className={cn("w-4 h-4 mr-2", regenerate.isPending && "animate-spin")} />
             {regenerate.isPending ? "Re-generating…" : "Re-generate"}
           </Button>
+          </>}
           <Button
             variant="outline"
             size="sm"
@@ -359,16 +382,6 @@ export default function QuoteEditor() {
           >
             <Download className="w-4 h-4 mr-2" />
             {downloadingPdf ? "Preparing PDF…" : "Download PDF"}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onSave()}
-            disabled={updateQuote.isPending}
-            className="font-bold bg-background border-border/60 rounded-xl h-10"
-          >
-            <Save className="w-4 h-4 mr-2" />
-            Save Draft
           </Button>
           {!isSent && (
             <Button
@@ -381,11 +394,11 @@ export default function QuoteEditor() {
               <Send className="w-4 h-4 mr-2" /> Mark as Sent
             </Button>
           )}
-          {form.watch("status") === "sent" && (
+          {displayedStatus === "sent" && (
             <Button
               size="sm"
               onClick={() => onSave("accepted")}
-              disabled={updateQuote.isPending || form.watch("status") === "accepted"}
+              disabled={updateQuote.isPending}
               className="font-bold rounded-xl h-10 bg-green-600 hover:bg-green-700 text-white shadow-md"
             >
               <CheckCircle2 className="w-4 h-4 mr-2" /> Mark as Accepted
@@ -423,11 +436,12 @@ export default function QuoteEditor() {
               <ExternalLink className="w-4 h-4 mr-2" /> View Proposal Link
             </Button>
           )}
+          </QuoteSecondaryActions>
         </div>
       </div>
 
       {/* Mobile tab toggle */}
-      <div className="no-print flex xl:hidden bg-secondary/80 p-1 rounded-full border border-border/40 w-fit">
+      {editing && <div className="no-print flex xl:hidden bg-secondary/80 p-1 rounded-full border border-border/40 w-fit">
         <button
           onClick={() => setMobileTab("edit")}
           className={cn(
@@ -446,13 +460,15 @@ export default function QuoteEditor() {
         >
           <Eye className="w-3.5 h-3.5" /> Preview
         </button>
-      </div>
+      </div>}
 
       {/* ── Two-column layout ───────────────────────────────────────────── */}
       <div className="grid min-w-0 grid-cols-1 xl:grid-cols-2 gap-8 items-start">
 
         {/* LEFT — Edit panel */}
-        <div className={cn("min-w-0 space-y-5 no-print", mobileTab === "preview" && "hidden xl:block")}>
+        <div className={cn("min-w-0 space-y-5 no-print", editing && mobileTab === "preview" && "hidden xl:block")}>
+          {!editing && <QuoteViewDetails quote={quote} customer={enquiry?.customerName} location={enquiry?.location} project={enquiry?.projectType} />}
+          {editing && (
           <Form {...form}>
             <form className="space-y-5">
 
@@ -663,10 +679,11 @@ export default function QuoteEditor() {
               </div>
             </form>
           </Form>
+          )}
         </div>
 
         {/* RIGHT — PDF document preview */}
-        <div className={cn("min-w-0 space-y-3", mobileTab === "edit" && "hidden xl:block")}>
+        <div className={cn("min-w-0 space-y-3 overflow-x-auto", editing && mobileTab === "edit" && "hidden xl:block")}>
           <SavedQuotePreviewLabel />
           <QuoteDocumentPreview quote={quote} company={company} />
         </div>

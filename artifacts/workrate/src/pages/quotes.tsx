@@ -106,7 +106,7 @@ export default function QuotesPage() {
         <div>
           <h1 className="text-3xl font-black tracking-tight mb-2">Quotes</h1>
           <p className="text-muted-foreground font-medium">
-            Create quotes manually or start from an enquiry. Open an enquiry to view or edit its quote.
+            Create quotes manually or start from an enquiry. Open a quote to view its details.
           </p>
         </div>
         <div className="flex gap-2 shrink-0">
@@ -217,7 +217,7 @@ function QuoteRow({ quote }: { quote: QuoteListItem }) {
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap mb-1">
-            <span className="font-bold text-foreground truncate">{displayText(quote.customerName, "Unnamed customer")}</span>
+            <Link href={href} className="font-bold text-foreground truncate hover:underline">{displayText(quote.customerName, "Unnamed customer")}</Link>
             <Badge variant={statusVariant(quote)}>{quoteStatus(quote)}</Badge>
           </div>
           <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
@@ -235,7 +235,7 @@ function QuoteRow({ quote }: { quote: QuoteListItem }) {
           <Link href={href}>
             <Button size="sm" className="font-bold gap-1.5">
               <FileText className="w-3.5 h-3.5" />
-              {isManual ? "Edit Quote" : "View Quote"}
+              View Quote
               <ChevronRight className="w-3 h-3" />
             </Button>
           </Link>

@@ -4,7 +4,7 @@
  * Always visible — can be used before or after job completion.
  * Uses the main WorkRate website's local primitives.
  */
-import { useState, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   useListJobEvidence,
   useCreateJobEvidence,
@@ -198,9 +198,10 @@ function EvidenceDialog({
   open,
   onOpenChange,
   jobId,
-  kind,
+  kind: initialKind,
   row,
   onSaved,
+  chooseKind = false,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -208,7 +209,9 @@ function EvidenceDialog({
   kind: EvidenceKind;
   row: EvidenceRow | null;
   onSaved: () => void;
+  chooseKind?: boolean;
 }) {
+  const [kind, setKind] = useState<EvidenceKind>(initialKind);
   const { toast } = useToast();
   const createEvidence = useCreateJobEvidence();
   const updateEvidence = useUpdateJobEvidence();
@@ -310,6 +313,14 @@ function EvidenceDialog({
           </DialogTitle>
         </DialogHeader>
         <div className="space-y-4 pt-1">
+          {chooseKind && <div className="space-y-1.5">
+            <Label className="field-label">Cost type</Label>
+            <Select value={kind} onValueChange={value => setKind(value as EvidenceKind)} disabled={isPending}>
+              <SelectTrigger aria-label="Cost type" className="min-h-11"><SelectValue /></SelectTrigger>
+              <SelectContent>{(Object.keys(KIND_CONFIG) as EvidenceKind[]).map(value =>
+                <SelectItem key={value} value={value}>{KIND_CONFIG[value].label}</SelectItem>)}</SelectContent>
+            </Select>
+          </div>}
           <div className="space-y-1.5">
             <Label className="field-label">Description</Label>
             <Input
@@ -448,6 +459,21 @@ function EvidenceDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Same dialog and API as Job Costs; the caller supplies an explicitly linked Job. */
+export function AddJobCostAction({ jobId, className }: { jobId: number; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const qc = useQueryClient();
+  return <>
+    <Button variant="outline" size="sm" className={cn(className, "min-h-11")} onClick={() => setOpen(true)} data-testid="button-quote-add-cost">
+      <Plus className="size-4" />Add Cost
+    </Button>
+    {open && <EvidenceDialog open onOpenChange={setOpen} jobId={jobId} kind="other-costs" row={null} chooseKind onSaved={() => {
+      for (const kind of Object.keys(KIND_CONFIG) as EvidenceKind[]) qc.invalidateQueries({ queryKey: getListJobEvidenceQueryKey(jobId, kind) });
+      qc.invalidateQueries({ queryKey: getGetJobEvidenceSummaryQueryKey(jobId) });
+    }} />}
+  </>;
 }
 
 // ── Kind Panel (collapsible) ──────────────────────────────────────────────────
