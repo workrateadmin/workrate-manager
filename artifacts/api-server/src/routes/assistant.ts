@@ -10,7 +10,7 @@ import {
   markRealtimeCallEnding, finishRealtimeCall, processRealtimeTurn,
 } from "../services/assistant/sessions";
 import { getVoiceReplyPreference, setVoiceReplyPreference } from "../services/assistant/preferences";
-import { buildRealtimeSessionUpdate, createRealtimeCall, hangupRealtimeCall } from "../services/assistant/realtime";
+import { buildRealtimeSessionUpdate, createRealtimeCall, hangupRealtimeCall, parseRealtimeSdpOffer } from "../services/assistant/realtime";
 
 const router: IRouter = Router();
 const uuid = z.string().uuid();
@@ -21,7 +21,9 @@ const captureSchema = z.object({ enabled: z.boolean(), quoteId: z.number().int()
 const voicePreferenceSchema = z.object({ voiceRepliesEnabled: z.boolean() }).strict();
 const realtimeCallSchema = z.object({
   requestId: uuid,
-  offerSdp: z.string().trim().min(1).max(200000),
+  // Express JSON parsing preserves this string; validation must not trim SDP
+  // because the exact browser offer is sent as the multipart sdp value.
+  offerSdp: z.unknown().transform(parseRealtimeSdpOffer),
   context: pageContextSchema,
 }).strict();
 const realtimeTurnSchema = z.object({

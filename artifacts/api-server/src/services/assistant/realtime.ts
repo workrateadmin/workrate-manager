@@ -59,6 +59,18 @@ export function buildRealtimeSessionUpdate() {
 export type RealtimeCallResult = { callId: string; answerSdp: string };
 type Fetcher = typeof fetch;
 
+export function parseRealtimeSdpOffer(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length === 0 ||
+    value.length > 200_000 ||
+    !value.startsWith("v=0")
+  ) {
+    throw new AssistantError("The browser did not provide a valid SDP offer. Restart voice and try again.", 400);
+  }
+  return value;
+}
+
 function sanitizeProviderIdentifier(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   return value.replace(/[^A-Za-z0-9_.:-]/g, "").slice(0, 80) || undefined;
@@ -97,17 +109,21 @@ async function readProviderDiagnostics(response: Response) {
 }
 
 export async function createRealtimeCall(
-  offerSdp: string,
+  offerSdp: unknown,
   fetcher: Fetcher = fetch,
   apiKey = process.env.OPENAI_API_KEY,
 ): Promise<RealtimeCallResult> {
+  const sdpOffer = parseRealtimeSdpOffer(offerSdp);
   if (!apiKey) throw new AssistantError("OpenAI Realtime is not configured on the WorkRate server.", 503);
   const form = new FormData();
-  form.set("sdp", new Blob([offerSdp], { type: "application/sdp" }), "offer.sdp");
-  form.set("session", new Blob([JSON.stringify(buildRealtimeSessionConfig())], { type: "application/json" }), "session.json");
+  form.set("sdp", sdpOffer);
+  form.set("session", JSON.stringify(buildRealtimeSessionConfig()));
   const response = await fetcher("https://api.openai.com/v1/realtime/calls", {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}` },
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      Accept: "application/sdp",
+    },
     body: form,
     signal: AbortSignal.timeout(20_000),
   });
