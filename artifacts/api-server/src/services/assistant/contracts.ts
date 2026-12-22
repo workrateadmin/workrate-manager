@@ -30,6 +30,13 @@ export const measurementSchema = z.object({
   source: z.string().trim().min(1).max(500),
 }).strict();
 export type Measurement = z.infer<typeof measurementSchema>;
+export const jobCostItemSchema = z.object({
+  kind: z.enum(["labour", "materials", "direct"]),
+  description: text,
+  amount: money,
+  workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+}).strict();
+export type JobCostItem = z.infer<typeof jobCostItemSchema>;
 export const toolSchemas = {
   search_customers: z.object({ query: z.string().trim().min(1).max(200) }).strict(),
   read_enquiry: z.object({ id }).strict(),
@@ -55,10 +62,70 @@ export const toolSchemas = {
   }).strict(),
   read_quote: z.object({ id }).strict(),
   read_job: z.object({ id }).strict(),
+  read_job_profitability: z.object({ id }).strict(),
+  read_business_insights: z.object({
+    projectType: z.string().trim().max(200).optional(),
+  }).strict(),
+  read_comparable_jobs: z.object({
+    projectType: z.string().trim().max(200).optional(),
+    description: z.string().trim().max(1000).optional(),
+  }).strict(),
+  read_supplier_price_history: z.object({
+    query: z.string().trim().min(1).max(200),
+  }).strict(),
   add_job_note: z.object({ id, note: text }).strict(),
   add_job_cost: z.object({
-    id, kind: z.enum(["labour", "materials", "direct"]), description: text,
-    amount: money, workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    id,
+    items: z.array(jobCostItemSchema).min(1).max(30).optional(),
+    kind: z.enum(["labour", "materials", "direct"]).optional(),
+    description: text.optional(),
+    amount: money.optional(),
+    workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  }).strict().refine(
+    value => (value.items?.length ?? 0) > 0 ||
+      (value.kind !== undefined && value.description !== undefined && value.amount !== undefined),
+    { message: "Provide a cost item or kind, description, and amount." },
+  ),
+  update_job_cost: z.object({
+    id,
+    costId: id,
+    kind: z.enum(["materials", "direct"]),
+    amount: money.optional(),
+    description: text.optional(),
+  }).strict().refine(
+    value => value.amount !== undefined || value.description !== undefined,
+    { message: "Provide a corrected amount or description." },
+  ),
+  read_calendar_events: z.object({
+    from: z.string().datetime({ offset: true }),
+    to: z.string().datetime({ offset: true }),
+    eventType: z.enum(["site_survey", "installation", "fitting", "delivery", "other"]).optional(),
+    status: z.enum(["scheduled", "completed", "cancelled"]).optional(),
+    customerName: z.string().trim().min(1).max(100).optional(),
+  }).strict(),
+  create_calendar_event: z.object({
+    customerName: z.string().trim().min(1).max(300),
+    title: z.string().trim().min(1).max(200),
+    eventType: z.enum(["site_survey", "installation", "fitting", "delivery", "other"]),
+    startsAt: z.string().datetime({ offset: true }),
+    endsAt: z.string().datetime({ offset: true }),
+    jobId: id.optional(),
+    location: z.string().max(500).optional(),
+    notes: z.string().max(4000).optional(),
+  }).strict().refine(value => Date.parse(value.endsAt) > Date.parse(value.startsAt), {
+    message: "End time must be after start time.",
+  }),
+  update_calendar_event: z.object({
+    id,
+    customerName: z.string().trim().min(1).max(300).optional(),
+    title: z.string().trim().min(1).max(200).optional(),
+    eventType: z.enum(["site_survey", "installation", "fitting", "delivery", "other"]).optional(),
+    status: z.enum(["scheduled", "completed", "cancelled"]).optional(),
+    startsAt: z.string().datetime({ offset: true }).optional(),
+    endsAt: z.string().datetime({ offset: true }).optional(),
+    jobId: id.nullable().optional(),
+    location: z.string().max(500).nullable().optional(),
+    notes: z.string().max(4000).nullable().optional(),
   }).strict(),
   read_unpaid_invoices: z.object({}).strict(),
   draft_payment_reminder: z.object({ id }).strict(),
@@ -66,20 +133,32 @@ export const toolSchemas = {
   business_summary: z.object({}).strict(),
 } as const;
 export type ToolName = keyof typeof toolSchemas;
-export const writeTools = new Set<ToolName>(["create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote", "add_job_note", "add_job_cost"]);
+export const writeTools = new Set<ToolName>([
+  "create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote",
+  "add_job_note", "add_job_cost", "update_job_cost",
+  "create_calendar_event", "update_calendar_event",
+]);
 export const captureTools = new Set<ToolName>(["create_draft_quote", "update_draft_quote"]);
 export type Action = {
   id: string; tool: ToolName; title: string; input: Record<string, unknown>;
   status: "pending" | "approved" | "cancelled" | "succeeded" | "failed";
   result?: { text: string; href?: string };
+  preview?: string;
   recordVersion?: string;
   sourceText?: string;
-  candidates?: Array<{ type: string; id: number }>;
+  candidates?: Array<{ type: string; id: number; label?: string }>;
 };
 export type SessionState = {
   id: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string }>;
   actions: Action[]; capture: boolean; activeQuoteId?: number;
   requests: string[]; transcriptions: Record<string, string>;
+  voiceCall?: {
+    status: "starting" | "active" | "ending";
+    requestId: string;
+    providerCallId?: string;
+    context: PageContext;
+    startedAt: string;
+  };
 };
 export class AssistantError extends Error {
   constructor(message: string, public status = 400) { super(message); }

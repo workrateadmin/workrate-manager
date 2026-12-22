@@ -57,6 +57,20 @@
       "when": 1788693933786,
       "tag": "0024_hmrc_quarterly_preparation",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1797883088466,
+      "tag": "0026_calendar_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797886079000,
+      "tag": "0027_assistant_voice_preferences",
+      "breakpoints": true
     }
   ]
 }

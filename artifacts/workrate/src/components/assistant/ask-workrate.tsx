@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useUser } from "@clerk/react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Sparkles, Mic, Plus, History, ArrowLeft, RotateCw, ChevronDown, Pencil, X } from "lucide-react";
-import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
-import { Button } from "@/components/ui/button";
-import { Textarea } from "@/components/ui/textarea";
-import { Card, CardContent } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
-import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { Sparkles, Mic, Plus, History, ArrowLeft, RotateCw, ChevronDown, Pencil, PhoneCall, X } from "lucide-react";
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@workspace/memphis-bold/components/ui/dialog";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@workspace/memphis-bold/components/ui/collapsible";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
+import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
+import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
+import { Switch } from "@workspace/memphis-bold/components/ui/switch";
+import { Badge } from "@workspace/memphis-bold/components/ui/badge";
+import { cn } from "@workspace/memphis-bold/lib/utils";
 import { assistantApi, assistantPageContext, type AssistantContext, type AssistantSession } from "@/lib/assistant-api";
 import { createEpoch, isAssistantRoute, transcriptRoute, describeAssistantError, newRequestId, pendingActions, requiresTemporaryQuoteCapture, type FriendlyError } from "./assistant-state";
 import { useVoiceRecorder } from "./use-voice-recorder";
@@ -20,6 +20,8 @@ import { ModeSelector } from "./mode-selector";
 import { MODE_LABEL, MODE_PLACEHOLDER, type CaptureMode } from "./capture-modes";
 import { publicReply } from "./action-presentation";
 import { OPEN_ASSISTANT_EVENT, type OpenAssistantDetail } from "@/lib/assistant-events";
+import { RealtimeVoicePanel } from "./realtime-voice-panel";
+import { useRealtimeVoice } from "./use-realtime-voice";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
 type Op =
@@ -43,7 +45,7 @@ export function AskWorkRate() {
   const queryClient = useQueryClient();
 
   const [open, setOpen] = useState(false);
-  const [view, setView] = useState<"chat" | "review" | "sessions">("chat");
+  const [view, setView] = useState<"chat" | "review" | "sessions" | "voice">("chat");
   const [sessions, setSessions] = useState<SessionSummary[] | null>(null);
   const [session, setSession] = useState<AssistantSession | null>(null);
   const [composer, setComposer] = useState("");
@@ -53,16 +55,31 @@ export function AskWorkRate() {
   const [mode, setMode] = useState<CaptureMode>("quotes");
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [actionsOpen, setActionsOpen] = useState(false);
+  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
+  const [voicePreferenceReady, setVoicePreferenceReady] = useState(false);
+  const [voicePreferenceSaving, setVoicePreferenceSaving] = useState(false);
+  const [voicePreferenceError, setVoicePreferenceError] = useState<string | null>(null);
 
   const epochRef = useRef(createEpoch());
   const createReqRef = useRef<string | null>(null);
   const messageReqRef = useRef<{ text: string; id: string } | null>(null);
 
   const context = useMemo(() => assistantPageContext(location), [location]);
+  const contextLabel = context.id == null ? null
+    : context.type === "job" ? `Job J-${context.id}`
+    : context.type === "quote" ? `Quote #${context.id}`
+    : context.type === "invoice" ? `Invoice #${context.id}`
+    : context.type === "enquiry" ? `Enquiry #${context.id}` : null;
 
   // Context is captured when the recording stops, not when the upload finishes.
   const contextRef = useRef(context);
   contextRef.current = context;
+  const getCurrentContext = useCallback(() => contextRef.current, []);
+  const handleVoiceTurn = useCallback(({ session: updated }: { session: AssistantSession; reply: string; approvalRequired: boolean }) => {
+    setSession(updated);
+    if (updated.actions.some(action => action.status === "succeeded")) void queryClient.invalidateQueries();
+  }, [queryClient]);
+  const voice = useRealtimeVoice(handleVoiceTurn, getCurrentContext);
   const onChunk = useCallback((blob: Blob) => {
     void runRef.current({ kind: "transcribe", blob, requestId: newRequestId(), context: contextRef.current });
   }, []);
@@ -74,8 +91,10 @@ export function AskWorkRate() {
   useEffect(() => {
     epochRef.current.bump();
     abortRecRef.current();
+    void voice.end().catch(() => undefined);
     busyRef.current = false;
     setSession(null); setSessions(null); setComposer(""); setError(null); setBusy(null); setView("chat");
+    setVoiceRepliesEnabled(false); setVoicePreferenceReady(false); setVoicePreferenceError(null);
     createReqRef.current = null; messageReqRef.current = null;
   }, [userId]);
 
@@ -201,7 +220,28 @@ export function AskWorkRate() {
     if (open && sessions === null && userId) void runRef.current({ kind: "list" });
   }, [open, sessions, userId]);
 
-  useEffect(() => { if (!open) abortRecRef.current(); }, [open]);
+  useEffect(() => {
+    if (!open || !userId) return;
+    let active = true;
+    void assistantApi.voicePreference().then(preference => {
+      if (!active) return;
+      setVoiceRepliesEnabled(preference.voiceRepliesEnabled);
+      setVoicePreferenceReady(true);
+      setVoicePreferenceError(null);
+    }).catch(() => {
+      if (active) {
+        setVoicePreferenceReady(true);
+        setVoicePreferenceError("Voice preferences could not be loaded. Quiet Assistant tools are still available.");
+      }
+    });
+    return () => { active = false; };
+  }, [open, userId]);
+  useEffect(() => {
+    if (!open) {
+      abortRecRef.current();
+      if (view === "voice") void voice.end().catch(() => undefined);
+    }
+  }, [open, view, voice.end]);
   useEffect(() => {
     const onOpen = (e: Event) => {
       const mode = (e as CustomEvent<OpenAssistantDetail | undefined>).detail?.mode;
@@ -215,8 +255,8 @@ export function AskWorkRate() {
   // Mounted once across routes; leaving the authenticated app closes the panel and releases the mic.
   const allowed = isAssistantRoute(location);
   useEffect(() => {
-    if (!allowed) { abortRecRef.current(); setOpen(false); }
-  }, [allowed]);
+    if (!allowed) { abortRecRef.current(); void voice.end().catch(() => undefined); setOpen(false); }
+  }, [allowed, voice.end]);
 
   // Original send handler, relabelled Save in the UI.
   const save = () => {
@@ -232,6 +272,7 @@ export function AskWorkRate() {
 
   const startNew = () => {
     recorder.abort();
+    void voice.end().catch(() => undefined);
     if (!createReqRef.current) createReqRef.current = newRequestId();
     void run({ kind: "create", requestId: createReqRef.current });
   };
@@ -239,6 +280,50 @@ export function AskWorkRate() {
   const toggleCapture = (enabled: boolean) => {
     const quoteId = context.type === "quote" ? context.id : session?.activeQuoteId;
     void run({ kind: "capture", enabled, quoteId });
+  };
+
+  const toggleVoiceReplies = async (enabled: boolean) => {
+    setVoicePreferenceSaving(true);
+    setVoicePreferenceError(null);
+    try {
+      const preference = await assistantApi.setVoicePreference(enabled);
+      setVoiceRepliesEnabled(preference.voiceRepliesEnabled);
+      setVoicePreferenceReady(true);
+      if (!enabled && voice.state !== "idle") {
+        try {
+          await voice.end();
+        } catch {
+          setVoicePreferenceError("Voice replies are off and your microphone has stopped, but WorkRate could not confirm provider hang-up.");
+        }
+      }
+    } catch (error) {
+      setVoicePreferenceError(describeAssistantError(error).detail);
+    } finally {
+      setVoicePreferenceSaving(false);
+    }
+  };
+
+  const startVoiceConversation = async () => {
+    if (!voiceRepliesEnabled || busy !== null || recorder.state !== "idle") return;
+    const epoch = epochRef.current.get();
+    try {
+      const current = await ensureSession(epoch);
+      if (!current || !epochRef.current.isCurrent(epoch)) return;
+      setVoicePreferenceError(null);
+      setView("voice");
+      await voice.start(current.id, contextRef.current);
+    } catch (error) {
+      setVoicePreferenceError(describeAssistantError(error).detail);
+    }
+  };
+
+  const endVoiceConversation = async () => {
+    try {
+      await voice.end();
+      setView("chat");
+    } catch (error) {
+      setVoicePreferenceError(describeAssistantError(error).detail);
+    }
   };
 
   const pending = session ? pendingActions(session.actions) : [];
@@ -278,19 +363,24 @@ export function AskWorkRate() {
               <Sparkles className="h-4 w-4 text-foreground" />
             </span>
             <div className="min-w-0 flex-1">
-              <DialogTitle className="text-base font-bold">Ask WorkRate</DialogTitle>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <DialogTitle className="text-base font-bold">Ask WorkRate</DialogTitle>
+                {contextLabel && <Badge variant="secondary" className="text-[11px]" data-testid="badge-assistant-context">{contextLabel}</Badge>}
+              </div>
               <DialogDescription className="text-xs text-muted-foreground">
-                {capture
-                  ? "Draft capture is on: notes save to a draft quote automatically. Everything else waits for your approval."
-                  : "Nothing changes until you approve it, unless you turn on draft capture."}
+                {view === "voice"
+                  ? "Speak naturally, or type. WorkRate keeps this conversation in the current Assistant session."
+                  : capture
+                    ? "Draft capture is on: notes save to a draft quote automatically. Everything else waits for your approval."
+                    : "Nothing changes until you approve it, unless you turn on draft capture."}
               </DialogDescription>
             </div>
             <div className="flex shrink-0 items-center">
-              <Button size="icon" variant="ghost" className={iconBtn} disabled={busy !== null} aria-label={view === "sessions" ? "Back" : "Conversations"}
+              <Button size="icon" variant="ghost" className={iconBtn} disabled={busy !== null || view === "voice"} aria-label={view === "sessions" ? "Back" : "Conversations"}
                 onClick={() => { if (view === "sessions") setView("chat"); else { setView("sessions"); void run({ kind: "list" }); } }} data-testid="button-assistant-sessions">
                 {view === "sessions" ? <ArrowLeft className="h-4 w-4" /> : <History className="h-4 w-4" />}
               </Button>
-              <Button size="icon" variant="ghost" className={cn(iconBtn, "hidden min-[360px]:inline-flex")} onClick={startNew} disabled={busy !== null} aria-label="New conversation" data-testid="button-assistant-new">
+              <Button size="icon" variant="ghost" className={cn(iconBtn, "hidden min-[360px]:inline-flex")} onClick={startNew} disabled={busy !== null || view === "voice"} aria-label="New conversation" data-testid="button-assistant-new">
                 <Plus className="h-4 w-4" />
               </Button>
               <Button size="icon" variant="ghost" className={iconBtn} onClick={() => setOpen(false)} aria-label="Close" data-testid="button-close-assistant">
@@ -350,7 +440,34 @@ export function AskWorkRate() {
               </div>
             ) : (
               <>
-                {view === "chat" ? (
+                {view === "voice" ? (
+                  <div className="space-y-4" data-testid="view-assistant-voice">
+                    <RealtimeVoicePanel
+                      state={voice.state}
+                      transcriptLines={voice.transcriptLines}
+                      typedText={voice.typedText}
+                      microphoneActive={voice.microphoneActive}
+                      microphoneError={voice.microphoneError}
+                      playbackError={voice.playbackError}
+                      sessionError={voice.sessionError ?? voicePreferenceError}
+                      isSendingText={voice.isSendingText}
+                      onTypedTextChange={voice.setTypedText}
+                      onSendText={text => { if (session) void voice.sendText(text, session.id); }}
+                      onToggleMicrophone={() => void voice.toggleMicrophone()}
+                      onEndConversation={() => void endVoiceConversation()}
+                    />
+                    {pending.map(action => (
+                      <ActionCard
+                        key={action.id}
+                        action={action}
+                        history={session?.actions}
+                        busy={busy !== null || voice.state === "thinking"}
+                        onDecide={(decision, input) => void run({ kind: "decide", actionId: action.id, decision, input })}
+                        onOpen={() => setOpen(false)}
+                      />
+                    ))}
+                  </div>
+                ) : view === "chat" ? (
                   <>
                     <div className="flex flex-col items-center gap-3 py-6" data-testid="visual-listening">
                       <div className="relative flex h-32 w-32 items-center justify-center">
@@ -363,7 +480,41 @@ export function AskWorkRate() {
                         </div>
                       </div>
                       <p className="text-xs text-muted-foreground">{recording ? "Listening" : "Tap the mic to start"}</p>
+                      {voiceRepliesEnabled && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          className="rounded-full"
+                          onClick={() => void startVoiceConversation()}
+                          disabled={busy !== null || recorder.state !== "idle" || !voicePreferenceReady}
+                          data-testid="button-start-voice-conversation"
+                        >
+                          <PhoneCall className="mr-2 h-4 w-4" />
+                          Start voice conversation
+                        </Button>
+                      )}
                     </div>
+
+                    <Card className="rounded-2xl" data-testid="card-voice-replies-preference">
+                      <CardContent className="space-y-2 p-3">
+                        <div className="flex items-center justify-between gap-3">
+                          <div>
+                            <p className="text-sm font-semibold">Voice replies</p>
+                            <p className="text-xs text-muted-foreground">Off keeps voice clips quiet. On enables an optional live conversation with spoken replies.</p>
+                          </div>
+                          <Switch
+                            checked={voiceRepliesEnabled}
+                            disabled={!voicePreferenceReady || voicePreferenceSaving}
+                            onCheckedChange={checked => void toggleVoiceReplies(checked)}
+                            aria-label="Voice replies"
+                            data-testid="switch-voice-replies"
+                          />
+                        </div>
+                        {voicePreferenceError && <p role="status" className="text-xs text-destructive">{voicePreferenceError}</p>}
+                        {voiceRepliesEnabled && <Badge data-testid="status-voice-replies-on">On</Badge>}
+                        {!voiceRepliesEnabled && voicePreferenceReady && <Badge variant="secondary" data-testid="status-voice-replies-off">Off</Badge>}
+                      </CardContent>
+                    </Card>
 
                     <Collapsible open={transcriptOpen} onOpenChange={setTranscriptOpen}>
                       <div className="flex items-center justify-between">
@@ -455,7 +606,7 @@ export function AskWorkRate() {
                         )}
                       </CardContent>
                     </Card>
-                    {pending.map((a) => (
+                    {view !== "voice" && pending.map((a) => (
                       <ActionCard key={a.id} action={a} history={session?.actions} busy={busy !== null} onDecide={(decision, input) => void run({ kind: "decide", actionId: a.id, decision, input })} onOpen={() => setOpen(false)} />
                     ))}
                     {decided.length > 0 && <p className="field-label pt-2">Completed actions</p>}
@@ -466,7 +617,7 @@ export function AskWorkRate() {
             )}
           </div>
 
-          {view !== "sessions" && (
+          {view !== "sessions" && view !== "voice" && (
             <footer className="flex items-center gap-1.5 border-t bg-card px-2 pt-3 min-[361px]:gap-2 min-[361px]:px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
               <Button
                 size="icon"

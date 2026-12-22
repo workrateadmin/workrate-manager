@@ -29,16 +29,25 @@ import type {
   AssistantAudioInput,
   AssistantCaptureInput,
   AssistantDecisionInput,
+  AssistantRealtimeCall,
+  AssistantRealtimeCallInput,
+  AssistantRealtimeTurnInput,
+  AssistantRealtimeTurnResult,
   AssistantSessionInput,
   AssistantSessionState,
   AssistantSessionSummary,
   AssistantTranscript,
   AssistantTurnInput,
+  AssistantVoicePreference,
+  AssistantVoicePreferenceInput,
   BillingCatalog,
   BillingHostedUrl,
   BillingOverview,
   BillingSelectionInput,
   BillingSimulationInput,
+  CalendarEvent,
+  CalendarEventInput,
+  CalendarEventUpdate,
   ChatMessageInput,
   ChatSession,
   ChatSessionWithMessages,
@@ -107,6 +116,7 @@ import type {
   JobScheduleUpdate,
   JobUpdate,
   ListAiCallsParams,
+  ListCalendarEventsParams,
   ListEnquiriesParams,
   ListFinanceExpensesParams,
   ListFinanceIncomeParams,
@@ -726,6 +736,363 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getTranscribeAssistantAudioMutationOptions(options));
+    }
+
+export const getGetAssistantVoicePreferenceUrl = () => {
+
+
+
+
+  return `/api/assistant/preferences/voice`
+}
+
+/**
+ * @summary Get the authenticated user's voice reply preference
+ */
+export const getAssistantVoicePreference = async ( options?: Parameters<typeof customFetch>[1]): Promise<AssistantVoicePreference> => {
+
+  return customFetch<AssistantVoicePreference>(getGetAssistantVoicePreferenceUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAssistantVoicePreferenceQueryKey = () => {
+    return [
+    `/api/assistant/preferences/voice`
+    ] as const;
+    }
+
+
+export const getGetAssistantVoicePreferenceQueryOptions = <TData = Awaited<ReturnType<typeof getAssistantVoicePreference>>, TError = ErrorType<unknown>>( options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssistantVoicePreference>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAssistantVoicePreferenceQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAssistantVoicePreference>>> = ({ signal }) => getAssistantVoicePreference({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAssistantVoicePreference>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetAssistantVoicePreferenceQueryResult = NonNullable<Awaited<ReturnType<typeof getAssistantVoicePreference>>>
+export type GetAssistantVoicePreferenceQueryError = ErrorType<unknown>
+
+
+/**
+ * @summary Get the authenticated user's voice reply preference
+ */
+
+export function useGetAssistantVoicePreference<TData = Awaited<ReturnType<typeof getAssistantVoicePreference>>, TError = ErrorType<unknown>>(
+  options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getAssistantVoicePreference>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetAssistantVoicePreferenceQueryOptions(options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateAssistantVoicePreferenceUrl = () => {
+
+
+
+
+  return `/api/assistant/preferences/voice`
+}
+
+export const updateAssistantVoicePreference = async (assistantVoicePreferenceInput: AssistantVoicePreferenceInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantVoicePreference> => {
+
+  return customFetch<AssistantVoicePreference>(getUpdateAssistantVoicePreferenceUrl(),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantVoicePreferenceInput)
+  }
+);}
+
+
+
+
+
+export const getUpdateAssistantVoicePreferenceMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssistantVoicePreference>>, TError,{data: BodyType<AssistantVoicePreferenceInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAssistantVoicePreference>>, TError,{data: BodyType<AssistantVoicePreferenceInput>}, TContext> => {
+
+const mutationKey = ['updateAssistantVoicePreference'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAssistantVoicePreference>>, {data: BodyType<AssistantVoicePreferenceInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  updateAssistantVoicePreference(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAssistantVoicePreferenceMutationResult = NonNullable<Awaited<ReturnType<typeof updateAssistantVoicePreference>>>
+    export type UpdateAssistantVoicePreferenceMutationBody = BodyType<AssistantVoicePreferenceInput>
+    export type UpdateAssistantVoicePreferenceMutationError = ErrorType<unknown>
+
+    export const useUpdateAssistantVoicePreference = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAssistantVoicePreference>>, TError,{data: BodyType<AssistantVoicePreferenceInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateAssistantVoicePreference>>,
+        TError,
+        {data: BodyType<AssistantVoicePreferenceInput>},
+        TContext
+      > => {
+      return useMutation(getUpdateAssistantVoicePreferenceMutationOptions(options));
+    }
+
+export const getStartAssistantRealtimeCallUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/realtime`
+}
+
+/**
+ * @summary Negotiate an authenticated browser Realtime voice call
+ */
+export const startAssistantRealtimeCall = async (id: string,
+    assistantRealtimeCallInput: AssistantRealtimeCallInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantRealtimeCall> => {
+
+  return customFetch<AssistantRealtimeCall>(getStartAssistantRealtimeCallUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantRealtimeCallInput)
+  }
+);}
+
+
+
+
+
+export const getStartAssistantRealtimeCallMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext> => {
+
+const mutationKey = ['startAssistantRealtimeCall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, {id: string;data: BodyType<AssistantRealtimeCallInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  startAssistantRealtimeCall(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type StartAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof startAssistantRealtimeCall>>>
+    export type StartAssistantRealtimeCallMutationBody = BodyType<AssistantRealtimeCallInput>
+    export type StartAssistantRealtimeCallMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Negotiate an authenticated browser Realtime voice call
+ */
+export const useStartAssistantRealtimeCall = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof startAssistantRealtimeCall>>,
+        TError,
+        {id: string;data: BodyType<AssistantRealtimeCallInput>},
+        TContext
+      > => {
+      return useMutation(getStartAssistantRealtimeCallMutationOptions(options));
+    }
+
+export const getSendAssistantRealtimeTurnUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/realtime/turns`
+}
+
+/**
+ * @summary Process one Realtime transcript through WorkRate Assistant
+ */
+export const sendAssistantRealtimeTurn = async (id: string,
+    assistantRealtimeTurnInput: AssistantRealtimeTurnInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantRealtimeTurnResult> => {
+
+  return customFetch<AssistantRealtimeTurnResult>(getSendAssistantRealtimeTurnUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantRealtimeTurnInput)
+  }
+);}
+
+
+
+
+
+export const getSendAssistantRealtimeTurnMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>, TError,{id: string;data: BodyType<AssistantRealtimeTurnInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>, TError,{id: string;data: BodyType<AssistantRealtimeTurnInput>}, TContext> => {
+
+const mutationKey = ['sendAssistantRealtimeTurn'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>, {id: string;data: BodyType<AssistantRealtimeTurnInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  sendAssistantRealtimeTurn(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type SendAssistantRealtimeTurnMutationResult = NonNullable<Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>>
+    export type SendAssistantRealtimeTurnMutationBody = BodyType<AssistantRealtimeTurnInput>
+    export type SendAssistantRealtimeTurnMutationError = ErrorType<unknown>
+
+    /**
+ * @summary Process one Realtime transcript through WorkRate Assistant
+ */
+export const useSendAssistantRealtimeTurn = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>, TError,{id: string;data: BodyType<AssistantRealtimeTurnInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof sendAssistantRealtimeTurn>>,
+        TError,
+        {id: string;data: BodyType<AssistantRealtimeTurnInput>},
+        TContext
+      > => {
+      return useMutation(getSendAssistantRealtimeTurnMutationOptions(options));
+    }
+
+export const getEndAssistantRealtimeCallUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/realtime/end`
+}
+
+/**
+ * @summary End the current Realtime call and release its microphone session
+ */
+export const endAssistantRealtimeCall = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+
+  return customFetch<AssistantSessionState>(getEndAssistantRealtimeCallUrl(id),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getEndAssistantRealtimeCallMutationOptions = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext> => {
+
+const mutationKey = ['endAssistantRealtimeCall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, {id: string}> = (props) => {
+          const {id} = props ?? {};
+
+          return  endAssistantRealtimeCall(id,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type EndAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof endAssistantRealtimeCall>>>
+
+    export type EndAssistantRealtimeCallMutationError = ErrorType<unknown>
+
+    /**
+ * @summary End the current Realtime call and release its microphone session
+ */
+export const useEndAssistantRealtimeCall = <TError = ErrorType<unknown>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof endAssistantRealtimeCall>>,
+        TError,
+        {id: string},
+        TContext
+      > => {
+      return useMutation(getEndAssistantRealtimeCallMutationOptions(options));
     }
 
 export const getHealthCheckUrl = () => {
@@ -3938,6 +4305,310 @@ export const useScheduleJob = <TError = ErrorType<ApiError>,
         TContext
       > => {
       return useMutation(getScheduleJobMutationOptions(options));
+    }
+
+export const getListCalendarEventsUrl = (params: ListCalendarEventsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/calendar/events?${stringifiedParams}` : `/api/calendar/events`
+}
+
+/**
+ * @summary List tenant-owned calendar events in a time range
+ */
+export const listCalendarEvents = async (params: ListCalendarEventsParams, options?: Parameters<typeof customFetch>[1]): Promise<CalendarEvent[]> => {
+
+  return customFetch<CalendarEvent[]>(getListCalendarEventsUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListCalendarEventsQueryKey = (params?: ListCalendarEventsParams,) => {
+    return [
+    `/api/calendar/events`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getListCalendarEventsQueryOptions = <TData = Awaited<ReturnType<typeof listCalendarEvents>>, TError = ErrorType<void>>(params: ListCalendarEventsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listCalendarEvents>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListCalendarEventsQueryKey(params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listCalendarEvents>>> = ({ signal }) => listCalendarEvents(params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listCalendarEvents>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type ListCalendarEventsQueryResult = NonNullable<Awaited<ReturnType<typeof listCalendarEvents>>>
+export type ListCalendarEventsQueryError = ErrorType<void>
+
+
+/**
+ * @summary List tenant-owned calendar events in a time range
+ */
+
+export function useListCalendarEvents<TData = Awaited<ReturnType<typeof listCalendarEvents>>, TError = ErrorType<void>>(
+ params: ListCalendarEventsParams, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof listCalendarEvents>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getListCalendarEventsQueryOptions(params,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getCreateCalendarEventUrl = () => {
+
+
+
+
+  return `/api/calendar/events`
+}
+
+/**
+ * @summary Create a calendar event
+ */
+export const createCalendarEvent = async (calendarEventInput: CalendarEventInput, options?: Parameters<typeof customFetch>[1]): Promise<CalendarEvent> => {
+
+  return customFetch<CalendarEvent>(getCreateCalendarEventUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(calendarEventInput)
+  }
+);}
+
+
+
+
+
+export const getCreateCalendarEventMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCalendarEvent>>, TError,{data: BodyType<CalendarEventInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createCalendarEvent>>, TError,{data: BodyType<CalendarEventInput>}, TContext> => {
+
+const mutationKey = ['createCalendarEvent'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createCalendarEvent>>, {data: BodyType<CalendarEventInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  createCalendarEvent(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateCalendarEventMutationResult = NonNullable<Awaited<ReturnType<typeof createCalendarEvent>>>
+    export type CreateCalendarEventMutationBody = BodyType<CalendarEventInput>
+    export type CreateCalendarEventMutationError = ErrorType<void>
+
+    /**
+ * @summary Create a calendar event
+ */
+export const useCreateCalendarEvent = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createCalendarEvent>>, TError,{data: BodyType<CalendarEventInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof createCalendarEvent>>,
+        TError,
+        {data: BodyType<CalendarEventInput>},
+        TContext
+      > => {
+      return useMutation(getCreateCalendarEventMutationOptions(options));
+    }
+
+export const getGetCalendarEventUrl = (id: number,) => {
+
+
+
+
+  return `/api/calendar/events/${id}`
+}
+
+/**
+ * @summary Get one tenant-owned calendar event
+ */
+export const getCalendarEvent = async (id: number, options?: Parameters<typeof customFetch>[1]): Promise<CalendarEvent> => {
+
+  return customFetch<CalendarEvent>(getGetCalendarEventUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetCalendarEventQueryKey = (id: number,) => {
+    return [
+    `/api/calendar/events/${id}`
+    ] as const;
+    }
+
+
+export const getGetCalendarEventQueryOptions = <TData = Awaited<ReturnType<typeof getCalendarEvent>>, TError = ErrorType<void>>(id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCalendarEvent>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetCalendarEventQueryKey(id);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getCalendarEvent>>> = ({ signal }) => getCalendarEvent(id, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getCalendarEvent>>, TError, TData> & { queryKey: QueryKey }
+}
+
+export type GetCalendarEventQueryResult = NonNullable<Awaited<ReturnType<typeof getCalendarEvent>>>
+export type GetCalendarEventQueryError = ErrorType<void>
+
+
+/**
+ * @summary Get one tenant-owned calendar event
+ */
+
+export function useGetCalendarEvent<TData = Awaited<ReturnType<typeof getCalendarEvent>>, TError = ErrorType<void>>(
+ id: number, options?: { query?:UseQueryOptions<Awaited<ReturnType<typeof getCalendarEvent>>, TError, TData>, request?: SecondParameter<typeof customFetch>}
+
+ ):  UseQueryResult<TData, TError> & { queryKey: QueryKey } {
+
+  const queryOptions = getGetCalendarEventQueryOptions(id,options)
+
+  const query = useQuery(queryOptions) as  UseQueryResult<TData, TError> & { queryKey: QueryKey };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+
+export const getUpdateCalendarEventUrl = (id: number,) => {
+
+
+
+
+  return `/api/calendar/events/${id}`
+}
+
+/**
+ * @summary Update or reschedule a calendar event
+ */
+export const updateCalendarEvent = async (id: number,
+    calendarEventUpdate: CalendarEventUpdate, options?: Parameters<typeof customFetch>[1]): Promise<CalendarEvent> => {
+
+  return customFetch<CalendarEvent>(getUpdateCalendarEventUrl(id),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(calendarEventUpdate)
+  }
+);}
+
+
+
+
+
+export const getUpdateCalendarEventMutationOptions = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCalendarEvent>>, TError,{id: number;data: BodyType<CalendarEventUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateCalendarEvent>>, TError,{id: number;data: BodyType<CalendarEventUpdate>}, TContext> => {
+
+const mutationKey = ['updateCalendarEvent'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateCalendarEvent>>, {id: number;data: BodyType<CalendarEventUpdate>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  updateCalendarEvent(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateCalendarEventMutationResult = NonNullable<Awaited<ReturnType<typeof updateCalendarEvent>>>
+    export type UpdateCalendarEventMutationBody = BodyType<CalendarEventUpdate>
+    export type UpdateCalendarEventMutationError = ErrorType<void>
+
+    /**
+ * @summary Update or reschedule a calendar event
+ */
+export const useUpdateCalendarEvent = <TError = ErrorType<void>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateCalendarEvent>>, TError,{id: number;data: BodyType<CalendarEventUpdate>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof updateCalendarEvent>>,
+        TError,
+        {id: number;data: BodyType<CalendarEventUpdate>},
+        TContext
+      > => {
+      return useMutation(getUpdateCalendarEventMutationOptions(options));
     }
 
 export const getConvertEnquiryToJobUrl = (id: number,) => {

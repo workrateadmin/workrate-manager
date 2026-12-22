@@ -15,5 +15,6 @@ export interface AssistantAction {
   title: string;
   input: AssistantActionInput;
   status: AssistantActionStatus;
+  preview?: string;
   result?: AssistantActionResult;
 }

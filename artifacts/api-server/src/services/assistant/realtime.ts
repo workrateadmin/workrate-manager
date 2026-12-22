@@ -1,0 +1,97 @@
+import { AssistantError } from "./contracts";
+
+export const WORKRATE_REALTIME_MODEL = "gpt-realtime-2.1";
+
+const instructions = [
+  "You are the spoken interface to WorkRate Assistant, a personal assistant for a UK sole trader.",
+  "For every user utterance, call submit_workrate_turn exactly once with the user's words.",
+  "Do not answer from memory or invent business data. WorkRate's existing Assistant action layer is authoritative.",
+  "After the tool returns, speak its reply briefly and naturally. Never say an action is done unless the tool says it succeeded.",
+  "If the tool says approval is required, explain the exact action and ask whether to proceed. A spoken yes is routed through WorkRate's existing approval flow; on-screen approve and cancel controls remain available.",
+  "If the tool asks a question or reports ambiguity, ask that one concise clarification and wait.",
+  "Keep names, dates, times and amounts exact. Do not read long records aloud.",
+].join(" ");
+
+export function buildRealtimeSessionUpdate() {
+  return {
+    type: "session.update",
+    session: {
+      type: "realtime",
+      model: WORKRATE_REALTIME_MODEL,
+      instructions,
+      output_modalities: ["audio"],
+      audio: {
+        input: {
+          noise_reduction: { type: "near_field" },
+          transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
+          turn_detection: {
+            type: "server_vad",
+            create_response: true,
+            interrupt_response: true,
+            prefix_padding_ms: 300,
+            silence_duration_ms: 650,
+            threshold: 0.5,
+          },
+        },
+        output: { voice: "marin" },
+      },
+      tools: [{
+        type: "function",
+        name: "submit_workrate_turn",
+        description: "Send the user's exact spoken or typed request to the authenticated WorkRate Assistant action layer.",
+        parameters: {
+          type: "object",
+          properties: { text: { type: "string", minLength: 1, maxLength: 12000 } },
+          required: ["text"],
+          additionalProperties: false,
+        },
+        strict: true,
+      }],
+      tool_choice: "required",
+      parallel_tool_calls: false,
+      max_output_tokens: 700,
+      tracing: null,
+    },
+  };
+}
+
+export type RealtimeCallResult = { callId: string; answerSdp: string };
+type Fetcher = typeof fetch;
+
+export async function createRealtimeCall(
+  offerSdp: string,
+  fetcher: Fetcher = fetch,
+  apiKey = process.env.OPENAI_API_KEY,
+): Promise<RealtimeCallResult> {
+  if (!apiKey) throw new AssistantError("OpenAI Realtime is not configured on the WorkRate server.", 503);
+  const response = await fetcher(`https://api.openai.com/v1/realtime/calls?model=${WORKRATE_REALTIME_MODEL}`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/sdp" },
+    body: offerSdp,
+    signal: AbortSignal.timeout(20_000),
+  });
+  if (!response.ok) throw new AssistantError("OpenAI Realtime could not start the voice session. Try again or continue by text.", 502);
+  const location = response.headers.get("location");
+  const callId = location?.split("/").filter(Boolean).at(-1);
+  const answerSdp = await response.text();
+  if (!callId || !/^[A-Za-z0-9_-]{1,200}$/.test(callId) || !answerSdp.trim()) {
+    throw new AssistantError("OpenAI Realtime returned an incomplete voice-session response.", 502);
+  }
+  return { callId, answerSdp };
+}
+
+export async function hangupRealtimeCall(
+  callId: string,
+  fetcher: Fetcher = fetch,
+  apiKey = process.env.OPENAI_API_KEY,
+): Promise<void> {
+  if (!apiKey) return;
+  const response = await fetcher(`https://api.openai.com/v1/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}` },
+    signal: AbortSignal.timeout(8_000),
+  });
+  if (!response.ok && response.status !== 404) {
+    throw new AssistantError("The voice call ended in WorkRate, but its provider connection did not confirm hang-up.", 502);
+  }
+}

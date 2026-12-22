@@ -3,7 +3,10 @@ import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, assistantSessionsTable as sessions, assistantActionsTable as audit, companiesTable, quotesTable } from "@workspace/db";
 import { tenantEntitlements } from "../billing/authorization";
 import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext } from "./contracts";
-import { executeTool, targetVersion, ownedQuote, assertEditableDraft, type AssistantTx } from "./tools";
+import {
+  executeTool, targetVersion, ownedQuote, ownedJob, assertEditableDraft,
+  previewAssistantAction, type AssistantTx,
+} from "./tools";
 import { planTurn, transcribeChunk, type AssistantPlan } from "./provider";
 
 const scope = (owner: string, id: string) => and(eq(sessions.ownerUserId, owner), eq(sessions.id, id));
@@ -104,6 +107,53 @@ function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
   return result.text + (result.data ? `\n\n${JSON.stringify(result.data, null, 2)}` : "");
 }
 export function assertActionTarget(state: SessionState, action: Action, text: string, context: PageContext, current: unknown) {
+  if (action.tool === "update_job_cost") {
+    const jobId = Number(action.input.id);
+    const costId = Number(action.input.costId);
+    const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
+    const lastAction = state.actions.at(-1);
+    if (context.type !== "job" || context.id !== jobId || Number(record.id) !== jobId) {
+      throw new AssistantError("Open the Job whose cost you want to correct. WorkRate will not guess the Job.");
+    }
+    if (!lastAction || lastAction.tool !== "add_job_cost" || lastAction.status !== "succeeded"
+      || Number(lastAction.input.id) !== jobId) {
+      throw new AssistantError("I can only correct a cost WorkRate just added in this conversation.");
+    }
+    const start = lastAction.result?.text.search(/\n\s*[\[{]/) ?? -1;
+    let result: Record<string, unknown> | null = null;
+    if (start >= 0 && lastAction.result?.text) {
+      try { result = JSON.parse(lastAction.result.text.slice(start).trim()) as Record<string, unknown>; } catch { /* fail closed */ }
+    }
+    const items = Array.isArray(result?.items) ? result.items as Array<Record<string, unknown>> : [];
+    if (!items.some(item => Number(item.id) === costId && item.kind === action.input.kind && item.hasReceipt === false)) {
+      throw new AssistantError("I could not verify that cost as the one just added. Nothing was changed.");
+    }
+    return;
+  }
+  if (action.tool === "create_calendar_event" || action.tool === "update_calendar_event") {
+    if (action.tool === "update_calendar_event") {
+      const lastRead = [...state.actions].reverse().find(item =>
+        item.tool === "read_calendar_events" && item.status === "succeeded",
+      );
+      let readData: Record<string, unknown> | null = null;
+      const start = lastRead?.result?.text.search(/\n\s*[\[{]/) ?? -1;
+      if (start >= 0 && lastRead?.result?.text) {
+        try { readData = JSON.parse(lastRead.result.text.slice(start).trim()) as Record<string, unknown>; } catch { /* fail closed */ }
+      }
+      const events = Array.isArray(readData?.events) ? readData.events as Array<Record<string, unknown>> : [];
+      if (!events.some(event => Number(event.id) === Number(action.input.id))) {
+        throw new AssistantError("Read the matching calendar event before changing it. Nothing was changed.");
+      }
+    }
+    const jobId = action.input.jobId;
+    if (jobId == null || action.tool === "update_calendar_event") return;
+    const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
+    if (context.type === "job" && context.id === Number(jobId) && Number(record.id) === Number(jobId)) return;
+    const search = [...state.actions].reverse().find(item => item.tool === "search_customers" && item.status === "succeeded");
+    if (search?.candidates?.filter(candidate => candidate.type === "job").length === 1
+      && search.candidates.some(candidate => candidate.type === "job" && candidate.id === Number(jobId))) return;
+    throw new AssistantError("Open the intended Job or select one matching Job before linking this event.");
+  }
   if (!writeTools.has(action.tool) || action.input.id == null) return;
   const type = action.tool.includes("quote") ? "quote" : action.tool.includes("enquiry") ? "enquiry" : "job";
   const target = Number(action.input.id);
@@ -145,9 +195,10 @@ export async function processMessage(owner: string, id: string, input: { request
           ? quoteSourceForAction(state) : input.text;
         const action: Action = { id: randomUUID(), ...parsed, title: plan.title || parsed.tool.replaceAll("_", " "), status: "pending", sourceText };
         assertActionTarget(state, action, input.text, input.context, record);
+        action.preview = await previewAssistantAction(tx, owner, action.tool, action.input);
         action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);
         if (!writeTools.has(action.tool) || mayAutosave(state, action)) {
-          const result = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion);
+          const result = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion, action.id);
           action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
           action.candidates = result.candidates;
           messages[1].content += `\n\n${formatResult(result)}`;
@@ -177,13 +228,164 @@ export async function processMessage(owner: string, id: string, input: { request
     throw error;
   }
 }
-export async function decideAction(owner: string, id: string, actionId: string, decision: "approve" | "cancel", edited?: Record<string, unknown>) {
+export async function reserveRealtimeCall(owner: string, id: string, requestId: string, context: PageContext) {
   return locked(owner, id, async (tx, state) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`assistant-voice:${owner}`}))`);
+    const [otherActive] = await tx.select({ id: sessions.id }).from(sessions).where(and(
+      eq(sessions.ownerUserId, owner),
+      sql`${sessions.id} <> ${id}`,
+      sql`${sessions.state}->'voiceCall'->>'status' in ('starting', 'active', 'ending')`,
+    )).limit(1);
+    if (otherActive) throw new AssistantError("End the other WorkRate voice conversation before starting another.", 409);
+    if (state.voiceCall) throw new AssistantError("This conversation already has a voice session. End it before starting another.", 409);
+    state.voiceCall = { status: "starting", requestId, context, startedAt: new Date().toISOString() };
+    return state;
+  });
+}
+
+export async function activateRealtimeCall(owner: string, id: string, requestId: string, providerCallId: string) {
+  return locked(owner, id, async (_tx, state) => {
+    if (state.voiceCall?.requestId !== requestId || state.voiceCall.status !== "starting") {
+      throw new AssistantError("The voice session changed before it could connect. End it and start again.", 409);
+    }
+    state.voiceCall.status = "active";
+    state.voiceCall.providerCallId = providerCallId;
+    return state;
+  });
+}
+
+export async function failRealtimeCallStart(owner: string, id: string, requestId: string) {
+  return locked(owner, id, async (_tx, state) => {
+    if (state.voiceCall?.requestId === requestId && state.voiceCall.status === "starting") delete state.voiceCall;
+    return state;
+  });
+}
+
+export async function markRealtimeCallEnding(owner: string, id: string) {
+  return locked(owner, id, async (_tx, state) => {
+    if (!state.voiceCall) return null;
+    state.voiceCall.status = "ending";
+    return state.voiceCall.providerCallId ?? null;
+  });
+}
+
+export async function finishRealtimeCall(owner: string, id: string, providerCallId?: string) {
+  return locked(owner, id, async (_tx, state) => {
+    if (!providerCallId || state.voiceCall?.providerCallId === providerCallId) delete state.voiceCall;
+    return state;
+  });
+}
+
+function realtimeRequestId(owner: string, sessionId: string, callId: string, toolCallId: string) {
+  return `voice:${createHash("sha256").update(`${owner}:${sessionId}:${callId}:${toolCallId}`).digest("hex")}`;
+}
+
+function isVoiceConfirmation(text: string, decision: "approve" | "cancel") {
+  const normalized = text.trim().toLowerCase().replace(/[.!?]+$/g, "").replace(/\s+/g, " ");
+  return decision === "approve"
+    ? /^(?:yes|yeah|yep|yup|sure|okay|ok|go ahead|please do|do it|approve|that's right|that is right)$/.test(normalized)
+    : /^(?:no|nope|nah|cancel|don't|do not|leave it|not now)$/.test(normalized);
+}
+
+function safeSpokenText(content: string) {
+  return content.replace(/\n\s*\n(?:\{|\[)[\s\S]*$/m, "").trim().slice(0, 6000);
+}
+
+function voiceToolReply(state: SessionState) {
+  const pending = state.actions.filter(action => action.status === "pending");
+  if (pending.length === 1) {
+    const action = pending[0];
+    return {
+      reply: `Approval required. ${action.preview ?? `WorkRate prepared ${action.title}.`} Ask whether to proceed. Do not say it is done.`,
+      approvalRequired: true,
+    };
+  }
+  if (pending.length > 1) {
+    return { reply: `There are ${pending.length} proposed actions. Ask which one the user means.`, approvalRequired: true };
+  }
+  const latest = [...state.messages].reverse().find(message => message.role === "assistant");
+  const latestAction = [...state.actions].reverse().find(action =>
+    !!action.result?.text && !!latest?.content.includes(action.result.text),
+  );
+  return {
+    reply: safeSpokenText(latestAction?.result?.text ?? latest?.content ?? "I couldn't find a response. Please try again."),
+    approvalRequired: false,
+  };
+}
+
+export async function processRealtimeTurn(
+  owner: string,
+  id: string,
+  input: { callId: string; toolCallId: string; text: string; context: PageContext },
+) {
+  const state = await readSession(owner, id);
+  if (state.voiceCall?.status !== "active" || state.voiceCall.providerCallId !== input.callId) {
+    throw new AssistantError("This voice session has ended. Start a new conversation to continue.", 409);
+  }
+  const context = input.context.type === "page" && state.voiceCall.context.type !== "page"
+    ? state.voiceCall.context : input.context;
+  const requestId = realtimeRequestId(owner, id, input.callId, input.toolCallId);
+  if (state.requests.includes(requestId)) return { session: state, ...voiceToolReply(state) };
+  const pending = state.actions.filter(action => action.status === "pending");
+  if (pending.length === 1 && isVoiceConfirmation(input.text, "approve")) {
+    const updated = await decideAction(owner, id, pending[0].id, "approve", undefined, { requestId, text: input.text });
+    return { session: updated, ...voiceToolReply(updated) };
+  }
+  if (pending.length === 1 && isVoiceConfirmation(input.text, "cancel")) {
+    const updated = await decideAction(owner, id, pending[0].id, "cancel", undefined, { requestId, text: input.text });
+    return { session: updated, ...voiceToolReply(updated) };
+  }
+  if (pending.length > 1 && (isVoiceConfirmation(input.text, "approve") || isVoiceConfirmation(input.text, "cancel"))) {
+    const updated = await locked(owner, id, async (_tx, current) => {
+      if (!current.requests.includes(requestId)) {
+        current.messages.push(
+          { id: requestId, role: "user", content: input.text },
+          { id: `voice-reply:${requestId}`, role: "assistant", content: "Which proposed action do you mean?" },
+        );
+        current.requests.push(requestId);
+      }
+      return current;
+    });
+    return { session: updated, reply: "Which proposed action do you mean?", approvalRequired: true };
+  }
+  try {
+    const updated = await processMessage(owner, id, {
+      requestId, text: input.text, context,
+    });
+    return { session: updated, ...voiceToolReply(updated) };
+  } catch (error) {
+    if (error instanceof AssistantError && error.status < 500) {
+      const recovered = await readSession(owner, id);
+      return {
+        session: recovered,
+        reply: safeSpokenText(error.message),
+        approvalRequired: recovered.actions.some(action => action.status === "pending"),
+      };
+    }
+    throw error;
+  }
+}
+
+export async function decideAction(
+  owner: string,
+  id: string,
+  actionId: string,
+  decision: "approve" | "cancel",
+  edited?: Record<string, unknown>,
+  voiceTurn?: { requestId: string; text: string },
+) {
+  return locked(owner, id, async (tx, state) => {
+    if (voiceTurn && state.requests.includes(voiceTurn.requestId)) return state;
     const action = state.actions.find(a => a.id === actionId);
     if (!action) throw new AssistantError("Proposed action not found.", 404);
+    if (voiceTurn) {
+      state.messages.push({ id: voiceTurn.requestId, role: "user", content: voiceTurn.text });
+      state.requests.push(voiceTurn.requestId);
+    }
     if (action.status !== "pending") return state; // concurrent/retried approvals execute only once
     if (decision === "cancel") {
       action.status = "cancelled";
+      if (voiceTurn) state.messages.push({ id: `voice-reply:${voiceTurn.requestId}`, role: "assistant", content: "Cancelled. Nothing was changed." });
       await logAction(tx, owner, state, action, "cancelled", action.id);
       return state;
     }
@@ -192,7 +394,7 @@ export async function decideAction(owner: string, id: string, actionId: string, 
     const next = parseTool(action.tool, edited ?? action.input);
     if (next.input.id !== action.input.id) throw new AssistantError("The target record cannot be changed in an approval. Ask for a new action.");
     try {
-      const result = await tx.transaction(savepoint => executeTool(savepoint, owner, action.tool, next.input, action.sourceText ?? "", action.recordVersion));
+      const result = await tx.transaction(savepoint => executeTool(savepoint, owner, action.tool, next.input, action.sourceText ?? "", action.recordVersion, action.id));
       action.input = next.input; action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
       state.messages.push({ id: randomUUID(), role: "assistant", content: action.result.text });
     } catch (error) {

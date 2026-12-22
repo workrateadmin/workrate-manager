@@ -80,6 +80,7 @@ export const CreateAssistantSessionResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -107,6 +108,7 @@ export const GetAssistantSessionResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -148,6 +150,7 @@ export const SendAssistantMessageResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -181,6 +184,7 @@ export const DecideAssistantActionResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -213,6 +217,7 @@ export const SetAssistantCaptureResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -247,6 +252,7 @@ export const TranscribeAssistantAudioResponse = zod.object({
   "title": zod.string(),
   "input": zod.record(zod.string(), zod.unknown()),
   "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
   "result": zod.object({
   "text": zod.string(),
   "href": zod.string().optional()
@@ -255,6 +261,141 @@ export const TranscribeAssistantAudioResponse = zod.object({
   "capture": zod.boolean(),
   "activeQuoteId": zod.number().optional()
 }).optional()
+})
+
+
+/**
+ * @summary Get the authenticated user's voice reply preference
+ */
+export const GetAssistantVoicePreferenceResponse = zod.object({
+  "voiceRepliesEnabled": zod.boolean()
+})
+
+
+export const UpdateAssistantVoicePreferenceBody = zod.object({
+  "voiceRepliesEnabled": zod.boolean()
+})
+
+export const UpdateAssistantVoicePreferenceResponse = zod.object({
+  "voiceRepliesEnabled": zod.boolean()
+})
+
+
+/**
+ * @summary Negotiate an authenticated browser Realtime voice call
+ */
+export const StartAssistantRealtimeCallParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const startAssistantRealtimeCallBodyRequestIdMin = 36;
+export const startAssistantRealtimeCallBodyRequestIdMax = 36;
+
+
+export const startAssistantRealtimeCallBodyRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const startAssistantRealtimeCallBodyOfferSdpMax = 200000;
+
+
+
+export const StartAssistantRealtimeCallBody = zod.object({
+  "requestId": zod.string().min(startAssistantRealtimeCallBodyRequestIdMin).max(startAssistantRealtimeCallBodyRequestIdMax).regex(startAssistantRealtimeCallBodyRequestIdRegExp),
+  "offerSdp": zod.string().min(1).max(startAssistantRealtimeCallBodyOfferSdpMax),
+  "context": zod.object({
+  "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),
+  "id": zod.number().optional(),
+  "page": zod.string().optional()
+})
+})
+
+export const StartAssistantRealtimeCallResponse = zod.object({
+  "answerSdp": zod.string(),
+  "callId": zod.string(),
+  "sessionUpdate": zod.record(zod.string(), zod.unknown())
+})
+
+
+/**
+ * @summary Process one Realtime transcript through WorkRate Assistant
+ */
+export const SendAssistantRealtimeTurnParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const sendAssistantRealtimeTurnBodyCallIdMax = 200;
+
+export const sendAssistantRealtimeTurnBodyToolCallIdMax = 200;
+
+export const sendAssistantRealtimeTurnBodyTextMax = 12000;
+
+
+
+export const SendAssistantRealtimeTurnBody = zod.object({
+  "callId": zod.string().min(1).max(sendAssistantRealtimeTurnBodyCallIdMax),
+  "toolCallId": zod.string().min(1).max(sendAssistantRealtimeTurnBodyToolCallIdMax),
+  "text": zod.string().min(1).max(sendAssistantRealtimeTurnBodyTextMax),
+  "context": zod.object({
+  "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),
+  "id": zod.number().optional(),
+  "page": zod.string().optional()
+})
+})
+
+export const SendAssistantRealtimeTurnResponse = zod.object({
+  "session": zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
+}),
+  "reply": zod.string(),
+  "approvalRequired": zod.boolean()
+})
+
+
+/**
+ * @summary End the current Realtime call and release its microphone session
+ */
+export const EndAssistantRealtimeCallParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const EndAssistantRealtimeCallResponse = zod.object({
+  "id": zod.string(),
+  "messages": zod.array(zod.object({
+  "id": zod.string(),
+  "role": zod.enum(['user', 'assistant']),
+  "content": zod.string()
+})),
+  "actions": zod.array(zod.object({
+  "id": zod.string(),
+  "tool": zod.string(),
+  "title": zod.string(),
+  "input": zod.record(zod.string(), zod.unknown()),
+  "status": zod.enum(['pending', 'approved', 'cancelled', 'succeeded', 'failed']),
+  "preview": zod.string().optional(),
+  "result": zod.object({
+  "text": zod.string(),
+  "href": zod.string().optional()
+}).optional()
+})),
+  "capture": zod.boolean(),
+  "activeQuoteId": zod.number().optional()
 })
 
 
@@ -2112,6 +2253,165 @@ export const ScheduleJobResponse = zod.object({
   "attachmentUrls": zod.string().nullish(),
   "createdAt": zod.coerce.date(),
   "updatedAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary List tenant-owned calendar events in a time range
+ */
+export const listCalendarEventsQueryCustomerNameMax = 100;
+
+
+
+export const ListCalendarEventsQueryParams = zod.object({
+  "from": zod.date(),
+  "to": zod.date(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']).optional(),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']).optional(),
+  "customerName": zod.coerce.string().max(listCalendarEventsQueryCustomerNameMax).optional()
+})
+
+export const ListCalendarEventsResponseItem = zod.object({
+  "id": zod.number(),
+  "customerName": zod.string(),
+  "title": zod.string(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']),
+  "startsAt": zod.coerce.date(),
+  "endsAt": zod.coerce.date(),
+  "location": zod.string().nullable(),
+  "notes": zod.string().nullable(),
+  "jobId": zod.number().nullable(),
+  "jobLabel": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "legacy": zod.boolean(),
+  "dateOnly": zod.coerce.date().nullable()
+})
+export const ListCalendarEventsResponse = zod.array(ListCalendarEventsResponseItem)
+
+
+/**
+ * @summary Create a calendar event
+ */
+export const createCalendarEventBodyCustomerNameMax = 300;
+
+export const createCalendarEventBodyTitleMax = 200;
+
+
+export const createCalendarEventBodyLocationMax = 500;
+
+export const createCalendarEventBodyNotesMax = 4000;
+
+export const createCalendarEventBodyIdempotencyKeyMax = 100;
+
+
+
+export const CreateCalendarEventBody = zod.object({
+  "customerName": zod.string().min(1).max(createCalendarEventBodyCustomerNameMax),
+  "title": zod.string().min(1).max(createCalendarEventBodyTitleMax),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']),
+  "startsAt": zod.coerce.date(),
+  "endsAt": zod.coerce.date(),
+  "jobId": zod.number().min(1).nullish(),
+  "location": zod.string().max(createCalendarEventBodyLocationMax).nullish(),
+  "notes": zod.string().max(createCalendarEventBodyNotesMax).nullish(),
+  "idempotencyKey": zod.string().min(1).max(createCalendarEventBodyIdempotencyKeyMax)
+})
+
+export const CreateCalendarEventResponse = zod.object({
+  "id": zod.number(),
+  "customerName": zod.string(),
+  "title": zod.string(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']),
+  "startsAt": zod.coerce.date(),
+  "endsAt": zod.coerce.date(),
+  "location": zod.string().nullable(),
+  "notes": zod.string().nullable(),
+  "jobId": zod.number().nullable(),
+  "jobLabel": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "legacy": zod.boolean(),
+  "dateOnly": zod.coerce.date().nullable()
+})
+
+
+/**
+ * @summary Get one tenant-owned calendar event
+ */
+
+
+
+export const GetCalendarEventParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+export const GetCalendarEventResponse = zod.object({
+  "id": zod.number(),
+  "customerName": zod.string(),
+  "title": zod.string(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']),
+  "startsAt": zod.coerce.date(),
+  "endsAt": zod.coerce.date(),
+  "location": zod.string().nullable(),
+  "notes": zod.string().nullable(),
+  "jobId": zod.number().nullable(),
+  "jobLabel": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "legacy": zod.boolean(),
+  "dateOnly": zod.coerce.date().nullable()
+})
+
+
+/**
+ * @summary Update or reschedule a calendar event
+ */
+
+
+
+export const UpdateCalendarEventParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+export const updateCalendarEventBodyCustomerNameMax = 300;
+
+export const updateCalendarEventBodyTitleMax = 200;
+
+
+export const updateCalendarEventBodyLocationMax = 500;
+
+export const updateCalendarEventBodyNotesMax = 4000;
+
+
+
+export const UpdateCalendarEventBody = zod.object({
+  "customerName": zod.string().min(1).max(updateCalendarEventBodyCustomerNameMax).optional(),
+  "title": zod.string().min(1).max(updateCalendarEventBodyTitleMax).optional(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']).optional(),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']).optional(),
+  "startsAt": zod.coerce.date().optional(),
+  "endsAt": zod.coerce.date().optional(),
+  "jobId": zod.number().min(1).nullish(),
+  "location": zod.string().max(updateCalendarEventBodyLocationMax).nullish(),
+  "notes": zod.string().max(updateCalendarEventBodyNotesMax).nullish()
+})
+
+export const UpdateCalendarEventResponse = zod.object({
+  "id": zod.number(),
+  "customerName": zod.string(),
+  "title": zod.string(),
+  "eventType": zod.enum(['site_survey', 'installation', 'fitting', 'delivery', 'other']),
+  "status": zod.enum(['scheduled', 'completed', 'cancelled']),
+  "startsAt": zod.coerce.date(),
+  "endsAt": zod.coerce.date(),
+  "location": zod.string().nullable(),
+  "notes": zod.string().nullable(),
+  "jobId": zod.number().nullable(),
+  "jobLabel": zod.string().nullish(),
+  "projectType": zod.string().nullish(),
+  "legacy": zod.boolean(),
+  "dateOnly": zod.coerce.date().nullable()
 })
 
 

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process";
 import express from "express";
 import { once } from "node:events";
 import type { Server } from "node:http";
-import { getTableColumns, sql } from "drizzle-orm";
+import { eq, getTableColumns, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
 import {
   configureTestDatabase, db, companiesTable, enquiriesTable, jobsTable, quotesTable,
@@ -20,7 +20,10 @@ import {
 } from "./assistant-postgres-context";
 import { mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
 import { executeTool } from "../src/services/assistant/tools";
-import { assertActionTarget } from "../src/services/assistant/sessions";
+import {
+  assertActionTarget, reserveRealtimeCall, activateRealtimeCall, processRealtimeTurn, finishRealtimeCall,
+} from "../src/services/assistant/sessions";
+import { buildRealtimeSessionUpdate, createRealtimeCall } from "../src/services/assistant/realtime";
 import assistantRouter from "../src/routes/assistant";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import quotesRouter from "../src/routes/quotes";
@@ -28,6 +31,7 @@ import { hasBrandingSnapshot } from "../src/lib/manual-quote-storage";
 import lifecycleRouter from "../src/routes/quote-lifecycle";
 import invoicesRouter from "../src/routes/invoices";
 import jobsRouter from "../src/routes/jobs";
+import calendarRouter from "../src/routes/calendar";
 import { createManualQuoteDraft } from "../src/lib/manual-quote-draft";
 import { findOwnedJob, loadManualJobTimelinePageFromDatabase } from "../src/lib/timeline";
 
@@ -63,6 +67,28 @@ test("capture permission is narrow and ambiguous context never authorizes a writ
   const action: Action = { id: "test", tool: "add_job_note", title: "Note", input: { id: 7, note: "Test" }, status: "pending" };
   assert.throws(() => assertActionTarget(state, action, "Add this to that job", { type: "page" }, null), /will not guess/);
   assert.doesNotThrow(() => assertActionTarget(state, action, "Add a note to job 7", { type: "page" }, null));
+});
+test("Realtime voice keeps provider credentials server-side and exposes one controlled action bridge", async () => {
+  const update = buildRealtimeSessionUpdate() as any;
+  assert.equal(update.session.tool_choice, "required");
+  assert.deepEqual(update.session.output_modalities, ["audio"]);
+  assert.equal(update.session.audio.input.turn_detection.type, "server_vad");
+  assert.equal(update.session.tools.length, 1);
+  assert.equal(update.session.tools[0].name, "submit_workrate_turn");
+  assert.equal(update.session.tools[0].strict, true);
+
+  let requestInit: RequestInit | undefined;
+  const result = await createRealtimeCall("synthetic-offer-sdp", async (_input, init) => {
+    requestInit = init;
+    return new Response("synthetic-answer-sdp", {
+      status: 201, headers: { location: "https://api.openai.com/v1/realtime/calls/synthetic-call" },
+    });
+  }, "synthetic-server-key");
+  assert.equal(result.callId, "synthetic-call");
+  assert.equal(result.answerSdp, "synthetic-answer-sdp");
+  assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer synthetic-server-key");
+  assert.equal(new Headers(requestInit?.headers).get("content-type"), "application/sdp");
+  assert.equal(requestInit?.body, "synthetic-offer-sdp");
 });
 
 const apiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -101,13 +127,15 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await pool.query(quoteFixture.replace("CREATE TABLE jobs (id integer PRIMARY KEY);", ""));
     await pool.query(await readFile(path.resolve(apiDir, "../../scripts/sql/workrate-assistant.sql"), "utf8"));
     await pool.query(await readFile(path.resolve(apiDir, "../../scripts/sql/workrate-assistant.sql"), "utf8")); // migration is replayable
+    await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0026_calendar_events.sql"), "utf8"));
+    await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0027_assistant_voice_preferences.sql"), "utf8"));
     await db.insert(companiesTable).values([
       { ownerUserId: "owner-a", name: "Synthetic A", address: "1 Test Road", email: "office@example.test", phone: "020 0000 0000",
         logoUrl: "https://assets.example.test/synthetic-logo.png", documentMode: "custom", brandColourPrimary: "#123456",
         brandColourSecondary: "#abcdef", companyRegNumber: "12345678", vatNumber: "GB123456789" },
       { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
-    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter); app.use("/api", lifecycleRouter); app.use("/api", invoicesRouter); app.use("/api", jobsRouter);
+    const app = express(); app.use(express.json()); app.use("/api/assistant", assistantRouter); app.use("/api/quotes", manualQuotesRouter); app.use("/api", quotesRouter); app.use("/api", lifecycleRouter); app.use("/api", invoicesRouter); app.use("/api", jobsRouter); app.use("/api", calendarRouter);
     app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => { res.status(500).json({ error: err.message }); });
     server = app.listen(0, "127.0.0.1"); await once(server, "listening");
     const address = server.address(); assert.ok(address && typeof address !== "string");
@@ -145,6 +173,17 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       lineItems: [{ description: "Wardrobes", quantity: 1, unit: "item", unitPrice: 900 }], vatRate: 20, depositType: "none",
     };
     let quoteId = 0; let enquiryId = 0; let jobId = 0;
+    await t.test("voice reply preference defaults off and persists per authenticated owner", async () => {
+      const initial = await request("/preferences/voice");
+      assert.equal(initial.status, 200);
+      assert.equal(initial.body.voiceRepliesEnabled, false);
+      const enabled = await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      assert.equal(enabled.body.voiceRepliesEnabled, true);
+      assert.equal((await request("/preferences/voice")).body.voiceRepliesEnabled, true);
+      assert.equal((await request("/preferences/voice", "GET", undefined, "owner-b")).body.voiceRepliesEnabled, false);
+      const disabled = await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+      assert.equal(disabled.body.voiceRepliesEnabled, false);
+    });
     await t.test("authentication, owner-scoped session access and idempotent creation", async () => {
       assert.equal((await request("/sessions", "GET", undefined, "")).status, 401);
       assert.equal((await request(`/sessions/${id}`, "GET", undefined, "owner-b")).status, 404);
@@ -278,10 +317,132 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       await approve(note.body.actions.at(-1).id);
       const cost = await turn(`Add £340 materials to job ${jobId}`, "add_job_cost", { id: jobId, kind: "materials", description: "Boards", amount: 340 }, { type: "job", id: jobId });
       assert.equal((await pool.query("select count(*) from job_material_usages")).rows[0].count, "0");
-      await Promise.all([approve(cost.body.actions.at(-1).id), approve(cost.body.actions.at(-1).id)]);
+      const costAction = cost.body.actions.at(-1);
+      const costApprovals = await Promise.all([approve(costAction.id), approve(costAction.id)]);
       const rows = (await pool.query("select * from job_material_usages")).rows;
       assert.equal(rows.length, 1); assert.equal(rows[0].actual_cost, "340.00"); assert.equal(rows[0].owner_user_id, "owner-a");
+      const costResult = JSON.parse(costApprovals[0].body.actions.at(-1).result.text.split("\n\n").at(-1));
+      const correction = await turn("Actually make that £360", "update_job_cost", {
+        id: jobId, costId: costResult.items[0].id, kind: "materials", amount: 360,
+      }, { type: "job", id: jobId });
+      assert.equal(correction.status, 200, JSON.stringify(correction.body));
+      assert.equal((await pool.query("select actual_cost from job_material_usages where id=$1", [costResult.items[0].id])).rows[0].actual_cost, "340.00");
+      await Promise.all([approve(correction.body.actions.at(-1).id), approve(correction.body.actions.at(-1).id)]);
+      const corrected = await pool.query("select actual_cost from job_material_usages where job_id=$1", [jobId]);
+      assert.equal(corrected.rows.length, 1);
+      assert.equal(corrected.rows[0].actual_cost, "360.00");
+      await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "update_job_cost", {
+        id: jobId, costId: costResult.items[0].id, kind: "materials", amount: 500,
+      })), /not found/);
+      await pool.query("UPDATE jobs SET final_amount_charged='500.00' WHERE id=$1", [jobId]);
+      const profitability = await db.transaction(tx => executeTool(tx, "owner-a", "read_job_profitability", { id: jobId }));
+      assert.match(profitability.text, /£140\.00 gross profit/);
+      const insights = await db.transaction(tx => executeTool(tx, "owner-a", "read_business_insights", {}));
+      assert.match(insights.text, /£360\.00/);
+      const supplierHistory = await db.transaction(tx => executeTool(tx, "owner-a", "read_supplier_price_history", { query: "Boards" }));
+      assert.match(supplierHistory.text, /historic confirmed cost records/);
+      await pool.query("UPDATE jobs SET final_amount_charged=NULL WHERE id=$1", [jobId]);
       await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "add_job_note", { id: jobId, note: "Forbidden" })), /not found/);
+    });
+    await t.test("calendar create, retry, update, reschedule, Job linking and tenant isolation", async () => {
+      const eventCountBeforeClarification = Number((await pool.query("SELECT count(*) FROM calendar_events")).rows[0].count);
+      const actionCountBeforeClarification = (await request(`/sessions/${id}`)).body.actions.length;
+      plannedTurns.push({ reply: "What time should I book that for?", tool: null });
+      const ambiguous = await request(`/sessions/${id}/messages`, "POST", {
+        requestId: randomUUID(), text: "Book James in Tuesday", context: { type: "page", page: "/schedule" },
+      });
+      assert.equal(ambiguous.status, 200);
+      assert.equal(ambiguous.body.actions.length, actionCountBeforeClarification);
+      assert.match(ambiguous.body.messages.at(-1).content, /What time/);
+      assert.equal(Number((await pool.query("SELECT count(*) FROM calendar_events")).rows[0].count), eventCountBeforeClarification);
+
+      const start = new Date(Date.now() + 24 * 60 * 60_000);
+      start.setMinutes(0, 0, 0);
+      const end = new Date(start.getTime() + 60 * 60_000);
+      const rescheduledStart = new Date(start.getTime() + 48 * 60 * 60_000);
+      const rescheduledEnd = new Date(end.getTime() + 48 * 60 * 60_000);
+      const input = {
+        customerName: "Synthetic Customer", title: "Garage Gates fitting", eventType: "installation",
+        startsAt: start.toISOString(), endsAt: end.toISOString(), jobId, location: "Watford",
+        notes: "Bring the hinges", idempotencyKey: randomUUID(),
+      };
+      const [first, retry] = await Promise.all([
+        apiRequest("/calendar/events", "POST", input),
+        apiRequest("/calendar/events", "POST", input),
+      ]);
+      assert.ok([200, 201].includes(first.status), JSON.stringify(first.body));
+      assert.equal(retry.body.id, first.body.id);
+      assert.equal(first.body.jobId, jobId);
+      assert.equal(first.body.location, "Watford");
+      const conflicting = await apiRequest("/calendar/events", "POST", { ...input, title: "Different event" });
+      assert.equal(conflicting.status, 409);
+      const moved = await apiRequest(`/calendar/events/${first.body.id}`, "PATCH", {
+        startsAt: rescheduledStart.toISOString(), endsAt: rescheduledEnd.toISOString(), notes: "Bring the new hinges",
+      });
+      assert.equal(moved.status, 200, JSON.stringify(moved.body));
+      assert.equal(new Date(moved.body.startsAt).getTime(), rescheduledStart.getTime());
+      assert.equal(moved.body.jobId, jobId);
+      const completed = await apiRequest(`/calendar/events/${first.body.id}`, "PATCH", { status: "completed" });
+      assert.equal(completed.body.status, "completed");
+      assert.equal((await apiRequest(`/calendar/events/${first.body.id}`, "GET", undefined, "owner-b")).status, 404);
+      const query = new URLSearchParams({
+        from: new Date(rescheduledStart.getTime() - 60 * 60_000).toISOString(),
+        to: new Date(rescheduledEnd.getTime() + 60 * 60_000).toISOString(),
+      });
+      const ownedEvents = await apiRequest(`/calendar/events?${query}`, "GET", undefined, "owner-a");
+      const foreignEvents = await apiRequest(`/calendar/events?${query}`, "GET", undefined, "owner-b");
+      assert.ok(ownedEvents.body.some((event: { id: number }) => event.id === first.body.id));
+      assert.ok(!foreignEvents.body.some((event: { id: number }) => event.id === first.body.id));
+    });
+    await t.test("voice turns retain the starting Job, require approval and deduplicate tool retries", async () => {
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const createdVoiceSession = await request("/sessions", "POST", { requestId: randomUUID() });
+      const voiceSessionId = createdVoiceSession.body.id as string;
+      const context = { type: "job" as const, id: jobId, page: `/jobs/${jobId}` };
+      const requestId = randomUUID();
+      await reserveRealtimeCall("owner-a", voiceSessionId, requestId, context);
+      await activateRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
+      plannedTurns.push({ reply: "The Garage Gates job has £360 recorded costs.", tool: null });
+      const firstTurn = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-call-id", toolCallId: "read-costs-1",
+        text: "How much have I spent on this Job?",
+        context,
+      });
+      assert.match(firstTurn.reply, /£360/);
+      plannedTurns.push({
+        reply: "Prepared £35 hinges on this Job.", tool: "add_job_cost",
+        input: { id: jobId, items: [{ kind: "materials", description: "Hinges", amount: 35 }] },
+      });
+      const followUp = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-call-id", toolCallId: "add-hinges-1",
+        text: "Add another £35 for hinges.",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.equal(followUp.approvalRequired, true);
+      assert.match(followUp.reply, /Approval required/);
+      const duplicateProposal = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-call-id", toolCallId: "add-hinges-1",
+        text: "Add another £35 for hinges.",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.equal(duplicateProposal.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
+      const approved = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
+        text: "Yeah.",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.equal(approved.approvalRequired, false);
+      assert.match(approved.reply, /Recorded £35\.00 Hinges cost/);
+      const retriedApproval = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
+        text: "Yeah.",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.equal(retriedApproval.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
+      const hingeRows = await pool.query("SELECT id FROM job_material_usages WHERE job_id=$1 AND name='Hinges'", [jobId]);
+      assert.equal(hingeRows.rows.length, 1);
+      await finishRealtimeCall("owner-a", voiceSessionId, "synthetic-call-id");
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
     });
     await t.test("read-only invoice, reminder, schedule and summary tools have no side effects", async () => {
       const [invoice] = await db.insert(quotesTable).values({ ownerUserId: "owner-a", documentType: "invoice", customerDetails: "Synthetic Customer", status: "sent", invoiceNumber: "INV-TEST", totalWithVat: "500" }).returning();

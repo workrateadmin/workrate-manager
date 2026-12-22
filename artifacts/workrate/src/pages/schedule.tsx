@@ -1,871 +1,638 @@
-import { useState, useMemo, useCallback } from "react";
-import {
-  useListJobs,
-  useScheduleJob,
-  getListJobsQueryKey,
-} from "@workspace/api-client-react";
-import { useQueryClient } from "@tanstack/react-query";
-import { useToast } from "@/hooks/use-toast";
+import { useEffect, useMemo, useRef, useState } from "react";
+import * as React from "react";
 import { Link } from "wouter";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  format,
-  startOfMonth,
-  endOfMonth,
-  startOfWeek,
-  endOfWeek,
-  eachDayOfInterval,
-  isSameMonth,
-  isSameDay,
-  isToday,
-  addMonths,
-  subMonths,
-  addWeeks,
-  subWeeks,
-  addDays,
-  subDays,
-  parseISO,
+  addDays, addMonths, addWeeks, eachDayOfInterval, endOfDay, endOfMonth,
+  endOfWeek, format, isSameMonth, isToday, startOfDay, startOfMonth,
+  startOfWeek, subDays, subMonths, subWeeks,
 } from "date-fns";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { cn } from "@/lib/utils";
-import {
-  ChevronLeft,
-  ChevronRight,
-  CalendarDays,
-  Calendar,
-  LayoutList,
-  ExternalLink,
-  Save,
-  X,
-} from "lucide-react";
-import { JOB_STATUSES, JobStatusBadge } from "@/components/job-status";
+  useCreateCalendarEvent, useListCalendarEvents, useListJobs,
+  useUpdateCalendarEvent, getListCalendarEventsQueryKey, getListJobsQueryKey,
+  type CalendarEvent, type CalendarEventInput, type CalendarEventUpdate, type Job,
+} from "@workspace/api-client-react";
+import { Badge } from "@workspace/memphis-bold/components/ui/badge";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@workspace/memphis-bold/components/ui/dialog";
+import { Input } from "@workspace/memphis-bold/components/ui/input";
+import { Label } from "@workspace/memphis-bold/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@workspace/memphis-bold/components/ui/select";
+import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
+import { toast } from "@workspace/memphis-bold/hooks/use-toast";
+import { cn } from "@workspace/memphis-bold/lib/utils";
+import { CalendarDays, Check, ChevronLeft, ChevronRight, Clock3, MapPin, Plus, RotateCw } from "lucide-react";
 
-// ── Types ─────────────────────────────────────────────────────────────────────
-
+/** Transitional Job milestones remain visible until the user creates timed events. */
 export type EventType = "survey" | "install-start" | "install-end";
-
-export interface CalendarEvent {
-  id: string;
-  jobId: number;
-  type: EventType;
-  date: string; // YYYY-MM-DD
-  jobName: string;
-  status: string;
-  location?: string | null;
-  projectType?: string | null;
+export const EVENT_CONFIG: Record<EventType, { label: string; dot: string }> = {
+  survey: { label: "Site survey", dot: "bg-primary" },
+  "install-start": { label: "Installation", dot: "bg-secondary-foreground" },
+  "install-end": { label: "Installation end", dot: "bg-muted-foreground" },
+};
+export function eventsFromJobs(jobs: Job[]) {
+  return jobs.flatMap(job => [
+    ...(job.siteSurveyDate ? [{ id: `${job.id}-survey`, jobId: job.id, type: "survey" as const, date: job.siteSurveyDate, jobName: job.customerName, location: job.location }] : []),
+    ...((job.installationStartDate ?? job.installDate) ? [{
+      id: `${job.id}-install-start`, jobId: job.id, type: "install-start" as const,
+      date: (job.installationStartDate ?? job.installDate)!, jobName: job.customerName, location: job.location,
+    }] : []),
+    ...(job.installationEndDate ? [{
+      id: `${job.id}-install-end`, jobId: job.id, type: "install-end" as const,
+      date: job.installationEndDate, jobName: job.customerName, location: job.location,
+    }] : []),
+  ]);
 }
 
-type View = "month" | "week" | "day";
-
-// ── Event config ──────────────────────────────────────────────────────────────
-
-const EVENT_CONFIG: Record<
-  EventType,
-  { label: string; shortLabel: string; bg: string; text: string; border: string; dot: string }
-> = {
-  survey: {
-    label: "Site Survey",
-    shortLabel: "Survey",
-    bg: "bg-teal-50",
-    text: "text-teal-700",
-    border: "border-teal-200",
-    dot: "bg-teal-500",
-  },
-  "install-start": {
-    label: "Install Start",
-    shortLabel: "Install",
-    bg: "bg-green-50",
-    text: "text-green-700",
-    border: "border-green-200",
-    dot: "bg-green-500",
-  },
-  "install-end": {
-    label: "Install End",
-    shortLabel: "Ends",
-    bg: "bg-amber-50",
-    text: "text-amber-700",
-    border: "border-amber-200",
-    dot: "bg-amber-500",
-  },
+type View = "agenda" | "day" | "week" | "month";
+type EventForm = {
+  customerName: string;
+  title: string;
+  eventType: CalendarEventInput["eventType"];
+  startsAt: string;
+  endsAt: string;
+  jobId: string;
+  location: string;
+  notes: string;
+  status?: CalendarEvent["status"];
 };
 
-const TYPE_TO_FIELD: Record<EventType, string> = {
-  survey: "siteSurveyDate",
-  "install-start": "installationStartDate",
-  "install-end": "installationEndDate",
-};
+const eventTypeOptions = [
+  ["site_survey", "Site survey"],
+  ["installation", "Installation"],
+  ["fitting", "Fitting"],
+  ["delivery", "Delivery"],
+  ["other", "Other"],
+] as const;
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
+function initialView(): View {
+  return typeof window !== "undefined" && window.matchMedia("(min-width: 768px)").matches ? "month" : "agenda";
+}
 
-function eventsFromJobs(jobs: any[]): CalendarEvent[] {
-  const events: CalendarEvent[] = [];
-  for (const job of jobs) {
-    if (job.siteSurveyDate) {
-      events.push({
-        id: `${job.id}-survey`,
-        jobId: job.id,
-        type: "survey",
-        date: job.siteSurveyDate,
-        jobName: job.customerName,
-        status: job.status,
-        location: job.location,
-        projectType: job.projectType,
-      });
-    }
-    // Use installationStartDate, or fall back to legacy installDate if present
-    const startDate = job.installationStartDate || job.installDate;
-    if (startDate) {
-      events.push({
-        id: `${job.id}-start`,
-        jobId: job.id,
-        type: "install-start",
-        date: startDate,
-        jobName: job.customerName,
-        status: job.status,
-        location: job.location,
-        projectType: job.projectType,
-      });
-    }
-    if (job.installationEndDate) {
-      events.push({
-        id: `${job.id}-end`,
-        jobId: job.id,
-        type: "install-end",
-        date: job.installationEndDate,
-        jobName: job.customerName,
-        status: job.status,
-        location: job.location,
-        projectType: job.projectType,
-      });
-    }
+function ukInputToIso(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(value);
+  if (!match) throw new Error("Enter a valid UK date and time.");
+  const [, year, month, day, hour, minute, seconds = "00"] = match;
+  const target = `${year}-${month}-${day}T${hour}:${minute}`;
+  const naive = Date.UTC(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(seconds));
+  const candidates: number[] = [];
+  const formatter = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  });
+  for (let offsetMinutes = -120; offsetMinutes <= 120; offsetMinutes += 15) {
+    const candidate = naive + offsetMinutes * 60_000;
+    const parts = formatter.formatToParts(new Date(candidate));
+    const part = (key: string) => parts.find(item => item.type === key)?.value ?? "00";
+    if (`${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}` === target) candidates.push(candidate);
   }
-  return events;
+  if (candidates.length !== 1) {
+    throw new Error(candidates.length
+      ? "That UK clock time occurs twice when the clocks change. Choose a different time."
+      : "That UK clock time does not exist when the clocks change. Choose a different time.");
+  }
+  return new Date(candidates[0]).toISOString();
 }
 
-function eventsForDate(events: CalendarEvent[], date: Date): CalendarEvent[] {
-  const iso = format(date, "yyyy-MM-dd");
-  return events.filter((e) => e.date === iso);
+function eventTime(date: string) {
+  return new Date(date).toLocaleTimeString("en-GB", {
+    timeZone: "Europe/London", hour: "2-digit", minute: "2-digit",
+  });
 }
 
-// ── Event pill ────────────────────────────────────────────────────────────────
+function eventDate(date: string | Date) {
+  return new Date(date).toLocaleDateString("en-GB", {
+    timeZone: "Europe/London", weekday: "long", day: "numeric", month: "long",
+  });
+}
 
-function EventPill({
-  event,
-  onEdit,
-  compact = false,
+function ukDay(date: Date | string) {
+  const value = date instanceof Date ? date : new Date(date);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(value);
+}
+
+function typeLabel(type: string) {
+  return eventTypeOptions.find(([key]) => key === type)?.[1] ?? "Other";
+}
+
+function newForm(date: Date, job?: Job | null): EventForm {
+  const day = ukDay(date);
+  return {
+    customerName: job?.customerName ?? "",
+    title: "",
+    eventType: "other",
+    startsAt: `${day}T08:00`,
+    endsAt: `${day}T09:00`,
+    jobId: job ? String(job.id) : "",
+    location: job?.location ?? "",
+    notes: "",
+  };
+}
+
+function ukDateTimeInput(value: Date | string) {
+  const date = value instanceof Date ? value : new Date(value);
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).formatToParts(date);
+  const part = (key: string) => parts.find(item => item.type === key)?.value ?? "00";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function EventCard({
+  event, onEdit, onComplete, compact = false,
 }: {
   event: CalendarEvent;
   onEdit: (event: CalendarEvent) => void;
+  onComplete: (event: CalendarEvent) => void;
   compact?: boolean;
 }) {
-  const cfg = EVENT_CONFIG[event.type];
-
-  const handleDragStart = (e: React.DragEvent) => {
-    e.dataTransfer.setData(
-      "application/workrate-event",
-      JSON.stringify({ jobId: event.jobId, type: event.type })
-    );
-    e.dataTransfer.effectAllowed = "move";
-  };
+  const legacyDate = event.legacy && event.dateOnly ? event.dateOnly : null;
+  const mapHref = event.location
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(event.location)}`
+    : null;
 
   return (
-    <div
-      draggable
-      onDragStart={handleDragStart}
-      onClick={(e) => {
-        e.stopPropagation();
-        onEdit(event);
-      }}
-      title={`${cfg.label}: ${event.jobName}`}
-      className={cn(
-        "flex items-center gap-1 px-1.5 py-0.5 rounded-md border font-semibold cursor-grab active:cursor-grabbing select-none hover:opacity-90 transition-opacity",
-        cfg.bg,
-        cfg.text,
-        cfg.border,
-        compact ? "text-[10px]" : "text-xs"
-      )}
-    >
-      <div className={cn("w-1.5 h-1.5 rounded-full shrink-0", cfg.dot)} />
-      <span className="font-bold shrink-0">{cfg.shortLabel}</span>
-      <span className="truncate opacity-80">{event.jobName}</span>
-    </div>
-  );
-}
-
-// ── Month view ────────────────────────────────────────────────────────────────
-
-function MonthView({
-  currentDate,
-  events,
-  onEdit,
-  onDrop,
-}: {
-  currentDate: Date;
-  events: CalendarEvent[];
-  onEdit: (event: CalendarEvent) => void;
-  onDrop: (jobId: number, type: EventType, newDate: string) => void;
-}) {
-  const [dragOver, setDragOver] = useState<string | null>(null);
-
-  const weeks = useMemo(() => {
-    const start = startOfWeek(startOfMonth(currentDate), { weekStartsOn: 1 });
-    const end = endOfWeek(endOfMonth(currentDate), { weekStartsOn: 1 });
-    const days = eachDayOfInterval({ start, end });
-    const result: Date[][] = [];
-    for (let i = 0; i < days.length; i += 7) {
-      result.push(days.slice(i, i + 7));
-    }
-    return result;
-  }, [currentDate]);
-
-  const DAY_LABELS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-
-  const handleDragOver = (e: React.DragEvent, dateStr: string) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "move";
-    setDragOver(dateStr);
-  };
-
-  const handleDrop = (e: React.DragEvent, dateStr: string) => {
-    e.preventDefault();
-    setDragOver(null);
-    try {
-      const data = JSON.parse(e.dataTransfer.getData("application/workrate-event"));
-      onDrop(data.jobId, data.type, dateStr);
-    } catch {}
-  };
-
-  return (
-    <div className="select-none">
-      {/* Day headers */}
-      <div className="grid grid-cols-7 mb-1">
-        {DAY_LABELS.map((d) => (
-          <div key={d} className="py-2 text-center text-xs font-bold text-muted-foreground uppercase tracking-wider">
-            {d}
+    <Card className="min-w-0">
+      <CardContent className={cn("p-3 sm:p-4", compact && "p-2")}>
+        <div className="flex items-start gap-3">
+          <div className="w-14 shrink-0 pt-0.5 text-sm font-semibold tabular-nums text-foreground">
+            {legacyDate ? <span className="text-xs text-muted-foreground">All day</span> : eventTime(event.startsAt)}
           </div>
-        ))}
-      </div>
-      {/* Weeks */}
-      <div className="border border-border/60 rounded-xl overflow-hidden">
-        {weeks.map((week, wi) => (
-          <div key={wi} className={cn("grid grid-cols-7", wi < weeks.length - 1 && "border-b border-border/40")}>
-            {week.map((day, di) => {
-              const dateStr = format(day, "yyyy-MM-dd");
-              const dayEvents = eventsForDate(events, day);
-              const inMonth = isSameMonth(day, currentDate);
-              const today = isToday(day);
-              const isDragTarget = dragOver === dateStr;
-              const isWeekend = di >= 5;
-
-              return (
-                <div
-                  key={dateStr}
-                  onDragOver={(e) => handleDragOver(e, dateStr)}
-                  onDragLeave={() => setDragOver(null)}
-                  onDrop={(e) => handleDrop(e, dateStr)}
-                  className={cn(
-                    "min-h-[90px] p-1.5 transition-colors",
-                    di < 6 && "border-r border-border/40",
-                    !inMonth && "bg-secondary/30",
-                    isWeekend && inMonth && "bg-secondary/20",
-                    isDragTarget && "bg-primary/5 ring-1 ring-inset ring-primary/30"
-                  )}
-                >
-                  <div className={cn(
-                    "w-7 h-7 flex items-center justify-center rounded-full text-sm font-bold mb-1 transition-colors",
-                    today && "bg-primary text-primary-foreground",
-                    !today && !inMonth && "text-muted-foreground/50",
-                    !today && inMonth && "text-foreground hover:bg-secondary cursor-default"
-                  )}>
-                    {format(day, "d")}
-                  </div>
-                  <div className="space-y-0.5">
-                    {dayEvents.slice(0, 2).map((event) => (
-                      <EventPill key={event.id} event={event} onEdit={onEdit} compact />
-                    ))}
-                    {dayEvents.length > 2 && (
-                      <div
-                        className="text-[10px] font-bold text-muted-foreground px-1.5 cursor-pointer hover:text-foreground"
-                        onClick={() => onEdit(dayEvents[2])}
-                      >
-                        +{dayEvents.length - 2} more
-                      </div>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-// ── Week view ─────────────────────────────────────────────────────────────────
-
-function WeekView({
-  currentDate,
-  events,
-  onEdit,
-  onDrop,
-}: {
-  currentDate: Date;
-  events: CalendarEvent[];
-  onEdit: (event: CalendarEvent) => void;
-  onDrop: (jobId: number, type: EventType, newDate: string) => void;
-}) {
-  const [dragOver, setDragOver] = useState<string | null>(null);
-
-  const days = useMemo(() => {
-    const start = startOfWeek(currentDate, { weekStartsOn: 1 });
-    return eachDayOfInterval({ start, end: addDays(start, 6) });
-  }, [currentDate]);
-
-  const handleDrop = (e: React.DragEvent, dateStr: string) => {
-    e.preventDefault();
-    setDragOver(null);
-    try {
-      const data = JSON.parse(e.dataTransfer.getData("application/workrate-event"));
-      onDrop(data.jobId, data.type, dateStr);
-    } catch {}
-  };
-
-  return (
-    <div className="border border-border/60 rounded-xl overflow-hidden">
-      <div className="grid grid-cols-7 border-b border-border/60">
-        {days.map((day, i) => {
-          const today = isToday(day);
-          return (
-            <div
-              key={i}
-              className={cn(
-                "py-3 text-center border-r border-border/40 last:border-r-0",
-                today && "bg-primary/5"
-              )}
-            >
-              <div className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
-                {format(day, "EEE")}
-              </div>
-              <div className={cn(
-                "w-8 h-8 flex items-center justify-center rounded-full text-sm font-black mx-auto mt-1",
-                today ? "bg-primary text-primary-foreground" : "text-foreground"
-              )}>
-                {format(day, "d")}
-              </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="truncate font-semibold text-foreground">{event.customerName}</p>
+              <Badge variant={event.status === "completed" ? "secondary" : event.status === "cancelled" ? "outline" : "default"}>
+                {event.status === "completed" ? "Complete" : event.status === "cancelled" ? "Cancelled" : "Scheduled"}
+              </Badge>
             </div>
-          );
-        })}
-      </div>
-      <div className="grid grid-cols-7 min-h-[300px]">
-        {days.map((day, i) => {
-          const dateStr = format(day, "yyyy-MM-dd");
-          const dayEvents = eventsForDate(events, day);
-          const isDragTarget = dragOver === dateStr;
-          return (
-            <div
-              key={dateStr}
-              onDragOver={(e) => { e.preventDefault(); setDragOver(dateStr); }}
-              onDragLeave={() => setDragOver(null)}
-              onDrop={(e) => handleDrop(e, dateStr)}
-              className={cn(
-                "p-2 border-r border-border/40 last:border-r-0 transition-colors",
-                isDragTarget && "bg-primary/5 ring-1 ring-inset ring-primary/30",
-                isToday(day) && !isDragTarget && "bg-primary/5"
-              )}
-            >
-              <div className="space-y-1">
-                {dayEvents.map((event) => (
-                  <EventPill key={event.id} event={event} onEdit={onEdit} />
-                ))}
-                {dayEvents.length === 0 && (
-                  <div className="h-8" /> // empty spacer for drop target
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-// ── Day view ──────────────────────────────────────────────────────────────────
-
-function DayView({
-  currentDate,
-  events,
-  onEdit,
-  onDrop,
-}: {
-  currentDate: Date;
-  events: CalendarEvent[];
-  onEdit: (event: CalendarEvent) => void;
-  onDrop: (jobId: number, type: EventType, newDate: string) => void;
-}) {
-  const [isDragOver, setIsDragOver] = useState(false);
-  const dayEvents = eventsForDate(events, currentDate);
-  const dateStr = format(currentDate, "yyyy-MM-dd");
-
-  const handleDrop = (e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragOver(false);
-    try {
-      const data = JSON.parse(e.dataTransfer.getData("application/workrate-event"));
-      onDrop(data.jobId, data.type, dateStr);
-    } catch {}
-  };
-
-  return (
-    <div className="border border-border/60 rounded-xl overflow-hidden">
-      <div className={cn(
-        "px-6 py-4 border-b border-border/60",
-        isToday(currentDate) && "bg-primary/5"
-      )}>
-        <div className="text-sm font-bold text-muted-foreground uppercase tracking-wider">
-          {format(currentDate, "EEEE")}
-        </div>
-        <div className="text-3xl font-black tracking-tight">
-          {format(currentDate, "d MMMM yyyy")}
-          {isToday(currentDate) && (
-            <span className="ml-3 text-sm font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">Today</span>
-          )}
-        </div>
-      </div>
-      <div
-        className={cn(
-          "p-4 min-h-[200px] transition-colors",
-          isDragOver && "bg-primary/5 ring-1 ring-inset ring-primary/30"
-        )}
-        onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}
-        onDragLeave={() => setIsDragOver(false)}
-        onDrop={handleDrop}
-      >
-        {dayEvents.length === 0 ? (
-          <div className="text-center py-12 text-muted-foreground">
-            <Calendar className="w-10 h-10 mx-auto mb-3 opacity-30" />
-            <p className="font-semibold">Nothing scheduled</p>
-            <p className="text-sm mt-1 opacity-70">Drag an event here or click Edit on a job to add dates</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {dayEvents.map((event) => {
-              const cfg = EVENT_CONFIG[event.type];
-
-              const handleDragStart = (e: React.DragEvent) => {
-                e.dataTransfer.setData(
-                  "application/workrate-event",
-                  JSON.stringify({ jobId: event.jobId, type: event.type })
-                );
-                e.dataTransfer.effectAllowed = "move";
-              };
-
-              return (
-                <div
-                  key={event.id}
-                  draggable
-                  onDragStart={handleDragStart}
-                  onClick={() => onEdit(event)}
-                  className={cn(
-                    "flex items-center gap-4 p-4 rounded-xl border cursor-grab active:cursor-grabbing hover:shadow-md transition-all select-none",
-                    cfg.bg, cfg.border
-                  )}
-                >
-                  <div className={cn("w-3 h-3 rounded-full shrink-0", cfg.dot)} />
-                  <div className="flex-1 min-w-0">
-                    <div className={cn("text-xs font-bold uppercase tracking-wider mb-0.5", cfg.text)}>
-                      {cfg.label}
-                    </div>
-                    <div className="font-black text-lg tracking-tight text-foreground">{event.jobName}</div>
-                    {(event.projectType || event.location) && (
-                      <div className="text-sm text-muted-foreground font-medium mt-0.5">
-                        {event.projectType}{event.location ? ` · ${event.location}` : ""}
-                      </div>
-                    )}
-                  </div>
-                  <JobStatusBadge status={event.status} />
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ── Edit dialog ───────────────────────────────────────────────────────────────
-
-function EventEditDialog({
-  event,
-  job,
-  open,
-  onClose,
-  onSave,
-  isSaving,
-}: {
-  event: CalendarEvent | null;
-  job: any;
-  open: boolean;
-  onClose: () => void;
-  onSave: (data: {
-    siteSurveyDate?: string;
-    installationStartDate?: string;
-    installationEndDate?: string;
-    status?: string;
-    notes?: string;
-  }) => void;
-  isSaving: boolean;
-}) {
-  const [surveyDate, setSurveyDate] = useState("");
-  const [startDate, setStartDate] = useState("");
-  const [endDate, setEndDate] = useState("");
-  const [status, setStatus] = useState("");
-  const [notes, setNotes] = useState("");
-
-  // Populate from job when dialog opens
-  const init = useCallback(() => {
-    if (job) {
-      setSurveyDate(job.siteSurveyDate ?? "");
-      setStartDate(job.installationStartDate ?? "");
-      setEndDate(job.installationEndDate ?? "");
-      setStatus(job.status ?? "");
-      setNotes(job.notes ?? "");
-    }
-  }, [job]);
-
-  return (
-    <Dialog open={open} onOpenChange={(o) => { if (!o) onClose(); }}>
-      <DialogContent
-        className="max-w-md rounded-2xl"
-        onOpenAutoFocus={() => init()}
-      >
-        <DialogHeader>
-          <DialogTitle className="text-lg font-black tracking-tight">
-            {job?.customerName ?? "Job"}
-          </DialogTitle>
-          {(job?.projectType || job?.location) && (
-            <p className="text-sm text-muted-foreground font-medium">
-              {job?.projectType}{job?.location ? ` · ${job.location}` : ""}
+            <p className="mt-0.5 truncate text-sm text-foreground">
+              {event.title}{event.projectType ? ` · ${event.projectType}` : ""}
             </p>
+            {event.jobLabel && event.jobId != null && (
+              <Link href={`/jobs/${event.jobId}`} className="mt-1 inline-block text-xs font-medium text-primary underline-offset-4 hover:underline">
+                {event.jobLabel}
+              </Link>
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span>{typeLabel(event.eventType)}</span>
+              {!legacyDate && <span>{eventTime(event.endsAt)} end</span>}
+              {event.location && mapHref && (
+                <a href={mapHref} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-foreground">
+                  <MapPin className="h-3.5 w-3.5" aria-hidden="true" /> {event.location}
+                </a>
+              )}
+            </div>
+            {!compact && event.notes && <p className="mt-2 line-clamp-2 text-sm text-muted-foreground">{event.notes}</p>}
+          </div>
+          {event.legacy ? (
+            event.jobId != null && <Link href={`/jobs/${event.jobId}`} className="shrink-0 text-xs text-primary hover:underline">Open Job</Link>
+          ) : (
+            <div className="flex shrink-0 items-center gap-1">
+              {event.status === "scheduled" && (
+                <Button variant="ghost" size="icon" aria-label={`Mark ${event.title} complete`} title="Mark complete" onClick={() => onComplete(event)}>
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={() => onEdit(event)}>Edit</Button>
+            </div>
           )}
-        </DialogHeader>
-
-        <div className="space-y-5 py-2">
-          {/* Status */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Status</Label>
-            <Select value={status} onValueChange={setStatus}>
-              <SelectTrigger className="h-10 rounded-xl border-border/60 font-semibold">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {JOB_STATUSES.map((s) => (
-                  <SelectItem key={s} value={s} className="font-semibold">{s}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Scheduling dates */}
-          <div className="space-y-3 bg-secondary/30 rounded-xl p-4 border border-border/40">
-            <div className="flex items-center gap-2 mb-1">
-              <div className="w-2 h-2 rounded-full bg-teal-500" />
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Site Survey</Label>
-            </div>
-            <Input
-              type="date"
-              value={surveyDate}
-              onChange={(e) => setSurveyDate(e.target.value)}
-              className="h-10 rounded-xl border-border/60 font-medium"
-            />
-
-            <div className="flex items-center gap-2 mt-3 mb-1">
-              <div className="w-2 h-2 rounded-full bg-green-500" />
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Installation Start</Label>
-            </div>
-            <Input
-              type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="h-10 rounded-xl border-border/60 font-medium"
-            />
-
-            <div className="flex items-center gap-2 mt-3 mb-1">
-              <div className="w-2 h-2 rounded-full bg-amber-500" />
-              <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Installation End</Label>
-            </div>
-            <Input
-              type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="h-10 rounded-xl border-border/60 font-medium"
-            />
-          </div>
-
-          {/* Notes */}
-          <div className="space-y-1.5">
-            <Label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Notes</Label>
-            <Textarea
-              rows={3}
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Add scheduling notes…"
-              className="field-input resize-none font-medium rounded-xl"
-            />
-          </div>
-
-          {/* Legend */}
-          <div className="flex items-center gap-4 text-[11px] font-semibold text-muted-foreground">
-            <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-teal-500" /> Survey</span>
-            <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-green-500" /> Install</span>
-            <span className="flex items-center gap-1"><div className="w-2 h-2 rounded-full bg-amber-500" /> End</span>
-          </div>
         </div>
-
-        <div className="flex gap-2 pt-1">
-          <Button
-            onClick={() =>
-              onSave({
-                siteSurveyDate: surveyDate,
-                installationStartDate: startDate,
-                installationEndDate: endDate,
-                status,
-                notes,
-              })
-            }
-            disabled={isSaving}
-            className="flex-1 h-11 rounded-xl font-bold hover-elevate"
-          >
-            <Save className="w-4 h-4 mr-2" />
-            {isSaving ? "Saving…" : "Save"}
-          </Button>
-          {job && (
-            <Link href={`/jobs/${job.id}`}>
-              <Button variant="outline" size="icon" className="h-11 w-11 rounded-xl border-border/60">
-                <ExternalLink className="w-4 h-4" />
-              </Button>
-            </Link>
-          )}
-          <Button variant="outline" size="icon" onClick={onClose} className="h-11 w-11 rounded-xl border-border/60">
-            <X className="w-4 h-4" />
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+      </CardContent>
+    </Card>
   );
 }
-
-// ── Legend ────────────────────────────────────────────────────────────────────
-
-function CalendarLegend() {
-  return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-semibold text-muted-foreground">
-      {(Object.entries(EVENT_CONFIG) as [EventType, (typeof EVENT_CONFIG)[EventType]][]).map(([type, cfg]) => (
-        <span key={type} className="flex items-center gap-1.5">
-          <div className={cn("w-2.5 h-2.5 rounded-full", cfg.dot)} />
-          {cfg.label}
-        </span>
-      ))}
-      <span className="text-muted-foreground/50 text-[11px] hidden sm:inline">
-        · Drag events to reschedule
-      </span>
-    </div>
-  );
-}
-
-// ── Main page ─────────────────────────────────────────────────────────────────
 
 export default function Schedule() {
-  const [currentDate, setCurrentDate] = useState(new Date());
-  const [view, setView] = useState<View>("month");
-  const [editEvent, setEditEvent] = useState<CalendarEvent | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-
-  const { data: jobs = [] } = useListJobs();
   const queryClient = useQueryClient();
-  const { toast } = useToast();
+  const [view, setView] = useState<View>(initialView);
+  const [selectedDate, setSelectedDate] = useState(() => new Date());
+  const [typeFilter, setTypeFilter] = useState("all");
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [editing, setEditing] = useState<CalendarEvent | null>(null);
+  const [form, setForm] = useState<EventForm>(() => newForm(new Date()));
+  const [saving, setSaving] = useState(false);
+  const createRequestRef = useRef<{ signature: string; idempotencyKey: string } | null>(null);
 
-  const scheduleJob = useScheduleJob({
-    mutation: {
-      onSuccess: () => {
-        toast({ title: "Schedule updated" });
-        queryClient.invalidateQueries({ queryKey: getListJobsQueryKey() });
-        setDialogOpen(false);
-      },
-      onError: () => toast({ title: "Failed to update schedule", variant: "destructive" }),
-    },
+  useEffect(() => {
+    const media = window.matchMedia("(min-width: 768px)");
+    const adjust = () => {
+      if (media.matches && view === "agenda") setView("month");
+      if (!media.matches && view === "month") setView("agenda");
+    };
+    media.addEventListener("change", adjust);
+    adjust();
+    return () => media.removeEventListener("change", adjust);
+  }, [view]);
+
+  const jobsQuery = useListJobs({ query: { queryKey: getListJobsQueryKey() } });
+  const jobs = jobsQuery.data ?? [];
+  const visibleRange = useMemo(() => {
+    if (view === "month") return {
+      from: startOfWeek(startOfMonth(selectedDate), { weekStartsOn: 1 }),
+      to: endOfWeek(endOfMonth(selectedDate), { weekStartsOn: 1 }),
+    };
+    if (view === "week") return {
+      from: startOfWeek(selectedDate, { weekStartsOn: 1 }),
+      to: endOfWeek(selectedDate, { weekStartsOn: 1 }),
+    };
+    return { from: startOfDay(selectedDate), to: endOfDay(selectedDate) };
+  }, [selectedDate, view]);
+  const params = useMemo(() => ({
+    from: ukInputToIso(`${format(visibleRange.from, "yyyy-MM-dd")}T00:00`),
+    to: ukInputToIso(`${format(visibleRange.to, "yyyy-MM-dd")}T23:59:59`),
+    ...(typeFilter !== "all" ? { eventType: typeFilter as CalendarEvent["eventType"] } : {}),
+  }), [typeFilter, visibleRange]);
+  const calendarQuery = useListCalendarEvents(params, {
+    query: { queryKey: getListCalendarEventsQueryKey(params), retry: 1 },
   });
+  const events = calendarQuery.data ?? [];
+  const createMutation = useCreateCalendarEvent();
+  const updateMutation = useUpdateCalendarEvent();
 
-  const events = useMemo(() => eventsFromJobs(jobs), [jobs]);
+  async function invalidateSchedule() {
+    await queryClient.invalidateQueries({ queryKey: getListCalendarEventsQueryKey() });
+  }
 
-  // The full job object for the currently-editing event
-  const editingJob = useMemo(
-    () => (editEvent ? jobs.find((j: any) => j.id === editEvent.jobId) ?? null : null),
-    [editEvent, jobs]
-  );
-
-  const handleEdit = useCallback((event: CalendarEvent) => {
-    setEditEvent(event);
+  function openCreate(date = selectedDate) {
+    setEditing(null);
+    setForm(newForm(date));
     setDialogOpen(true);
-  }, []);
+  }
 
-  const handleDrop = useCallback(
-    (jobId: number, type: EventType, newDate: string) => {
-      const field = TYPE_TO_FIELD[type];
-      scheduleJob.mutate({ id: jobId, data: { [field]: newDate } });
-      // Optimistic feedback
-      toast({ title: `Rescheduled to ${newDate}` });
-    },
-    [scheduleJob, toast]
-  );
+  function openEdit(event: CalendarEvent) {
+    if (event.legacy) return;
+    setEditing(event);
+    setForm({
+      customerName: event.customerName,
+      title: event.title,
+      eventType: event.eventType,
+      startsAt: ukDateTimeInput(event.startsAt),
+      endsAt: ukDateTimeInput(event.endsAt),
+      jobId: event.jobId == null ? "" : String(event.jobId),
+      location: event.location ?? "",
+      notes: event.notes ?? "",
+      status: event.status,
+    });
+    setDialogOpen(true);
+  }
 
-  const handleSave = useCallback(
-    (data: {
-      siteSurveyDate?: string;
-      installationStartDate?: string;
-      installationEndDate?: string;
-      status?: string;
-      notes?: string;
-    }) => {
-      if (!editingJob) return;
-      scheduleJob.mutate({ id: editingJob.id, data });
-    },
-    [editingJob, scheduleJob]
-  );
+  function changeJob(value: string) {
+    const job = jobs.find(item => String(item.id) === value);
+    setForm(current => ({
+      ...current,
+      jobId: value === "none" ? "" : value,
+      ...(job ? { customerName: job.customerName, location: job.location ?? current.location } : {}),
+    }));
+  }
 
-  // Navigation
-  const handlePrev = () => {
-    if (view === "month") setCurrentDate(subMonths(currentDate, 1));
-    else if (view === "week") setCurrentDate(subWeeks(currentDate, 1));
-    else setCurrentDate(subDays(currentDate, 1));
-  };
-  const handleNext = () => {
-    if (view === "month") setCurrentDate(addMonths(currentDate, 1));
-    else if (view === "week") setCurrentDate(addDays(currentDate, 7));
-    else setCurrentDate(addDays(currentDate, 1));
-  };
-  const handleToday = () => setCurrentDate(new Date());
-
-  const title = (() => {
-    if (view === "month") return format(currentDate, "MMMM yyyy");
-    if (view === "week") {
-      const start = startOfWeek(currentDate, { weekStartsOn: 1 });
-      const end = addDays(start, 6);
-      return isSameMonth(start, end)
-        ? `${format(start, "d")}–${format(end, "d MMM yyyy")}`
-        : `${format(start, "d MMM")} – ${format(end, "d MMM yyyy")}`;
+  async function saveEvent(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!form.startsAt || !form.endsAt) return;
+    setSaving(true);
+    try {
+      const startsAt = ukInputToIso(form.startsAt);
+      const endsAt = ukInputToIso(form.endsAt);
+      if (new Date(endsAt) <= new Date(startsAt)) {
+        toast({ title: "Check the event time", description: "The end time must be after the start time.", variant: "destructive" });
+        return;
+      }
+      const jobId = form.jobId ? Number(form.jobId) : null;
+      const body = {
+        customerName: form.customerName.trim(),
+        title: form.title.trim(),
+        eventType: form.eventType,
+        startsAt,
+        endsAt,
+        jobId,
+        location: form.location.trim() || null,
+        notes: form.notes.trim() || null,
+        ...(editing && form.status ? { status: form.status } : {}),
+      };
+      if (editing) {
+        await updateMutation.mutateAsync({ id: editing.id, data: body satisfies CalendarEventUpdate });
+        toast({ title: "Schedule updated" });
+      } else {
+        const signature = JSON.stringify(body);
+        if (createRequestRef.current?.signature !== signature) {
+          createRequestRef.current = { signature, idempotencyKey: crypto.randomUUID() };
+        }
+        await createMutation.mutateAsync({
+          data: { ...body, idempotencyKey: createRequestRef.current.idempotencyKey } satisfies CalendarEventInput,
+        });
+        createRequestRef.current = null;
+        toast({ title: "Event added to Schedule" });
+      }
+      setDialogOpen(false);
+      await invalidateSchedule();
+    } catch (error) {
+      toast({
+        title: editing ? "Could not update event" : "Could not create event",
+        description: error instanceof Error ? error.message : "Check your connection and try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setSaving(false);
     }
-    return format(currentDate, "d MMMM yyyy");
-  })();
+  }
+
+  async function markComplete(event: CalendarEvent) {
+    try {
+      await updateMutation.mutateAsync({ id: event.id, data: { status: "completed" } });
+      await invalidateSchedule();
+      toast({ title: "Event marked complete" });
+    } catch (error) {
+      toast({ title: "Could not update event", description: error instanceof Error ? error.message : "Try again.", variant: "destructive" });
+    }
+  }
+
+  function navigate(direction: -1 | 1) {
+    setSelectedDate(date => view === "month"
+      ? direction === 1 ? addMonths(date, 1) : subMonths(date, 1)
+      : view === "week" ? direction === 1 ? addWeeks(date, 1) : subWeeks(date, 1)
+      : direction === 1 ? addDays(date, 1) : subDays(date, 1));
+  }
+
+  const eventsForDay = (date: Date) => events.filter(event =>
+    (event.dateOnly ?? ukDay(event.startsAt)) === format(date, "yyyy-MM-dd"),
+  );
+  const mobileWeekDays = eachDayOfInterval({
+    start: startOfWeek(selectedDate, { weekStartsOn: 1 }),
+    end: endOfWeek(selectedDate, { weekStartsOn: 1 }),
+  });
+  const monthDays = eachDayOfInterval({
+    start: startOfWeek(startOfMonth(selectedDate), { weekStartsOn: 1 }),
+    end: endOfWeek(endOfMonth(selectedDate), { weekStartsOn: 1 }),
+  });
+  const heading = view === "month"
+    ? format(selectedDate, "MMMM yyyy")
+    : view === "week"
+      ? `${format(startOfWeek(selectedDate, { weekStartsOn: 1 }), "d MMM")} – ${format(endOfWeek(selectedDate, { weekStartsOn: 1 }), "d MMM yyyy")}`
+      : eventDate(selectedDate);
 
   return (
-    <div className="max-w-6xl mx-auto space-y-4 animate-in fade-in-0 duration-300">
-      {/* Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3 justify-between">
-        {/* Left: nav + title */}
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="icon" onClick={handlePrev} className="h-9 w-9 rounded-xl border-border/60">
-            <ChevronLeft className="w-4 h-4" />
-          </Button>
-          <Button variant="outline" size="icon" onClick={handleNext} className="h-9 w-9 rounded-xl border-border/60">
-            <ChevronRight className="w-4 h-4" />
-          </Button>
-          <h2 className="text-lg font-black tracking-tight ml-1">{title}</h2>
-          {!isToday(currentDate) && (
-            <Button variant="ghost" size="sm" onClick={handleToday} className="rounded-xl font-bold text-xs h-8">
-              Today
+    <main className="mx-auto min-w-0 max-w-7xl space-y-5 pb-10" data-testid="schedule-page">
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <h1 className="text-2xl font-bold tracking-tight text-foreground sm:text-3xl">Schedule</h1>
+          <p className="mt-1 text-sm text-muted-foreground">Appointments, site visits and fitting slots in one place.</p>
+        </div>
+        <Button onClick={() => openCreate()} className="w-full shrink-0 sm:w-auto" data-testid="button-new-calendar-event">
+          <Plus className="h-4 w-4" aria-hidden="true" /> Add event
+        </Button>
+      </header>
+
+      <section className="space-y-4">
+        <div className="flex flex-col gap-3 rounded-lg border bg-card p-3 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <Button variant="outline" size="icon" onClick={() => navigate(-1)} aria-label="Previous date range">
+              <ChevronLeft className="h-4 w-4" aria-hidden="true" />
             </Button>
-          )}
+            <Button variant="outline" size="icon" onClick={() => navigate(1)} aria-label="Next date range">
+              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setSelectedDate(new Date())}>Today</Button>
+            <h2 className="truncate pl-1 text-sm font-semibold text-foreground sm:text-base" aria-live="polite">{heading}</h2>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={typeFilter} onValueChange={setTypeFilter}>
+              <SelectTrigger aria-label="Filter event type" className="w-full sm:w-44">
+                <SelectValue placeholder="All event types" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All event types</SelectItem>
+                {eventTypeOptions.map(([value, label]) => <SelectItem value={value} key={value}>{label}</SelectItem>)}
+              </SelectContent>
+            </Select>
+            <div className="hidden items-center rounded-md border p-1 md:flex" aria-label="Calendar view">
+              {(["day", "week", "month"] as const).map(item => (
+                <Button key={item} size="sm" variant={view === item ? "secondary" : "ghost"} onClick={() => setView(item)} aria-pressed={view === item}>
+                  {item[0].toUpperCase() + item.slice(1)}
+                </Button>
+              ))}
+            </div>
+            <div className="grid w-full grid-cols-3 gap-1 rounded-md border p-1 md:hidden" aria-label="Mobile calendar view">
+              {(["agenda", "day", "week"] as const).map(item => (
+                <Button key={item} size="sm" variant={view === item ? "secondary" : "ghost"} onClick={() => setView(item)} aria-pressed={view === item}>
+                  {item === "agenda" ? "Today" : item[0].toUpperCase() + item.slice(1)}
+                </Button>
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* Right: view toggle */}
-        <div className="flex items-center gap-1 bg-secondary/60 border border-border/60 rounded-xl p-1 w-fit">
-          {(["month", "week", "day"] as View[]).map((v) => (
-            <button
-              key={v}
-              onClick={() => setView(v)}
-              className={cn(
-                "px-3 py-1.5 rounded-lg text-xs font-bold capitalize transition-all",
-                view === v
-                  ? "bg-background shadow-sm text-foreground border border-border/60"
-                  : "text-muted-foreground hover:text-foreground"
+        {calendarQuery.isLoading ? (
+          <Card><CardContent className="flex items-center gap-3 p-6 text-sm text-muted-foreground">
+            <RotateCw className="h-4 w-4 animate-spin" aria-hidden="true" /> Loading your schedule…
+          </CardContent></Card>
+        ) : calendarQuery.isError ? (
+          <Card><CardContent className="flex flex-col items-start gap-3 p-6">
+            <p className="font-medium text-foreground">Schedule could not load</p>
+            <Button variant="outline" onClick={() => void calendarQuery.refetch()}>Try again</Button>
+          </CardContent></Card>
+        ) : (
+          <>
+            <div className="space-y-3 md:hidden" data-testid="mobile-agenda">
+              {view === "week" ? mobileWeekDays.map(day => (
+                <section key={day.toISOString()} className="space-y-2">
+                  <button type="button" onClick={() => { setSelectedDate(day); setView("day"); }}
+                    className="flex w-full items-center justify-between border-b pb-2 text-left">
+                    <span className="font-semibold text-foreground">{format(day, "EEEE, d MMM")}</span>
+                    <span className={cn("text-xs text-muted-foreground", isToday(day) && "font-semibold text-primary")}>
+                      {eventsForDay(day).length} {eventsForDay(day).length === 1 ? "event" : "events"}
+                    </span>
+                  </button>
+                  {eventsForDay(day).length ? eventsForDay(day).map(event => (
+                    <EventCard key={`${event.id}-${event.title}`} event={event} onEdit={openEdit} onComplete={markComplete} />
+                  )) : <p className="py-2 text-sm text-muted-foreground">Nothing scheduled</p>}
+                </section>
+              )) : (
+                <section className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{view === "agenda" ? "Agenda" : "Day view"}</p>
+                      <p className="font-semibold text-foreground">{eventDate(selectedDate)}</p>
+                    </div>
+                    <Button variant="outline" size="sm" onClick={() => openCreate(selectedDate)}><Plus className="mr-1 h-4 w-4" /> Add</Button>
+                  </div>
+                  {eventsForDay(selectedDate).length ? eventsForDay(selectedDate).map(event => (
+                    <EventCard key={`${event.id}-${event.title}`} event={event} onEdit={openEdit} onComplete={markComplete} />
+                  )) : (
+                    <Card><CardContent className="flex flex-col items-center gap-2 p-8 text-center">
+                      <CalendarDays className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+                      <p className="font-medium text-foreground">Nothing scheduled</p>
+                      <p className="text-sm text-muted-foreground">Add a visit, fitting or delivery to this day.</p>
+                      <Button variant="outline" onClick={() => openCreate(selectedDate)}><Plus className="mr-1 h-4 w-4" /> Add event</Button>
+                    </CardContent></Card>
+                  )}
+                </section>
               )}
-            >
-              {v}
-            </button>
-          ))}
-        </div>
-      </div>
+            </div>
 
-      {/* Legend */}
-      <CalendarLegend />
+            <div className="hidden md:block">
+              {view === "day" && (
+                <div className="space-y-3" data-testid="desktop-day-view">
+                  {eventsForDay(selectedDate).length
+                    ? eventsForDay(selectedDate).map(event => <EventCard key={`${event.id}-${event.title}`} event={event} onEdit={openEdit} onComplete={markComplete} />)
+                    : <EmptyDay date={selectedDate} onAdd={() => openCreate(selectedDate)} />}
+                </div>
+              )}
+              {view === "week" && (
+                <div className="grid grid-cols-7 gap-2" data-testid="desktop-week-view">
+                  {mobileWeekDays.map(day => (
+                    <section key={day.toISOString()} className={cn("min-h-48 min-w-0 rounded-lg border bg-card p-2", isToday(day) && "border-primary")}>
+                      <button className="mb-2 w-full text-left" onClick={() => { setSelectedDate(day); setView("day"); }}>
+                        <span className="block text-xs text-muted-foreground">{format(day, "EEE")}</span>
+                        <span className={cn("text-sm font-semibold", isToday(day) && "text-primary")}>{format(day, "d MMM")}</span>
+                      </button>
+                      <div className="space-y-2">
+                        {eventsForDay(day).map(event => (
+                          <button type="button" key={`${event.id}-${event.title}`} onClick={() => openEdit(event)}
+                            className="block w-full min-w-0 rounded-md border bg-background p-2 text-left hover:bg-accent"
+                            aria-label={`${event.customerName}, ${event.title}, ${event.legacy ? "all day" : eventTime(event.startsAt)}`}>
+                            <span className="block text-xs font-semibold text-foreground">{event.legacy ? "All day" : eventTime(event.startsAt)}</span>
+                            <span className="block truncate text-xs text-foreground">{event.customerName}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{event.title}</span>
+                            <span className="block truncate text-xs text-muted-foreground">{typeLabel(event.eventType)} · {event.status}</span>
+                            {event.jobLabel && <span className="block truncate text-xs text-muted-foreground">{event.jobLabel}</span>}
+                            {event.location && <span className="block truncate text-xs text-muted-foreground">{event.location}</span>}
+                          </button>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+              {view === "month" && (
+                <div className="overflow-hidden rounded-lg border" data-testid="desktop-month-view">
+                  <div className="grid grid-cols-7 border-b bg-muted/30">
+                    {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map(day => (
+                      <div key={day} className="px-2 py-2 text-center text-xs font-medium text-muted-foreground">{day}</div>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7">
+                    {monthDays.map(day => (
+                      <section key={day.toISOString()} className={cn(
+                        "min-h-28 min-w-0 border-b border-r p-1.5",
+                        !isSameMonth(day, selectedDate) && "bg-muted/20",
+                        isToday(day) && "bg-primary/5",
+                      )}>
+                        <button type="button" onClick={() => { setSelectedDate(day); setView("day"); }}
+                          className={cn("mb-1 flex h-7 w-7 items-center justify-center rounded-full text-xs", isToday(day) && "bg-primary text-primary-foreground")}>
+                          {format(day, "d")}
+                        </button>
+                        <div className="space-y-1">
+                          {eventsForDay(day).slice(0, 3).map(event => (
+                            <div key={`${event.id}-${event.title}`} className="min-w-0 rounded-sm bg-secondary px-1 py-0.5 text-xs text-secondary-foreground">
+                              {event.legacy && event.jobId != null ? (
+                                <Link href={`/jobs/${event.jobId}`} className="block hover:underline">
+                                  <span className="block truncate font-medium">{event.legacy ? "All day" : eventTime(event.startsAt)} · {event.customerName}</span>
+                                  <span className="block truncate">{event.title} · {typeLabel(event.eventType)}</span>
+                                  <span className="block truncate">{event.jobLabel} · {event.location ?? "No location"} · {event.status}</span>
+                                </Link>
+                              ) : (
+                                <button type="button" onClick={() => openEdit(event)} className="block w-full text-left" title={`${event.customerName} · ${event.title} · ${event.location ?? "No location"}`}>
+                                  <span className="block truncate font-medium">{eventTime(event.startsAt)} · {event.customerName}</span>
+                                  <span className="block truncate">{event.title} · {typeLabel(event.eventType)}</span>
+                                  <span className="block truncate">{event.jobLabel ?? "No linked Job"} · {event.location ?? "No location"} · {event.status}</span>
+                                </button>
+                              )}
+                            </div>
+                          ))}
+                          {eventsForDay(day).length > 3 && <p className="px-1 text-xs text-muted-foreground">+{eventsForDay(day).length - 3} more</p>}
+                        </div>
+                      </section>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </>
+        )}
+      </section>
 
-      {/* Calendar */}
-      {view === "month" && (
-        <MonthView
-          currentDate={currentDate}
-          events={events}
-          onEdit={handleEdit}
-          onDrop={handleDrop}
-        />
-      )}
-      {view === "week" && (
-        <WeekView
-          currentDate={currentDate}
-          events={events}
-          onEdit={handleEdit}
-          onDrop={handleDrop}
-        />
-      )}
-      {view === "day" && (
-        <DayView currentDate={currentDate} events={events} onEdit={handleEdit} onDrop={handleDrop} />
-      )}
-
-      {/* Empty state */}
-      {events.length === 0 && (
-        <Card className="border-dashed border-border/60 bg-secondary/30 rounded-2xl mt-4">
-          <CardContent className="flex flex-col items-center justify-center py-16 text-center">
-            <CalendarDays className="w-12 h-12 text-muted-foreground/30 mb-4" />
-            <p className="text-xl font-black tracking-tight mb-2">No events scheduled</p>
-            <p className="text-sm text-muted-foreground font-medium max-w-xs">
-              Open a job and set survey or installation dates to see them here.
-            </p>
-            <Link href="/jobs">
-              <Button className="mt-5 font-bold rounded-xl hover-elevate">Go to Jobs</Button>
-            </Link>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Edit dialog */}
-      <EventEditDialog
-        event={editEvent}
-        job={editingJob}
-        open={dialogOpen}
-        onClose={() => { setDialogOpen(false); setEditEvent(null); }}
-        onSave={handleSave}
-        isSaving={scheduleJob.isPending}
-      />
-    </div>
+      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+        <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>{editing ? "Edit calendar event" : "Add to Schedule"}</DialogTitle>
+            <DialogDescription>{editing ? "Update the appointment details or change its time." : "Add a visit, fitting or delivery to your calendar."}</DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={saveEvent}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Customer">
+                <Input value={form.customerName} onChange={e => setForm({ ...form, customerName: e.target.value })} required maxLength={300} autoComplete="off" />
+              </Field>
+              <Field label="Job">
+                <Select value={form.jobId || "none"} onValueChange={changeJob}>
+                  <SelectTrigger aria-label="Link to Job"><SelectValue placeholder="No linked Job" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">No linked Job</SelectItem>
+                    {jobs.map(job => <SelectItem key={job.id} value={String(job.id)}>J-{job.id} · {job.customerName}{job.projectType ? ` · ${job.projectType}` : ""}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Event name">
+                <Input value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} required maxLength={200} placeholder="e.g. Garage gates site measure" />
+              </Field>
+              <Field label="Event type">
+                <Select value={form.eventType} onValueChange={value => setForm({ ...form, eventType: value as EventForm["eventType"] })}>
+                  <SelectTrigger aria-label="Event type"><SelectValue /></SelectTrigger>
+                  <SelectContent>{eventTypeOptions.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}</SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Starts">
+                <Input type="datetime-local" value={form.startsAt} onChange={e => setForm({ ...form, startsAt: e.target.value })} required />
+              </Field>
+              <Field label="Ends">
+                <Input type="datetime-local" value={form.endsAt} onChange={e => setForm({ ...form, endsAt: e.target.value })} required />
+              </Field>
+            </div>
+            <Field label="Location">
+              <Input value={form.location} onChange={e => setForm({ ...form, location: e.target.value })} maxLength={500} placeholder="Site address or area" />
+            </Field>
+            <Field label="Notes">
+              <Textarea value={form.notes} onChange={e => setForm({ ...form, notes: e.target.value })} maxLength={4000} rows={3} placeholder="Access details, measurements or other notes" />
+            </Field>
+            {editing && (
+              <Field label="Status">
+                <Select value={form.status ?? "scheduled"} onValueChange={value => setForm({ ...form, status: value as CalendarEvent["status"] })}>
+                  <SelectTrigger aria-label="Event status"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="scheduled">Scheduled</SelectItem>
+                    <SelectItem value="completed">Complete</SelectItem>
+                    <SelectItem value="cancelled">Cancelled</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
+            <div className="flex flex-col-reverse gap-2 pt-2 sm:flex-row sm:justify-end">
+              <Button variant="outline" type="button" onClick={() => setDialogOpen(false)}>Cancel</Button>
+              <Button type="submit" disabled={saving}>{saving ? "Saving…" : editing ? "Save changes" : "Add event"}</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </main>
   );
 }
 
-// ── Re-export helpers for dashboard ──────────────────────────────────────────
-export { eventsFromJobs, EVENT_CONFIG };
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return <div className="min-w-0 space-y-1.5"><Label>{label}</Label>{children}</div>;
+}
+
+function EmptyDay({ date, onAdd }: { date: Date; onAdd: () => void }) {
+  return (
+    <Card><CardContent className="flex flex-col items-center gap-2 p-10 text-center">
+      <Clock3 className="h-8 w-8 text-muted-foreground" aria-hidden="true" />
+      <p className="font-medium text-foreground">No events on {format(date, "EEEE")}</p>
+      <Button variant="outline" onClick={onAdd}><Plus className="mr-1 h-4 w-4" /> Add event</Button>
+    </CardContent></Card>
+  );
+}

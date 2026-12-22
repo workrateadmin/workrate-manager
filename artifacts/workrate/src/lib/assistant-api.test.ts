@@ -38,4 +38,15 @@ describe("assistant request contract", () => {
     expect(request.body.get("requestId")).toBe("audio-id");
     expect(request.body.get("audio").name).toBe("capture.mp4");
   });
+  it("reads and writes voice preference through the authenticated API client", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ voiceRepliesEnabled: false }), { headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ voiceRepliesEnabled: true }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    expect(await assistantApi.voicePreference()).toEqual({ voiceRepliesEnabled: false });
+    expect(await assistantApi.setVoicePreference(true)).toEqual({ voiceRepliesEnabled: true });
+    expect(String(fetch.mock.calls[0][0])).toContain("/api/assistant/preferences/voice");
+    expect(fetch.mock.calls[1][1].method).toBe("PATCH");
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ voiceRepliesEnabled: true });
+  });
 });

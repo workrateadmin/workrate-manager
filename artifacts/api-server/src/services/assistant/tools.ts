@@ -1,6 +1,7 @@
 import { and, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
 import {
   db, companiesTable, enquiriesTable, jobsTable, quotesTable,
+  calendarEventsTable,
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable, financeAuditEventsTable,
 } from "@workspace/db";
 import { CreateEnquiryBody } from "@workspace/api-zod";
@@ -10,10 +11,12 @@ import { companyBrandingSnapshot } from "../../lib/document-branding";
 import { calculateManualQuoteTotals, calculateManualQuoteDeposit, normalizeManualQuoteLineItems } from "../../lib/manual-quote-financials";
 import { AssistantError, parseTool, type Measurement, type ToolName } from "./contracts";
 import { evidenceState, finiteNonNegative } from "../jobCostEvidence";
+import { findComparableJobs, getJobProfitability, getSupplierPriceHistory } from "../cost-intelligence";
+import { createCalendarEvent, getCalendarEvent, listCalendarEvents, updateCalendarEvent } from "../calendar-events";
 import { capturedContacts, correctCapturedDimensions, quoteCaptureDescription, quoteMeasurements } from "./quote-capture";
 
 export type AssistantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number }> };
+export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number; label?: string }> };
 const owner = (userId: string) => eq(enquiriesTable.ownerUserId, userId);
 const quoteScope = (userId: string) => or(eq(quotesTable.ownerUserId, userId),
   and(isNull(quotesTable.ownerUserId), eq(enquiriesTable.ownerUserId, userId)));
@@ -43,10 +46,75 @@ async function ownedEnquiry(tx: AssistantTx, userId: string, id: number) {
 export async function targetVersion(tx: AssistantTx, userId: string, tool: ToolName, input: Record<string, unknown>) {
   if (!input.id) return undefined;
   const id = Number(input.id);
+  if (tool === "update_calendar_event") {
+    const [event] = await tx.select({ updatedAt: calendarEventsTable.updatedAt }).from(calendarEventsTable)
+      .where(and(eq(calendarEventsTable.id, id), eq(calendarEventsTable.ownerUserId, userId))).limit(1);
+    if (!event) throw new AssistantError("Calendar event not found in your business.", 404);
+    return event.updatedAt.toISOString();
+  }
+  if (tool === "update_job_cost") {
+    const table = input.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    const [cost] = await tx.select({ updatedAt: table.updatedAt }).from(table).where(and(
+      eq(table.id, Number(input.costId)),
+      eq(table.jobId, id),
+      eq(table.ownerUserId, userId),
+    )).limit(1);
+    if (!cost) throw new AssistantError("The cost entry was not found on this Job.", 404);
+    return cost.updatedAt.toISOString();
+  }
   const row = tool.includes("quote") ? await ownedQuote(tx, userId, id)
     : tool.includes("enquiry") ? await ownedEnquiry(tx, userId, id)
     : tool.includes("job") ? await ownedJob(tx, userId, id) : undefined;
   return row?.updatedAt.toISOString();
+}
+export async function previewAssistantAction(
+  tx: AssistantTx,
+  userId: string,
+  tool: ToolName,
+  input: Record<string, unknown>,
+) {
+  if (tool === "create_calendar_event") {
+    const start = new Date(String(input.startsAt)).toLocaleString("en-GB", { timeZone: "Europe/London" });
+    return `Book ${String(input.customerName)} for ${String(input.title)} on ${start}?`;
+  }
+  if (tool === "update_calendar_event") {
+    const event = await getCalendarEvent(tx, userId, Number(input.id));
+    if (!event) throw new AssistantError("Calendar event not found in your business.", 404);
+    const changes = [
+      input.startsAt ? `start ${new Date(String(input.startsAt)).toLocaleString("en-GB", { timeZone: "Europe/London" })}` : "",
+      input.endsAt ? `end ${new Date(String(input.endsAt)).toLocaleString("en-GB", { timeZone: "Europe/London" })}` : "",
+      input.status ? `status ${String(input.status)}` : "",
+      input.title ? `title ${String(input.title)}` : "",
+    ].filter(Boolean);
+    return `Update ${event.title} for ${event.customerName}${changes.length ? `: ${changes.join(", ")}` : ""}?`;
+  }
+  if (tool === "add_job_cost") {
+    const items = Array.isArray(input.items)
+      ? input.items as Array<Record<string, unknown>>
+      : [{ description: input.description, amount: input.amount }];
+    const detail = items.map(item => `${String(item.description)} £${Number(item.amount).toFixed(2)}`).join(", ");
+    return `Add ${detail} to this Job?`;
+  }
+  if (tool === "update_job_cost") {
+    const job = await ownedJob(tx, userId, Number(input.id));
+    const table = input.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    const [cost] = await tx.select().from(table).where(and(
+      eq(table.id, Number(input.costId)),
+      eq(table.jobId, job.id),
+      eq(table.ownerUserId, userId),
+    )).limit(1);
+    if (!cost) throw new AssistantError("The cost entry was not found on this Job.", 404);
+    if (cost.sourceReceiptId != null || cost.sourceExpenseId != null) {
+      throw new AssistantError("Receipt-linked costs cannot be corrected by voice. Review the evidence in Job Costs.");
+    }
+    const description = input.kind === "materials"
+      ? (cost as typeof jobMaterialUsagesTable.$inferSelect).name
+      : (cost as typeof jobOtherDirectCostsTable.$inferSelect).description;
+    const nextDescription = input.description == null ? description : String(input.description);
+    const nextAmount = input.amount == null ? Number(cost.actualCost ?? 0) : Number(input.amount);
+    return `Change ${description} on ${job.customerName}'s Job to ${nextDescription} for £${nextAmount.toFixed(2)}?`;
+  }
+  return undefined;
 }
 export function assertEditableDraft(quote: { documentType: string; status: string; proposalStatus: string; acceptedAt: Date | null }) {
   if (quote.documentType !== "quote" || quote.status !== "draft" || quote.proposalStatus !== "draft" || quote.acceptedAt) {
@@ -95,9 +163,19 @@ function measurementNotes(notes: string | null | undefined, measurements: Measur
 }
 
 /** Only this allow-listed layer can be called by the model; never accepts SQL or arbitrary record fields. */
-export async function executeTool(tx: AssistantTx, userId: string, name: string, raw: unknown, transcript = "", expectedVersion?: string): Promise<ToolResult> {
+export async function executeTool(tx: AssistantTx, userId: string, name: string, raw: unknown, transcript = "", expectedVersion?: string, idempotencyKey?: string): Promise<ToolResult> {
   const { tool, input: args } = parseTool(name, raw);
-  if (["update_draft_quote", "update_enquiry", "add_job_note", "add_job_cost"].includes(tool)) {
+  if (tool === "update_calendar_event") {
+    await targetVersion(tx, userId, tool, args);
+    await tx.select({ id: calendarEventsTable.id }).from(calendarEventsTable)
+      .where(and(eq(calendarEventsTable.id, Number(args.id)), eq(calendarEventsTable.ownerUserId, userId))).for("update");
+  } else if (tool === "update_job_cost") {
+    const table = args.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    await targetVersion(tx, userId, tool, args);
+    await tx.select({ id: table.id }).from(table).where(and(
+      eq(table.id, Number(args.costId)), eq(table.jobId, Number(args.id)), eq(table.ownerUserId, userId),
+    )).for("update");
+  } else if (["update_draft_quote", "update_enquiry", "add_job_note", "add_job_cost"].includes(tool)) {
     // Establish ownership before locking, then hold the business record lock through
     // the version check and write. Ordinary editors also wait for PostgreSQL row locks.
     await targetVersion(tx, userId, tool, args);
@@ -240,6 +318,47 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         installationStartDate: row.installationStartDate, installationEndDate: row.installationEndDate,
       } };
     }
+    case "read_job_profitability": {
+      const result = await getJobProfitability(tx, userId, Number(args.id));
+      if (!result) throw new AssistantError("Job not found in your business.", 404);
+      const { recordedFacts, calculated } = result;
+      const priceLabel = calculated.sellingPriceSource === "quoted fallback" ? "quoted price" : "final charged";
+      const summary = calculated.actualCost == null
+        ? `No confirmed operational costs are recorded for Job J-${recordedFacts.jobId} (${recordedFacts.customerName}).`
+        : calculated.grossProfit == null
+          ? `Job J-${recordedFacts.jobId} has £${calculated.actualCost.toFixed(2)} in confirmed costs, but no selling price is recorded.`
+          : `Job J-${recordedFacts.jobId} (${recordedFacts.customerName}): £${calculated.grossProfit.toFixed(2)} gross profit and ${calculated.grossMarginPercent}% margin against the ${priceLabel} of £${(recordedFacts.finalAmountCharged ?? recordedFacts.quoteTotal)!.toFixed(2)}.`;
+      return { text: summary, href: result.href, data: result };
+    }
+    case "read_business_insights":
+    case "read_comparable_jobs": {
+      const result = await findComparableJobs(tx, userId, {
+        projectType: args.projectType == null ? undefined : String(args.projectType),
+        description: args.description == null ? undefined : String(args.description),
+      });
+      const calculated = result.calculated;
+      const facts = result.recordedFacts;
+      const summary = facts.comparableCount === 0
+        ? result.fallbackMessage ?? "There is not enough completed-job data to calculate a historic comparison."
+        : `Based on ${facts.comparableCount} completed ${args.projectType ? String(args.projectType) + " " : ""}jobs: average price ${
+          calculated.averageSellingPrice == null ? "not recorded" : `£${calculated.averageSellingPrice.toFixed(2)}`
+        }, average materials ${
+          calculated.averageMaterials == null ? "not recorded" : `£${calculated.averageMaterials.toFixed(2)}`
+        }, and average gross margin ${
+          calculated.averageGrossMarginPercent == null ? "not enough margin evidence" : `${calculated.averageGrossMarginPercent}%`
+        }. These are historic records, not a market-price estimate.`;
+      return { text: summary, href: "/jobs", data: result };
+    }
+    case "read_supplier_price_history": {
+      const result = await getSupplierPriceHistory(tx, userId, String(args.query));
+      return {
+        text: result.count
+          ? `Found ${result.count} historic confirmed cost records for ${result.query}. These are not live supplier prices.`
+          : `No historic confirmed material costs were found for ${result.query}.`,
+        href: "/jobs",
+        data: result,
+      };
+    }
     case "add_job_note": {
       await tx.execute(sql`select id from jobs where id = ${Number(args.id)} for update`);
       const row = await ownedJob(tx, userId, Number(args.id));
@@ -250,23 +369,104 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       const job = await ownedJob(tx, userId, Number(args.id));
       const [company] = await tx.select({ id: companiesTable.id }).from(companiesTable).where(eq(companiesTable.ownerUserId, userId)).limit(1);
       if (!company) throw new AssistantError("Set up your business profile before recording costs.");
-      const invalidCost = finiteNonNegative(args.amount, "actualCost", true);
-      if (invalidCost) throw new AssistantError(invalidCost);
-      const common = {
-        jobId: job.id, companyId: company.id, ownerUserId: userId, actualCost: String(args.amount),
-        sourceType: "manual", confirmationState: evidenceState("manual", "confirmed"), confirmedByUserId: userId, confirmedAt: new Date(),
-        createdByUserId: userId, updatedByUserId: userId,
+      const items = Array.isArray(args.items) ? args.items as Array<Record<string, unknown>>
+        : [{ kind: args.kind, description: args.description, amount: args.amount, workDate: args.workDate }];
+      const created: Array<{ id: number; kind: string; description: string; amount: number; hasReceipt: false }> = [];
+      for (const item of items) {
+        const invalidCost = finiteNonNegative(item.amount, "actualCost", true);
+        if (invalidCost) throw new AssistantError(invalidCost);
+        const common = {
+          jobId: job.id, companyId: company.id, ownerUserId: userId, actualCost: Number(item.amount).toFixed(2),
+          sourceType: "manual", confirmationState: evidenceState("manual", "confirmed"), confirmedByUserId: userId,
+          confirmedAt: new Date(), createdByUserId: userId, updatedByUserId: userId,
+        };
+        let evidence: { id: number };
+        if (item.kind === "labour") {
+          [evidence] = await tx.insert(jobLabourEntriesTable).values({
+            ...common, notes: String(item.description), workDate: item.workDate as string | undefined,
+          }).returning({ id: jobLabourEntriesTable.id });
+        } else if (item.kind === "materials") {
+          [evidence] = await tx.insert(jobMaterialUsagesTable).values({
+            ...common, name: String(item.description),
+          }).returning({ id: jobMaterialUsagesTable.id });
+        } else {
+          [evidence] = await tx.insert(jobOtherDirectCostsTable).values({
+            ...common, description: String(item.description),
+          }).returning({ id: jobOtherDirectCostsTable.id });
+        }
+        await tx.insert(financeAuditEventsTable).values({
+          companyId: company.id, ownerUserId: userId, actorUserId: userId,
+          entityType: item.kind === "direct" ? "other-costs" : String(item.kind), entityId: evidence.id,
+          action: "created_confirmed",
+          afterData: { ...common, description: item.description, assistantApproved: true },
+        });
+        created.push({
+          id: evidence.id, kind: String(item.kind), description: String(item.description),
+          amount: Number(item.amount), hasReceipt: false,
+        });
+      }
+      const total = created.reduce((sum, item) => sum + item.amount, 0);
+      return {
+        text: created.length === 1
+          ? `Recorded £${created[0].amount.toFixed(2)} ${created[0].description} cost on Job J-${job.id}.`
+          : `Recorded ${created.length} costs totalling £${total.toFixed(2)} on Job J-${job.id}.`,
+        href: `/jobs/${job.id}`, recordType: "job", recordId: job.id,
+        data: { jobId: job.id, items: created, total: Math.round(total * 100) / 100 },
       };
-      let evidence: { id: number };
-      if (args.kind === "labour") [evidence] = await tx.insert(jobLabourEntriesTable).values({ ...common, notes: String(args.description), workDate: args.workDate as string | undefined }).returning({ id: jobLabourEntriesTable.id });
-      else if (args.kind === "materials") [evidence] = await tx.insert(jobMaterialUsagesTable).values({ ...common, name: String(args.description) }).returning({ id: jobMaterialUsagesTable.id });
-      else [evidence] = await tx.insert(jobOtherDirectCostsTable).values({ ...common, description: String(args.description) }).returning({ id: jobOtherDirectCostsTable.id });
-      await tx.insert(financeAuditEventsTable).values({
-        companyId: company.id, ownerUserId: userId, actorUserId: userId,
-        entityType: args.kind === "direct" ? "other-costs" : String(args.kind), entityId: evidence.id,
-        action: "created_confirmed", afterData: { ...common, description: args.description, assistantApproved: true },
-      });
-      return { text: `Recorded £${Number(args.amount).toFixed(2)} ${args.kind} cost after your approval.`, href: `/jobs/${job.id}`, recordType: "job", recordId: job.id };
+    }
+    case "update_job_cost": {
+      const job = await ownedJob(tx, userId, Number(args.id));
+      const kind = args.kind as "materials" | "direct";
+      const table = kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+      const [existing] = await tx.select().from(table).where(and(
+        eq(table.id, Number(args.costId)),
+        eq(table.jobId, job.id),
+        eq(table.ownerUserId, userId),
+      )).limit(1);
+      if (!existing) throw new AssistantError("The cost entry was not found on this Job.", 404);
+      if (existing.sourceReceiptId != null || existing.sourceExpenseId != null) {
+        throw new AssistantError("Receipt-linked costs cannot be corrected by voice. Review the evidence in Job Costs.");
+      }
+      const previousDescription = kind === "materials"
+        ? (existing as typeof jobMaterialUsagesTable.$inferSelect).name
+        : (existing as typeof jobOtherDirectCostsTable.$inferSelect).description;
+      const nextDescription = args.description == null ? previousDescription : String(args.description);
+      const nextAmount = args.amount == null ? Number(existing.actualCost ?? 0) : Number(args.amount);
+      const invalidCost = finiteNonNegative(nextAmount, "actualCost", true);
+      if (invalidCost) throw new AssistantError(invalidCost);
+      if (kind === "materials") {
+        await tx.update(jobMaterialUsagesTable).set({
+          name: nextDescription, actualCost: nextAmount.toFixed(2), updatedByUserId: userId, updatedAt: new Date(),
+        }).where(and(
+          eq(jobMaterialUsagesTable.id, Number(args.costId)),
+          eq(jobMaterialUsagesTable.jobId, job.id),
+          eq(jobMaterialUsagesTable.ownerUserId, userId),
+        ));
+      } else {
+        await tx.update(jobOtherDirectCostsTable).set({
+          description: nextDescription, actualCost: nextAmount.toFixed(2), updatedByUserId: userId, updatedAt: new Date(),
+        }).where(and(
+          eq(jobOtherDirectCostsTable.id, Number(args.costId)),
+          eq(jobOtherDirectCostsTable.jobId, job.id),
+          eq(jobOtherDirectCostsTable.ownerUserId, userId),
+        ));
+      }
+      const [company] = await tx.select({ id: companiesTable.id }).from(companiesTable)
+        .where(eq(companiesTable.ownerUserId, userId)).limit(1);
+      if (company) {
+        await tx.insert(financeAuditEventsTable).values({
+          companyId: company.id, ownerUserId: userId, actorUserId: userId,
+          entityType: kind === "materials" ? "materials" : "other-costs", entityId: Number(args.costId),
+          action: "corrected_confirmed",
+          beforeData: { description: previousDescription, actualCost: existing.actualCost },
+          afterData: { description: nextDescription, actualCost: nextAmount.toFixed(2), assistantApproved: true },
+        });
+      }
+      return {
+        text: `Updated ${previousDescription} on Job J-${job.id} to £${nextAmount.toFixed(2)}.`,
+        href: `/jobs/${job.id}?tab=costs`, recordType: "job", recordId: job.id,
+        data: { jobId: job.id, costId: Number(args.costId), kind, description: nextDescription, amount: nextAmount },
+      };
     }
     case "read_unpaid_invoices": {
       const rows = await tx.select({ id: quotesTable.id, invoiceNumber: quotesTable.invoiceNumber, customerDetails: quotesTable.customerDetails,
@@ -289,6 +489,65 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         .from(jobsTable).leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
         .where(jobScope(userId)).orderBy(desc(jobsTable.updatedAt)).limit(50);
       return { text: "Schedule information for up to 50 recently updated jobs. No dates have been changed.", href: "/schedule", data: rows };
+    }
+    case "read_calendar_events": {
+      const from = new Date(String(args.from));
+      const to = new Date(String(args.to));
+      const events = await listCalendarEvents(tx, userId, from, to, {
+        eventType: args.eventType as string | undefined,
+        status: args.status as string | undefined,
+        customerName: args.customerName as string | undefined,
+      });
+      return {
+        text: events.length
+          ? `Found ${events.length} calendar ${events.length === 1 ? "event" : "events"} in that date range.`
+          : "Nothing is scheduled in that date range.",
+        href: "/schedule",
+        data: { events },
+      };
+    }
+    case "create_calendar_event": {
+      const result = await createCalendarEvent(tx, userId, {
+        customerName: String(args.customerName),
+        title: String(args.title),
+        eventType: String(args.eventType),
+        startsAt: new Date(String(args.startsAt)),
+        endsAt: new Date(String(args.endsAt)),
+        jobId: args.jobId == null ? null : Number(args.jobId),
+        location: args.location == null ? null : String(args.location),
+        notes: args.notes == null ? null : String(args.notes),
+        idempotencyKey: `assistant:${userId}:${idempotencyKey ?? "missing-request-id"}`,
+      });
+      if (result.kind === "missing_company") throw new AssistantError("Complete your business profile before creating calendar events.", 409);
+      if (result.kind === "missing_job") throw new AssistantError("Linked Job not found in your business.", 404);
+      if (result.kind === "idempotency_conflict") throw new AssistantError("This calendar request conflicts with an earlier request. Reload Schedule before retrying.", 409);
+      const event = result.event;
+      return {
+        text: `${result.kind === "existing" ? "Calendar event already exists" : "Created calendar event"} for ${event.customerName}: ${event.title} at ${new Date(event.startsAt).toLocaleString("en-GB", { timeZone: "Europe/London" })}.`,
+        href: event.jobId ? `/jobs/${event.jobId}` : "/schedule",
+        recordType: "calendar_event", recordId: event.id, data: event,
+      };
+    }
+    case "update_calendar_event": {
+      const { id: eventId, ...updates } = args;
+      const event = await getCalendarEvent(tx, userId, Number(eventId));
+      if (!event) throw new AssistantError("Calendar event not found in your business.", 404);
+      const normalized: Record<string, unknown> = { ...updates };
+      if (updates.startsAt != null) normalized.startsAt = new Date(String(updates.startsAt));
+      if (updates.endsAt != null) normalized.endsAt = new Date(String(updates.endsAt));
+      const result = await updateCalendarEvent(tx, userId, Number(eventId), normalized);
+      if (result.kind === "missing_event") throw new AssistantError("Calendar event not found in your business.", 404);
+      if (result.kind === "missing_job") throw new AssistantError("Linked Job not found in your business.", 404);
+      if (result.kind === "invalid_range") throw new AssistantError("Event end time must be after its start time.");
+      return {
+        text: result.event.status === "cancelled"
+          ? `Cancelled ${result.event.title} for ${result.event.customerName}.`
+          : result.event.status === "completed"
+            ? `Marked ${result.event.title} for ${result.event.customerName} complete.`
+            : `Updated ${result.event.title} for ${result.event.customerName}.`,
+        href: result.event.jobId ? `/jobs/${result.event.jobId}` : "/schedule",
+        recordType: "calendar_event", recordId: result.event.id, data: result.event,
+      };
     }
     case "business_summary": {
       const [invoices] = await tx.select({

@@ -165,6 +165,80 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AssistantTranscript" }
+  /assistant/preferences/voice:
+    get:
+      operationId: getAssistantVoicePreference
+      tags: [assistant]
+      summary: Get the authenticated user's voice reply preference
+      responses:
+        "200":
+          description: Voice reply preference
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantVoicePreference" }
+    patch:
+      operationId: updateAssistantVoicePreference
+      tags: [assistant]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantVoicePreferenceInput" }
+      responses:
+        "200":
+          description: Updated voice reply preference
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantVoicePreference" }
+  /assistant/sessions/{id}/realtime:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: startAssistantRealtimeCall
+      tags: [assistant]
+      summary: Negotiate an authenticated browser Realtime voice call
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantRealtimeCallInput" }
+      responses:
+        "200":
+          description: SDP answer and active call identifier
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantRealtimeCall" }
+  /assistant/sessions/{id}/realtime/turns:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: sendAssistantRealtimeTurn
+      tags: [assistant]
+      summary: Process one Realtime transcript through WorkRate Assistant
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantRealtimeTurnInput" }
+      responses:
+        "200":
+          description: Owner-scoped Assistant response and session state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantRealtimeTurnResult" }
+  /assistant/sessions/{id}/realtime/end:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: endAssistantRealtimeCall
+      tags: [assistant]
+      summary: End the current Realtime call and release its microphone session
+      responses:
+        "200":
+          description: Conversation state after the call ended
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantSessionState" }
   /healthz:
     get:
       operationId: healthCheck
@@ -1220,6 +1294,100 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+
+  /calendar/events:
+    get:
+      operationId: listCalendarEvents
+      tags: [jobs]
+      summary: List tenant-owned calendar events in a time range
+      security: [{ ClerkAuth: [] }]
+      parameters:
+        - name: from
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          required: true
+          schema: { type: string, format: date-time }
+        - name: eventType
+          in: query
+          schema: { type: string, enum: [site_survey, installation, fitting, delivery, other] }
+        - name: status
+          in: query
+          schema: { type: string, enum: [scheduled, completed, cancelled] }
+        - name: customerName
+          in: query
+          schema: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: Calendar events and compatible legacy Job date milestones
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/CalendarEvent" }
+        "400": { description: Invalid date range }
+    post:
+      operationId: createCalendarEvent
+      tags: [jobs]
+      summary: Create a calendar event
+      security: [{ ClerkAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CalendarEventInput" }
+      responses:
+        "201":
+          description: Created or idempotently replayed event
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarEvent" }
+        "400": { description: Invalid event }
+        "404": { description: Linked Job not found }
+        "409": { description: Idempotency key conflicts with another payload }
+  /calendar/events/{id}:
+    get:
+      operationId: getCalendarEvent
+      tags: [jobs]
+      summary: Get one tenant-owned calendar event
+      security: [{ ClerkAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number, minimum: 1 }
+      responses:
+        "200":
+          description: Calendar event
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarEvent" }
+        "404": { description: Event not found }
+    patch:
+      operationId: updateCalendarEvent
+      tags: [jobs]
+      summary: Update or reschedule a calendar event
+      security: [{ ClerkAuth: [] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: number, minimum: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CalendarEventUpdate" }
+      responses:
+        "200":
+          description: Updated calendar event
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarEvent" }
+        "400": { description: Invalid event update }
+        "404": { description: Event or linked Job not found }
 
   /enquiries/{id}/convert-to-job:
     post:
@@ -2803,6 +2971,7 @@ components:
         title: { type: string }
         input: { type: object, additionalProperties: true }
         status: { type: string, enum: [pending, approved, cancelled, succeeded, failed] }
+        preview: { type: string }
         result:
           type: object
           required: [text]
@@ -2818,6 +2987,90 @@ components:
         actions: { type: array, items: { $ref: "#/components/schemas/AssistantAction" } }
         capture: { type: boolean }
         activeQuoteId: { type: number }
+    AssistantVoicePreference:
+      type: object
+      required: [voiceRepliesEnabled]
+      properties:
+        voiceRepliesEnabled: { type: boolean }
+    AssistantVoicePreferenceInput:
+      type: object
+      required: [voiceRepliesEnabled]
+      properties:
+        voiceRepliesEnabled: { type: boolean }
+    AssistantRealtimeCallInput:
+      type: object
+      required: [requestId, offerSdp, context]
+      properties:
+        requestId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
+        offerSdp: { type: string, minLength: 1, maxLength: 200000 }
+        context: { $ref: "#/components/schemas/AssistantPageContext" }
+    AssistantRealtimeCall:
+      type: object
+      required: [answerSdp, callId, sessionUpdate]
+      properties:
+        answerSdp: { type: string }
+        callId: { type: string }
+        sessionUpdate:
+          type: object
+          additionalProperties: true
+    AssistantRealtimeTurnInput:
+      type: object
+      required: [callId, toolCallId, text, context]
+      properties:
+        callId: { type: string, minLength: 1, maxLength: 200 }
+        toolCallId: { type: string, minLength: 1, maxLength: 200 }
+        text: { type: string, minLength: 1, maxLength: 12000 }
+        context: { $ref: "#/components/schemas/AssistantPageContext" }
+    AssistantRealtimeTurnResult:
+      type: object
+      required: [session, reply, approvalRequired]
+      properties:
+        session: { $ref: "#/components/schemas/AssistantSessionState" }
+        reply: { type: string }
+        approvalRequired: { type: boolean }
+    CalendarEvent:
+      type: object
+      required: [id, customerName, title, eventType, status, startsAt, endsAt, location, notes, jobId, legacy, dateOnly]
+      properties:
+        id: { type: number }
+        customerName: { type: string }
+        title: { type: string }
+        eventType: { type: string, enum: [site_survey, installation, fitting, delivery, other] }
+        status: { type: string, enum: [scheduled, completed, cancelled] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        location: { type: ["string", "null"] }
+        notes: { type: ["string", "null"] }
+        jobId: { type: ["number", "null"] }
+        jobLabel: { type: ["string", "null"] }
+        projectType: { type: ["string", "null"] }
+        legacy: { type: boolean }
+        dateOnly: { type: ["string", "null"], format: date }
+    CalendarEventInput:
+      type: object
+      required: [customerName, title, eventType, startsAt, endsAt, idempotencyKey]
+      properties:
+        customerName: { type: string, minLength: 1, maxLength: 300 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        eventType: { type: string, enum: [site_survey, installation, fitting, delivery, other] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        jobId: { type: ["number", "null"], minimum: 1 }
+        location: { type: ["string", "null"], maxLength: 500 }
+        notes: { type: ["string", "null"], maxLength: 4000 }
+        idempotencyKey: { type: string, minLength: 1, maxLength: 100 }
+    CalendarEventUpdate:
+      type: object
+      properties:
+        customerName: { type: string, minLength: 1, maxLength: 300 }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        eventType: { type: string, enum: [site_survey, installation, fitting, delivery, other] }
+        status: { type: string, enum: [scheduled, completed, cancelled] }
+        startsAt: { type: string, format: date-time }
+        endsAt: { type: string, format: date-time }
+        jobId: { type: ["number", "null"], minimum: 1 }
+        location: { type: ["string", "null"], maxLength: 500 }
+        notes: { type: ["string", "null"], maxLength: 4000 }
     HmrcFraudValidationStatus:
       type: object
       required: [code, status, message, checkedAt, issues]

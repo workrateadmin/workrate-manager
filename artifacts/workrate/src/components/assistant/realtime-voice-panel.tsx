@@ -1,0 +1,197 @@
+import type { FormEvent } from "react";
+import { Alert, AlertDescription, AlertTitle } from "@workspace/memphis-bold/components/ui/alert";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
+import { Input } from "@workspace/memphis-bold/components/ui/input";
+import { cn } from "@workspace/memphis-bold/lib/utils";
+import { AlertCircle, AudioLines, LoaderCircle, Mic, MicOff, PhoneOff } from "lucide-react";
+
+export type RealtimeVoiceState =
+  | "idle"
+  | "connecting"
+  | "listening"
+  | "thinking"
+  | "speaking"
+  | "paused"
+  | "error";
+
+export type RealtimeTranscriptLine = {
+  id: string;
+  text: string;
+  speaker?: "you" | "assistant";
+  timestamp?: string;
+};
+
+export type RealtimeVoicePanelProps = {
+  state: RealtimeVoiceState;
+  transcriptLines: readonly RealtimeTranscriptLine[];
+  typedText: string;
+  microphoneActive: boolean;
+  microphoneError?: string | null;
+  playbackError?: string | null;
+  sessionError?: string | null;
+  isSendingText?: boolean;
+  onTypedTextChange: (value: string) => void;
+  onSendText: (text: string) => void;
+  onToggleMicrophone: () => void;
+  onEndConversation: () => void;
+  className?: string;
+};
+
+const statePresentation: Record<RealtimeVoiceState, {
+  label: string;
+  detail: string;
+  colorClass: string;
+  isActive: boolean;
+}> = {
+  idle: { label: "Ready", detail: "Start speaking when you are ready.", colorClass: "bg-muted text-muted-foreground", isActive: false },
+  connecting: { label: "Connecting", detail: "Getting your voice session ready.", colorClass: "bg-muted text-muted-foreground", isActive: true },
+  listening: { label: "Listening", detail: "Go ahead. WorkRate is listening.", colorClass: "bg-primary text-primary-foreground", isActive: true },
+  thinking: { label: "Thinking", detail: "WorkRate is working on a response.", colorClass: "bg-accent text-accent-foreground", isActive: true },
+  speaking: { label: "Speaking", detail: "WorkRate is speaking. You can read the transcript below.", colorClass: "bg-secondary text-secondary-foreground", isActive: true },
+  paused: { label: "Paused", detail: "Microphone paused. You can still type a message.", colorClass: "bg-muted text-muted-foreground", isActive: false },
+  error: { label: "Voice unavailable", detail: "Voice is unavailable. You can continue by typing.", colorClass: "bg-destructive text-destructive-foreground", isActive: false },
+};
+
+export function RealtimeVoicePanel({
+  state,
+  transcriptLines,
+  typedText,
+  microphoneActive,
+  microphoneError,
+  playbackError,
+  sessionError,
+  isSendingText = false,
+  onTypedTextChange,
+  onSendText,
+  onToggleMicrophone,
+  onEndConversation,
+  className,
+}: RealtimeVoicePanelProps) {
+  const presentation = statePresentation[state];
+  const sendText = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const message = typedText.trim();
+    if (message && !isSendingText) onSendText(message);
+  };
+
+  return (
+    <section
+      className={cn("mx-auto flex w-full max-w-2xl flex-col gap-5 bg-background p-4 text-foreground sm:p-6", className)}
+      aria-label="WorkRate voice conversation"
+      data-testid="panel-realtime-voice"
+    >
+      <header className="space-y-1">
+        <h2 className="text-xl font-bold">Voice conversation</h2>
+        <p className="text-sm text-muted-foreground">Hands-free help for your jobs, quotes, costs and appointments.</p>
+      </header>
+
+      <div className="flex flex-col items-center gap-4 py-2" data-testid="voice-status">
+        <div
+          className={cn(
+            "flex h-44 w-44 items-center justify-center border-2 border-foreground transition-transform",
+            presentation.colorClass,
+            presentation.isActive && "scale-105",
+          )}
+          role="img"
+          aria-label={`${presentation.label} voice indicator`}
+          data-testid="voice-indicator"
+        >
+          {state === "connecting" || state === "thinking" ? (
+            <LoaderCircle className="h-14 w-14 animate-spin" aria-hidden="true" />
+          ) : state === "error" ? (
+            <AlertCircle className="h-14 w-14" aria-hidden="true" />
+          ) : (
+            <AudioLines className="h-16 w-16" aria-hidden="true" />
+          )}
+        </div>
+        <div className="space-y-1 text-center">
+          <p className="text-2xl font-bold" data-testid="text-voice-state" aria-live="polite">{presentation.label}</p>
+          <p className="text-sm text-muted-foreground" data-testid="text-voice-guidance">{presentation.detail}</p>
+          <p className="text-sm font-medium" data-testid="status-microphone-activity" aria-label={`Microphone ${microphoneActive ? "active" : "inactive"}`}>
+            Microphone: {microphoneActive ? "Active" : "Off"}
+          </p>
+        </div>
+      </div>
+
+      {(microphoneError || playbackError || sessionError) && (
+        <div className="space-y-3" data-testid="group-voice-errors">
+          {microphoneError && (
+            <Alert variant="destructive" data-testid="alert-microphone-error">
+              <AlertCircle aria-hidden="true" />
+              <div><AlertTitle>Microphone unavailable</AlertTitle><AlertDescription>{microphoneError} You can use the text box below instead.</AlertDescription></div>
+            </Alert>
+          )}
+          {playbackError && (
+            <Alert variant="destructive" data-testid="alert-playback-error">
+              <AlertCircle aria-hidden="true" />
+              <div><AlertTitle>Voice playback unavailable</AlertTitle><AlertDescription>{playbackError} The transcript remains available to read.</AlertDescription></div>
+            </Alert>
+          )}
+          {sessionError && (
+            <Alert variant="destructive" data-testid="alert-session-error">
+              <AlertCircle aria-hidden="true" />
+              <div><AlertTitle>Voice session issue</AlertTitle><AlertDescription>{sessionError} You can use the text box below instead.</AlertDescription></div>
+            </Alert>
+          )}
+        </div>
+      )}
+
+      {state === "error" && !microphoneError && !playbackError && !sessionError && (
+        <Alert variant="destructive" data-testid="alert-voice-error">
+          <AlertCircle aria-hidden="true" />
+          <div><AlertTitle>Voice conversation unavailable</AlertTitle><AlertDescription>You can continue with the transcript and typed messages below.</AlertDescription></div>
+        </Alert>
+      )}
+
+      <Card className="border-2 border-foreground shadow-sm" data-testid="card-voice-transcript">
+        <CardContent className="space-y-3 p-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <h3 className="text-sm font-bold">Transcript</h3>
+            <span className="text-xs text-muted-foreground">Available throughout your conversation</span>
+          </div>
+          <div className="max-h-40 space-y-2 overflow-y-auto text-sm text-muted-foreground" aria-label="Conversation transcript" aria-live="polite" data-testid="list-voice-transcript">
+            {transcriptLines.length > 0 ? transcriptLines.map(line => (
+              <p key={line.id} className="break-words" data-testid={`text-transcript-${line.id}`}>
+                {line.speaker && <span className="font-semibold text-foreground">{line.speaker === "you" ? "You: " : "WorkRate: "}</span>}
+                {line.text}
+                {line.timestamp && <span className="ml-2 text-xs">{line.timestamp}</span>}
+              </p>
+            )) : <p data-testid="empty-voice-transcript">Your conversation will appear here as text.</p>}
+          </div>
+        </CardContent>
+      </Card>
+
+      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={sendText} data-testid="form-voice-text">
+        <Input
+          value={typedText}
+          onChange={event => onTypedTextChange(event.currentTarget.value)}
+          placeholder="Type a message instead"
+          aria-label="Type a message"
+          autoComplete="off"
+          data-testid="input-voice-text"
+        />
+        <Button type="submit" disabled={!typedText.trim() || isSendingText} data-testid="button-send-voice-text">
+          {isSendingText ? "Sending…" : "Send"}
+        </Button>
+      </form>
+
+      <footer className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Button
+          type="button"
+          variant={microphoneActive ? "secondary" : "outline"}
+          onClick={onToggleMicrophone}
+          aria-pressed={!microphoneActive}
+          aria-label={microphoneActive ? "Pause microphone" : "Resume microphone"}
+          data-testid="button-toggle-microphone"
+        >
+          {microphoneActive ? <Mic aria-hidden="true" /> : <MicOff aria-hidden="true" />}
+          {microphoneActive ? "Pause microphone" : "Resume microphone"}
+        </Button>
+        <Button type="button" variant="destructive" onClick={onEndConversation} data-testid="button-end-conversation">
+          <PhoneOff aria-hidden="true" /> End conversation
+        </Button>
+      </footer>
+    </section>
+  );
+}

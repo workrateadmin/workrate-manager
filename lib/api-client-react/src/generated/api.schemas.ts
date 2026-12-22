@@ -105,6 +105,7 @@ export interface AssistantAction {
   title: string;
   input: AssistantActionInput;
   status: AssistantActionStatus;
+  preview?: string;
   result?: AssistantActionResult;
 }
 
@@ -119,6 +120,204 @@ export interface AssistantSessionState {
 export interface AssistantTranscript {
   text: string;
   session?: AssistantSessionState;
+}
+
+export interface AssistantVoicePreference {
+  voiceRepliesEnabled: boolean;
+}
+
+export interface AssistantVoicePreferenceInput {
+  voiceRepliesEnabled: boolean;
+}
+
+export interface AssistantRealtimeCallInput {
+  /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  requestId: string;
+  /**
+     * @minLength 1
+     * @maxLength 200000
+     */
+  offerSdp: string;
+  context: AssistantPageContext;
+}
+
+export type AssistantRealtimeCallSessionUpdate = { [key: string]: unknown };
+
+export interface AssistantRealtimeCall {
+  answerSdp: string;
+  callId: string;
+  sessionUpdate: AssistantRealtimeCallSessionUpdate;
+}
+
+export interface AssistantRealtimeTurnInput {
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  callId: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  toolCallId: string;
+  /**
+     * @minLength 1
+     * @maxLength 12000
+     */
+  text: string;
+  context: AssistantPageContext;
+}
+
+export interface AssistantRealtimeTurnResult {
+  session: AssistantSessionState;
+  reply: string;
+  approvalRequired: boolean;
+}
+
+export type CalendarEventEventType = typeof CalendarEventEventType[keyof typeof CalendarEventEventType];
+
+
+export const CalendarEventEventType = {
+  site_survey: 'site_survey',
+  installation: 'installation',
+  fitting: 'fitting',
+  delivery: 'delivery',
+  other: 'other',
+} as const;
+
+export type CalendarEventStatus = typeof CalendarEventStatus[keyof typeof CalendarEventStatus];
+
+
+export const CalendarEventStatus = {
+  scheduled: 'scheduled',
+  completed: 'completed',
+  cancelled: 'cancelled',
+} as const;
+
+export interface CalendarEvent {
+  id: number;
+  customerName: string;
+  title: string;
+  eventType: CalendarEventEventType;
+  status: CalendarEventStatus;
+  startsAt: string;
+  endsAt: string;
+  /** @nullable */
+  location: string | null;
+  /** @nullable */
+  notes: string | null;
+  /** @nullable */
+  jobId: number | null;
+  /** @nullable */
+  jobLabel?: string | null;
+  /** @nullable */
+  projectType?: string | null;
+  legacy: boolean;
+  /** @nullable */
+  dateOnly: string | null;
+}
+
+export type CalendarEventInputEventType = typeof CalendarEventInputEventType[keyof typeof CalendarEventInputEventType];
+
+
+export const CalendarEventInputEventType = {
+  site_survey: 'site_survey',
+  installation: 'installation',
+  fitting: 'fitting',
+  delivery: 'delivery',
+  other: 'other',
+} as const;
+
+export interface CalendarEventInput {
+  /**
+     * @minLength 1
+     * @maxLength 300
+     */
+  customerName: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title: string;
+  eventType: CalendarEventInputEventType;
+  startsAt: string;
+  endsAt: string;
+  /**
+     * @minimum 1
+     * @nullable
+     */
+  jobId?: number | null;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  location?: string | null;
+  /**
+     * @maxLength 4000
+     * @nullable
+     */
+  notes?: string | null;
+  /**
+     * @minLength 1
+     * @maxLength 100
+     */
+  idempotencyKey: string;
+}
+
+export type CalendarEventUpdateEventType = typeof CalendarEventUpdateEventType[keyof typeof CalendarEventUpdateEventType];
+
+
+export const CalendarEventUpdateEventType = {
+  site_survey: 'site_survey',
+  installation: 'installation',
+  fitting: 'fitting',
+  delivery: 'delivery',
+  other: 'other',
+} as const;
+
+export type CalendarEventUpdateStatus = typeof CalendarEventUpdateStatus[keyof typeof CalendarEventUpdateStatus];
+
+
+export const CalendarEventUpdateStatus = {
+  scheduled: 'scheduled',
+  completed: 'completed',
+  cancelled: 'cancelled',
+} as const;
+
+export interface CalendarEventUpdate {
+  /**
+     * @minLength 1
+     * @maxLength 300
+     */
+  customerName?: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  title?: string;
+  eventType?: CalendarEventUpdateEventType;
+  status?: CalendarEventUpdateStatus;
+  startsAt?: string;
+  endsAt?: string;
+  /**
+     * @minimum 1
+     * @nullable
+     */
+  jobId?: number | null;
+  /**
+     * @maxLength 500
+     * @nullable
+     */
+  location?: string | null;
+  /**
+     * @maxLength 4000
+     * @nullable
+     */
+  notes?: string | null;
 }
 
 export type HmrcFraudValidationStatusStatus = typeof HmrcFraudValidationStatusStatus[keyof typeof HmrcFraudValidationStatusStatus];
@@ -2234,6 +2433,37 @@ offset?: TimelineOffsetParameter;
 order?: TimelineOrderParameter;
 category?: TimelineCategoryParameter;
 };
+
+export type ListCalendarEventsParams = {
+from: string;
+to: string;
+eventType?: ListCalendarEventsEventType;
+status?: ListCalendarEventsStatus;
+/**
+ * @maxLength 100
+ */
+customerName?: string;
+};
+
+export type ListCalendarEventsEventType = typeof ListCalendarEventsEventType[keyof typeof ListCalendarEventsEventType];
+
+
+export const ListCalendarEventsEventType = {
+  site_survey: 'site_survey',
+  installation: 'installation',
+  fitting: 'fitting',
+  delivery: 'delivery',
+  other: 'other',
+} as const;
+
+export type ListCalendarEventsStatus = typeof ListCalendarEventsStatus[keyof typeof ListCalendarEventsStatus];
+
+
+export const ListCalendarEventsStatus = {
+  scheduled: 'scheduled',
+  completed: 'completed',
+  cancelled: 'cancelled',
+} as const;
 
 export type RecordWidgetHeartbeat202 = {
   received: boolean;

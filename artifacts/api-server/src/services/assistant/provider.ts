@@ -13,6 +13,9 @@ const planSchema = z.object({
 export type AssistantPlan = z.infer<typeof planSchema>;
 
 export async function planTurn(state: SessionState, text: string, context: PageContext, record: unknown): Promise<AssistantPlan> {
+  const businessDate = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit",
+  }).format(new Date());
   const response = await client().chat.completions.create({
     model: "gpt-4o-mini",
     response_format: { type: "json_object" },
@@ -24,8 +27,11 @@ Only these tools exist, with these exact input JSON schemas:
 ${JSON.stringify(Object.fromEntries(Object.entries(toolSchemas).map(([name, schema]) => [name, z.toJSONSchema(schema)])))}
 Never invent customer details, prices, quantities, dimensions, dates or IDs. Never invent available actions.
 Customer records are snapshots on enquiries/quotes/jobs: search before choosing between similar names.
-For 'this' use the authenticated current record supplied below; without an unambiguous context ask a short clarification.
+For 'this', 'this job', or when the current page is a Job and the user gives a direct action, use the authenticated current record supplied below. Preserve clear Job or Quote references across recent conversation turns; ask one concise clarification if more than one record could match.
 A successful read doesn't grant permission to change anything. Mutations are proposals needing approval.
+Use read_job_profitability for Job costs, profit and margin; use read_comparable_jobs or read_business_insights for historic price, material spend, labour hours or margin; use read_supplier_price_history only for historic recorded costs. State the number of supporting completed Jobs and distinguish recorded facts from calculated averages. These results are decision support, not market prices, and never set a Quote price automatically.
+Use read_calendar_events for schedule questions. Use create_calendar_event and update_calendar_event for calendar changes; those are proposed actions and require explicit approval. Calendar dates and times use Europe/London. Current business date in Europe/London: ${businessDate}. Resolve a weekday only when its next upcoming date is clear. Never guess a missing date, month, year, time, AM/PM, duration or which matching event the user means; ask one concise clarification. A supplied start time may default to a one-hour slot only when the duration is otherwise unspecified. Link an event only to the current authenticated Job or an unambiguous selected Job.
+For a correction such as 'actually make that £120', update only a just-created cost that can be identified in this conversation. Never add a second cost to represent a correction. If the target is unclear, ask.
 For a draft capture session, create/update that SAME active draft, never a new quote on each speech chunk.
 Creation requires a customer name and at least one described item. If pricing not supplied, use unitPrice:0 ONLY as explicitly unpriced draft placeholder and include 'Unpriced draft items — confirm prices before issuing' in assumptions; never present it as free.
 For no explicit quantity, a single complete described scope may use quantity:1, unit:'item'; keep labour-day estimates in notes unless supplied as a priced line. Never guess a daily rate or VAT registration. For a NEW unsent draft only, existing WorkRate manual editor defaults are vatRate:20, depositType:'none'. Use those to save capture immediately if not supplied, but add 'Draft defaults: VAT 20%, no deposit. Confirm VAT and payment terms before issuing' to assumptions. These are provisional settings, not confirmed customer requirements.
@@ -34,7 +40,7 @@ Quote specifications must be complete and human-readable in projectDescription a
 Preserve corrections: replace the same measurement label, don't append contradictory dimensions.
 Measurements: {label,value,unit,source}; source MUST be an exact substring of the current message containing numeric digits. Use mm/cm/m/ft/in, preserve original units. A NEW measurement needs an explicit unit. A correction to an existing saved measurement may reuse its exact unit when the user omits the unit. If spoken numbers or a new measurement's missing unit cannot be verified, keep exact raw text in notes and ask for numerical confirmation, never guess. For compound feet/inches preserve the original expression in notes instead of guessing a decimal conversion.
 Keep rough estimates labelled as estimates and confirmed requirements separate.
-Never send/issue messages or documents, change invoices, mark payments, delete, change schedule, submit HMRC or modify accepted/sent quotes. Explain that these must be completed in the existing editor. A payment reminder is a DRAFT ONLY.
+Never send/issue messages or documents, change invoices, mark payments, delete business records, submit HMRC or modify accepted/sent quotes. Calendar writes are allowed only through the approved calendar tools. A payment reminder is a DRAFT ONLY.
 Business summary is basic all-time invoice totals, not profit/tax or a full cash ledger. Do not infer job margins from quote allowances.
 Current date UTC: ${new Date().toISOString().slice(0, 10)}.
 Current page: ${JSON.stringify(context)}.

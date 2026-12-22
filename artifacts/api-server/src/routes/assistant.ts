@@ -4,7 +4,13 @@ import { getAuth } from "@clerk/express";
 import multer from "multer";
 import { z } from "zod/v4";
 import { AssistantError, pageContextSchema } from "../services/assistant/contracts";
-import { createSession, readSession, listSessions, processMessage, decideAction, setCapture, transcribe } from "../services/assistant/sessions";
+import {
+  createSession, readSession, listSessions, processMessage, decideAction, setCapture, transcribe,
+  reserveRealtimeCall, activateRealtimeCall, failRealtimeCallStart,
+  markRealtimeCallEnding, finishRealtimeCall, processRealtimeTurn,
+} from "../services/assistant/sessions";
+import { getVoiceReplyPreference, setVoiceReplyPreference } from "../services/assistant/preferences";
+import { buildRealtimeSessionUpdate, createRealtimeCall, hangupRealtimeCall } from "../services/assistant/realtime";
 
 const router: IRouter = Router();
 const uuid = z.string().uuid();
@@ -12,6 +18,18 @@ const sessionId = z.string().regex(/^[a-f0-9]{64}$/);
 const messageSchema = z.object({ requestId: uuid, text: z.string().trim().min(1).max(12000), context: pageContextSchema }).strict();
 const decisionSchema = z.object({ decision: z.enum(["approve", "cancel"]), input: z.record(z.string(), z.unknown()).optional() }).strict();
 const captureSchema = z.object({ enabled: z.boolean(), quoteId: z.number().int().positive().optional() }).strict();
+const voicePreferenceSchema = z.object({ voiceRepliesEnabled: z.boolean() }).strict();
+const realtimeCallSchema = z.object({
+  requestId: uuid,
+  offerSdp: z.string().trim().min(1).max(200000),
+  context: pageContextSchema,
+}).strict();
+const realtimeTurnSchema = z.object({
+  callId: z.string().trim().min(1).max(200),
+  toolCallId: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(12000),
+  context: pageContextSchema,
+}).strict();
 const audioTypes = new Set(["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav"]);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 1 } });
 
@@ -70,6 +88,47 @@ router.post("/sessions/:id/transcribe", (req, res, next) => {
   const mime = req.file?.mimetype?.split(";")[0] ?? "";
   if (!req.file?.buffer.length || !audioTypes.has(mime)) throw new AssistantError("Record an audio clip in WebM, MP4, Ogg or WAV format.");
   res.json(await transcribe(owner, id, requestId, req.file.buffer, mime));
+}));
+
+router.get("/preferences/voice", safe(async (_req, res, owner) => {
+  res.json(await getVoiceReplyPreference(owner));
+}));
+router.patch("/preferences/voice", safe(async (req, res, owner) => {
+  const body = voicePreferenceSchema.parse(req.body);
+  res.json(await setVoiceReplyPreference(owner, body.voiceRepliesEnabled));
+}));
+router.post("/sessions/:id/realtime", safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const body = realtimeCallSchema.parse(req.body);
+  if (!(await getVoiceReplyPreference(owner)).voiceRepliesEnabled) {
+    throw new AssistantError("Turn on Voice replies before starting a voice conversation.", 409);
+  }
+  await reserveRealtimeCall(owner, id, body.requestId, body.context);
+  let providerCallId: string | undefined;
+  try {
+    const call = await createRealtimeCall(body.offerSdp);
+    providerCallId = call.callId;
+    await activateRealtimeCall(owner, id, body.requestId, call.callId);
+    res.json({ ...call, sessionUpdate: buildRealtimeSessionUpdate() });
+  } catch (error) {
+    if (providerCallId) await hangupRealtimeCall(providerCallId).catch(() => undefined);
+    await failRealtimeCallStart(owner, id, body.requestId).catch(() => undefined);
+    throw error;
+  }
+}));
+router.post("/sessions/:id/realtime/turns", safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const body = realtimeTurnSchema.parse(req.body);
+  if (!(await getVoiceReplyPreference(owner)).voiceRepliesEnabled) {
+    throw new AssistantError("Voice replies are off. End this voice conversation or turn replies back on.", 409);
+  }
+  res.json(await processRealtimeTurn(owner, id, body));
+}));
+router.post("/sessions/:id/realtime/end", safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const providerCallId = await markRealtimeCallEnding(owner, id);
+  if (providerCallId) await hangupRealtimeCall(providerCallId);
+  res.json(await finishRealtimeCall(owner, id, providerCallId ?? undefined));
 }));
 
 export default router;

@@ -1,10 +1,14 @@
 import { customFetch, type AssistantPageContext, type AssistantMessage as ApiAssistantMessage,
-  type AssistantAction as ApiAssistantAction, type AssistantSessionState } from "@workspace/api-client-react";
+  getAssistantVoicePreference, updateAssistantVoicePreference, startAssistantRealtimeCall,
+  sendAssistantRealtimeTurn, endAssistantRealtimeCall, type AssistantAction as ApiAssistantAction,
+  type AssistantSessionState, type AssistantVoicePreference, type AssistantRealtimeCallInput,
+  type AssistantRealtimeTurnInput } from "@workspace/api-client-react";
 
 export type AssistantContext = AssistantPageContext;
 export type AssistantMessage = ApiAssistantMessage;
 export type AssistantAction = ApiAssistantAction;
 export type AssistantSession = AssistantSessionState;
+export type { AssistantVoicePreference };
 const api = "/api/assistant";
 export const assistantApi = {
   list: () => customFetch<Array<{ id: string; title: string; updatedAt: string }>>(`${api}/sessions`),
@@ -22,6 +26,11 @@ export const assistantApi = {
     data.append("requestId", requestId);
     return customFetch<{ text: string; session?: AssistantSession }>(`${api}/sessions/${id}/transcribe`, { method: "POST", body: data });
   },
+  voicePreference: () => getAssistantVoicePreference(),
+  setVoicePreference: (voiceRepliesEnabled: boolean) => updateAssistantVoicePreference({ voiceRepliesEnabled }),
+  startRealtime: (id: string, input: AssistantRealtimeCallInput) => startAssistantRealtimeCall(id, input),
+  realtimeTurn: (id: string, input: AssistantRealtimeTurnInput) => sendAssistantRealtimeTurn(id, input),
+  endRealtime: (id: string) => endAssistantRealtimeCall(id),
 };
 
 /** No names guessed from a URL: IDs are checked again by each server tool. */

@@ -25,12 +25,14 @@ import billingRouter from "./billing";
 import timelineRouter from "./timeline";
 import runtimeConfigRouter from "./runtime-config";
 import assistantRouter from "./assistant";
+import calendarRouter from "./calendar";
 
 const router: IRouter = Router();
 
 router.use(healthRouter);
 router.use(runtimeConfigRouter);
 router.use("/assistant", assistantRouter);
+router.use(calendarRouter);
 router.use(companyRouter);
 router.use(enquiriesRouter);
 router.use(attachmentsRouter);
