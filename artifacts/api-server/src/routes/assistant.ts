@@ -50,8 +50,16 @@ const safe = (fn: (req: Request, res: Response, owner: string) => Promise<void>)
     const invalid = error instanceof z.ZodError;
     const known = error instanceof AssistantError;
     const notReady = causeCode === "42P01";
-    // No model prompts, transcripts, credentials, raw DB SQL or provider bodies in operational logs.
-    req.log?.error({ event: "assistant_request_failed", reference, code: causeCode, errorType: error instanceof Error ? error.name : "unknown" }, "WorkRate Assistant request failed");
+    // Never log prompts, transcripts, credentials, raw SDP, SQL, or provider response bodies.
+    if (known && error.providerDiagnostics) {
+      req.log?.error({
+        event: "assistant_realtime_provider_failed",
+        reference,
+        ...error.providerDiagnostics,
+      }, "OpenAI Realtime session initialization failed");
+    } else {
+      req.log?.error({ event: "assistant_request_failed", reference, code: causeCode, errorType: error instanceof Error ? error.name : "unknown" }, "WorkRate Assistant request failed");
+    }
     res.status(invalid ? 400 : known ? error.status : notReady ? 503 : 502).json({
       error: invalid ? `Check the details: ${error.issues.map(i => `${i.path.join(".")}: ${i.message}`).join("; ")}`
         : known ? error.message : notReady ? "WorkRate Assistant is not available until its database setup has been applied. Existing WorkRate features are unaffected."

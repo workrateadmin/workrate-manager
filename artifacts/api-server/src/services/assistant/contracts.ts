@@ -161,7 +161,16 @@ export type SessionState = {
   };
 };
 export class AssistantError extends Error {
-  constructor(message: string, public status = 400) { super(message); }
+  constructor(
+    message: string,
+    public status = 400,
+    public providerDiagnostics?: {
+      upstreamHttpStatus: number;
+      openaiErrorType?: string;
+      openaiErrorCode?: string;
+      openaiErrorMessage?: string;
+    },
+  ) { super(message); }
 }
 export function parseTool(name: string, input: unknown): { tool: ToolName; input: Record<string, unknown> } {
   if (!Object.hasOwn(toolSchemas, name)) throw new AssistantError("That action is not supported. Open the record to continue.");

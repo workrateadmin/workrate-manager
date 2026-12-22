@@ -18,12 +18,12 @@ import {
   plannedTurns, observedContexts, calls, financeAuditEventsTable,
   setGeneratedQuoteData, setTranscribedText,
 } from "./assistant-postgres-context";
-import { mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
+import { AssistantError, mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
 import { executeTool } from "../src/services/assistant/tools";
 import {
   assertActionTarget, reserveRealtimeCall, activateRealtimeCall, processRealtimeTurn, finishRealtimeCall,
 } from "../src/services/assistant/sessions";
-import { buildRealtimeSessionUpdate, createRealtimeCall } from "../src/services/assistant/realtime";
+import { buildRealtimeSessionConfig, buildRealtimeSessionUpdate, createRealtimeCall } from "../src/services/assistant/realtime";
 import assistantRouter from "../src/routes/assistant";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import quotesRouter from "../src/routes/quotes";
@@ -70,6 +70,9 @@ test("capture permission is narrow and ambiguous context never authorizes a writ
 });
 test("Realtime voice keeps provider credentials server-side and exposes one controlled action bridge", async () => {
   const update = buildRealtimeSessionUpdate() as any;
+  const sessionConfig = buildRealtimeSessionConfig() as any;
+  assert.equal(sessionConfig.type, "realtime");
+  assert.equal(sessionConfig.model, "gpt-realtime-2.1");
   assert.equal(update.session.tool_choice, "required");
   assert.deepEqual(update.session.output_modalities, ["audio"]);
   assert.equal(update.session.audio.input.turn_detection.type, "server_vad");
@@ -77,18 +80,67 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.equal(update.session.tools[0].name, "submit_workrate_turn");
   assert.equal(update.session.tools[0].strict, true);
 
+  let requestUrl = "";
   let requestInit: RequestInit | undefined;
-  const result = await createRealtimeCall("synthetic-offer-sdp", async (_input, init) => {
-    requestInit = init;
+  const result = await createRealtimeCall("synthetic-offer-sdp", async (input, init) => {
+    requestUrl = String(input);
+    const normalizedRequest = new Request(requestUrl, init);
+    requestInit = { ...init, headers: normalizedRequest.headers };
     return new Response("synthetic-answer-sdp", {
       status: 201, headers: { location: "https://api.openai.com/v1/realtime/calls/synthetic-call" },
     });
   }, "synthetic-server-key");
   assert.equal(result.callId, "synthetic-call");
   assert.equal(result.answerSdp, "synthetic-answer-sdp");
+  assert.equal(new URL(requestUrl).pathname, "/v1/realtime/calls");
+  assert.equal(new URL(requestUrl).search, "");
   assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer synthetic-server-key");
-  assert.equal(new Headers(requestInit?.headers).get("content-type"), "application/sdp");
-  assert.equal(requestInit?.body, "synthetic-offer-sdp");
+  assert.match(new Headers(requestInit?.headers).get("content-type") ?? "", /^multipart\/form-data; boundary=/);
+  assert.ok(requestInit?.body instanceof FormData);
+  const form = requestInit.body as FormData;
+  const sdp = form.get("sdp");
+  const session = form.get("session");
+  assert.ok(sdp instanceof Blob);
+  assert.equal(sdp.type, "application/sdp");
+  assert.equal(await sdp.text(), "synthetic-offer-sdp");
+  assert.ok(session instanceof Blob);
+  assert.equal(session.type, "application/json");
+  const serializedSession = JSON.parse(await session.text());
+  assert.equal(serializedSession.type, "realtime");
+  assert.equal(serializedSession.model, "gpt-realtime-2.1");
+  assert.equal(serializedSession.tools[0].name, "submit_workrate_turn");
+  assert.equal(JSON.stringify(result).includes("synthetic-server-key"), false);
+});
+
+test("Realtime provider failures become safe 502s with sanitized diagnostics", async () => {
+  let requestInit: RequestInit | undefined;
+  let thrown: unknown;
+  try {
+    await createRealtimeCall("synthetic-offer-sdp", async (_input, init) => {
+      requestInit = init;
+      return Response.json({
+        error: {
+          type: "invalid_request_error",
+          code: "invalid_sdp",
+          message: "Rejected key sk-proj-123456789abcdef; Authorization: Bearer do-not-log; v=0\r\nraw-sdp",
+        },
+      }, { status: 400 });
+    }, "synthetic-server-key");
+  } catch (error) {
+    thrown = error;
+  }
+  assert.ok(thrown instanceof AssistantError);
+  assert.equal(thrown.status, 502);
+  assert.equal(thrown.message, "OpenAI Realtime could not start the voice session. Try again or continue by text.");
+  assert.deepEqual(thrown.providerDiagnostics, {
+    upstreamHttpStatus: 400,
+    openaiErrorType: "invalid_request_error",
+    openaiErrorCode: "invalid_sdp",
+    openaiErrorMessage: "Rejected key [REDACTED]; Authorization: Bearer [REDACTED]; [SDP REDACTED]",
+  });
+  assert.equal(JSON.stringify(thrown.providerDiagnostics).includes("do-not-log"), false);
+  assert.equal(JSON.stringify(thrown.providerDiagnostics).includes("raw-sdp"), false);
+  assert.equal(new Headers(requestInit?.headers).get("authorization"), "Bearer synthetic-server-key");
 });
 
 const apiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
