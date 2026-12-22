@@ -78,7 +78,13 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.equal(update.session.audio.input.turn_detection.type, "server_vad");
   assert.equal(update.session.tools.length, 1);
   assert.equal(update.session.tools[0].name, "submit_workrate_turn");
-  assert.equal(update.session.tools[0].strict, true);
+  assert.equal(Object.hasOwn(update.session.tools[0], "strict"), false);
+  assert.deepEqual(update.session.tools[0].parameters, {
+    type: "object",
+    properties: { text: { type: "string", minLength: 1, maxLength: 12000 } },
+    required: ["text"],
+    additionalProperties: false,
+  });
 
   const sdpOffer = "v=0\r\no=- 4611731400430051336 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n";
   assert.equal(parseRealtimeSdpOffer(sdpOffer), sdpOffer);
@@ -112,6 +118,13 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.equal(serializedSession.type, "realtime");
   assert.equal(serializedSession.model, "gpt-realtime-2.1");
   assert.equal(serializedSession.tools[0].name, "submit_workrate_turn");
+  assert.equal(Object.hasOwn(serializedSession.tools[0], "strict"), false);
+  assert.deepEqual(serializedSession.tools[0].parameters, {
+    type: "object",
+    properties: { text: { type: "string", minLength: 1, maxLength: 12000 } },
+    required: ["text"],
+    additionalProperties: false,
+  });
   assert.equal(JSON.stringify(result).includes("synthetic-server-key"), false);
 });
 

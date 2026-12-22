@@ -43,7 +43,6 @@ export function buildRealtimeSessionConfig() {
         required: ["text"],
         additionalProperties: false,
       },
-      strict: true,
     }],
     tool_choice: "required",
     parallel_tool_calls: false,

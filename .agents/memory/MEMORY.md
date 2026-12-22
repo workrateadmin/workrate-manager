@@ -1,4 +1,5 @@
 - [WorkRate app overview](workrate-overview.md) — full-stack SaaS for UK trades; React+Vite frontend, Express 5 API, Drizzle+Postgres, Clerk auth, OpenAI
+- [WorkRate Realtime tool schema](workrate-realtime-tool-schema.md) — use the Realtime-specific function tool schema; it does not accept the generic `strict` property.
 - [WorkRate query hook pattern](workrate-query-hooks.md) — queryKey is required in query options or TS errors; always pass getGet*QueryKey()
 - [WorkRate API zod integer quirk](workrate-zod-int-quirk.md) — use type: number not integer in OpenAPI spec; zod.int() doesn't exist in this zod version
 - [WorkRate integrations architecture](workrate-integrations-arch.md) — provider registry pattern, DB schema, codegen quirks, comingSoon flag
