@@ -49,4 +49,20 @@ describe("assistant request contract", () => {
     expect(fetch.mock.calls[1][1].method).toBe("PATCH");
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ voiceRepliesEnabled: true });
   });
+  it("sends generation-scoped heartbeat, recovery, and end requests for realtime voice", async () => {
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true, lastHeartbeatAt: "2026-12-22T12:00:00.000Z" }), { headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ recovered: true, alreadyRecovered: false }), { headers: { "content-type": "application/json" } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "session", messages: [], actions: [], capture: false }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    await assistantApi.heartbeatRealtime("session", "req-1", "call-1");
+    await assistantApi.recoverRealtime("session", "tok-1", "req-2");
+    await assistantApi.endRealtime("session", "req-1");
+    expect(String(fetch.mock.calls[0][0])).toContain("/api/assistant/sessions/session/realtime/heartbeat");
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({ requestId: "req-1", callId: "call-1" });
+    expect(String(fetch.mock.calls[1][0])).toContain("/api/assistant/sessions/session/realtime/recover");
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ recoveryToken: "tok-1", requestId: "req-2" });
+    expect(String(fetch.mock.calls[2][0])).toContain("/api/assistant/sessions/session/realtime/end");
+    expect(JSON.parse(fetch.mock.calls[2][1].body)).toEqual({ requestId: "req-1" });
+  });
 });

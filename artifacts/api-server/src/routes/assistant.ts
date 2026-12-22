@@ -8,6 +8,7 @@ import {
   createSession, readSession, listSessions, processMessage, decideAction, setCapture, transcribe,
   reserveRealtimeCall, activateRealtimeCall, failRealtimeCallStart,
   markRealtimeCallEnding, finishRealtimeCall, processRealtimeTurn,
+  heartbeatRealtimeCall, recoverRealtimeCall,
 } from "../services/assistant/sessions";
 import { getVoiceReplyPreference, setVoiceReplyPreference } from "../services/assistant/preferences";
 import { buildRealtimeSessionUpdate, createRealtimeCall, hangupRealtimeCall, parseRealtimeSdpOffer } from "../services/assistant/realtime";
@@ -31,6 +32,15 @@ const realtimeTurnSchema = z.object({
   toolCallId: z.string().trim().min(1).max(200),
   text: z.string().trim().min(1).max(12000),
   context: pageContextSchema,
+}).strict();
+const realtimeEndSchema = z.object({ requestId: uuid.optional() }).strict();
+const realtimeHeartbeatSchema = z.object({
+  requestId: uuid,
+  callId: z.string().trim().min(1).max(200),
+}).strict();
+const realtimeRecoverySchema = z.object({
+  requestId: uuid,
+  recoveryToken: uuid,
 }).strict();
 const audioTypes = new Set(["audio/webm", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav"]);
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 8 * 1024 * 1024, files: 1, fields: 1 } });
@@ -67,6 +77,7 @@ const safe = (fn: (req: Request, res: Response, owner: string) => Promise<void>)
         : known ? error.message : notReady ? "WorkRate Assistant is not available until its database setup has been applied. Existing WorkRate features are unaffected."
           : "WorkRate Assistant could not confirm completion. Reload this conversation and check the record before retrying.",
       reference,
+      ...(known && error.safeDetails ? error.safeDetails : {}),
     });
   }
 };
@@ -134,11 +145,22 @@ router.post("/sessions/:id/realtime/turns", safe(async (req, res, owner) => {
   }
   res.json(await processRealtimeTurn(owner, id, body));
 }));
+router.post("/sessions/:id/realtime/heartbeat", safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const body = realtimeHeartbeatSchema.parse(req.body);
+  res.json(await heartbeatRealtimeCall(owner, id, body.requestId, body.callId));
+}));
+router.post("/sessions/:id/realtime/recover", safe(async (req, res, owner) => {
+  const id = sessionId.parse(req.params.id);
+  const body = realtimeRecoverySchema.parse(req.body);
+  res.json(await recoverRealtimeCall(owner, id, body.recoveryToken, body.requestId));
+}));
 router.post("/sessions/:id/realtime/end", safe(async (req, res, owner) => {
   const id = sessionId.parse(req.params.id);
-  const providerCallId = await markRealtimeCallEnding(owner, id);
-  if (providerCallId) await hangupRealtimeCall(providerCallId);
-  res.json(await finishRealtimeCall(owner, id, providerCallId ?? undefined));
+  const body = realtimeEndSchema.parse(req.body ?? {});
+  const ending = await markRealtimeCallEnding(owner, id, body.requestId);
+  if (ending.providerCallId) await hangupRealtimeCall(ending.providerCallId);
+  res.json(await finishRealtimeCall(owner, id, ending.resolvedRequestId, ending.providerCallId));
 }));
 
 export default router;

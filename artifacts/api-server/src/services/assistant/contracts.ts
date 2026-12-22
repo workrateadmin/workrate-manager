@@ -198,7 +198,19 @@ export type SessionState = {
     providerCallId?: string;
     context: PageContext;
     startedAt: string;
+    lastHeartbeatAt?: string;
+    recoveryToken?: string;
+    recoveryRequestId?: string;
   };
+};
+export type VoiceConflictDetails = {
+  recoveryToken: string;
+  scope: "same_session" | "another_session";
+  status: "starting" | "active" | "ending";
+  startedAt: string;
+  ageMs: number;
+  lastHeartbeatAt: string | null;
+  lastHeartbeatAgeMs: number | null;
 };
 export class AssistantError extends Error {
   constructor(
@@ -210,6 +222,7 @@ export class AssistantError extends Error {
       openaiErrorCode?: string;
       openaiErrorMessage?: string;
     },
+    public safeDetails?: { voiceConflict?: VoiceConflictDetails },
   ) { super(message); }
 }
 export function parseTool(name: string, input: unknown): { tool: ToolName; input: Record<string, unknown> } {

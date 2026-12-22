@@ -1,10 +1,16 @@
 import type { FormEvent } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@workspace/memphis-bold/components/ui/alert";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
+  AlertDialogTitle, AlertDialogTrigger,
+} from "@workspace/memphis-bold/components/ui/alert-dialog";
 import { Button } from "@workspace/memphis-bold/components/ui/button";
 import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
 import { Input } from "@workspace/memphis-bold/components/ui/input";
 import { cn } from "@workspace/memphis-bold/lib/utils";
 import { AlertCircle, AudioLines, LoaderCircle, Mic, MicOff, PhoneOff } from "lucide-react";
+import type { AssistantVoiceRecoveryConflict } from "@/lib/assistant-api";
 
 export type RealtimeVoiceState =
   | "idle"
@@ -31,10 +37,13 @@ export type RealtimeVoicePanelProps = {
   playbackError?: string | null;
   sessionError?: string | null;
   isSendingText?: boolean;
+  recoveryConflict?: AssistantVoiceRecoveryConflict | null;
+  isRecovering?: boolean;
   onTypedTextChange: (value: string) => void;
   onSendText: (text: string) => void;
   onToggleMicrophone: () => void;
   onEndConversation: () => void;
+  onRecoverPrevious?: () => void;
   className?: string;
 };
 
@@ -62,13 +71,25 @@ export function RealtimeVoicePanel({
   playbackError,
   sessionError,
   isSendingText = false,
+  recoveryConflict = null,
+  isRecovering = false,
   onTypedTextChange,
   onSendText,
   onToggleMicrophone,
   onEndConversation,
+  onRecoverPrevious,
   className,
 }: RealtimeVoicePanelProps) {
   const presentation = statePresentation[state];
+  const ageSeconds = Math.floor(Math.max(0, recoveryConflict?.ageMs ?? 0) / 1000);
+  const ageText = ageSeconds < 60
+    ? `${ageSeconds} seconds`
+    : `${Math.floor(ageSeconds / 60)} minutes`;
+  const heartbeatSeconds = recoveryConflict?.lastHeartbeatAgeMs == null
+    ? null : Math.floor(Math.max(0, recoveryConflict.lastHeartbeatAgeMs) / 1000);
+  const heartbeatText = heartbeatSeconds == null ? "not available"
+    : heartbeatSeconds < 60 ? `${heartbeatSeconds} seconds ago`
+      : `${Math.floor(heartbeatSeconds / 60)} minutes ago`;
   const sendText = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const message = typedText.trim();
@@ -131,7 +152,43 @@ export function RealtimeVoicePanel({
           {sessionError && (
             <Alert variant="destructive" data-testid="alert-session-error">
               <AlertCircle aria-hidden="true" />
-              <div><AlertTitle>Voice session issue</AlertTitle><AlertDescription>{sessionError} You can use the text box below instead.</AlertDescription></div>
+              <div className="space-y-2">
+                <AlertTitle>Voice session issue</AlertTitle>
+                <AlertDescription>{sessionError} You can use the text box below instead.</AlertDescription>
+                {recoveryConflict && onRecoverPrevious && (
+                  <div className="space-y-2 rounded-md border p-3" data-testid="voice-recovery-conflict">
+                    <p className="text-sm font-medium">
+                      {recoveryConflict.scope === "another_session"
+                        ? `Another conversation is marked ${recoveryConflict.status}.`
+                        : `This conversation is marked ${recoveryConflict.status}.`}
+                    </p>
+                    <p className="text-sm text-muted-foreground">
+                      Started {ageText} ago. Last connection check: {heartbeatText}. It may still be active.
+                    </p>
+                    <AlertDialog>
+                      <AlertDialogTrigger asChild>
+                        <Button type="button" variant="outline" disabled={isRecovering} data-testid="button-recover-voice-session">
+                          {isRecovering ? "Ending previous session…" : "End previous and reconnect"}
+                        </Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>End the previous voice conversation?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            WorkRate will ask OpenAI to end the previous call if it has a provider call ID. If it is still active on another tab or device, that conversation will be disconnected. WorkRate will reconnect here only after it confirms the previous session is released.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel>Keep it active</AlertDialogCancel>
+                          <AlertDialogAction onClick={onRecoverPrevious} data-testid="button-confirm-voice-recovery">
+                            End and reconnect
+                          </AlertDialogAction>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>
+                  </div>
+                )}
+              </div>
             </Alert>
           )}
         </div>

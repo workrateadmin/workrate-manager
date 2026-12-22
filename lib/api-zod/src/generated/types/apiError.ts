@@ -5,9 +5,11 @@
  * WorkRate API specification
  * OpenAPI spec version: 0.1.0
  */
+import type { AssistantVoiceConflict } from './assistantVoiceConflict';
 
 export interface ApiError {
   error: string;
   /** Correlation reference for an unexpected API failure. */
   requestId?: string;
+  voiceConflict?: AssistantVoiceConflict;
 }

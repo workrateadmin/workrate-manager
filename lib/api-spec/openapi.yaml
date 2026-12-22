@@ -208,6 +208,11 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AssistantRealtimeCall" }
+        "409":
+          description: Another voice call is active or ending for this owner
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
   /assistant/sessions/{id}/realtime/turns:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -226,6 +231,52 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/AssistantRealtimeTurnResult" }
+  /assistant/sessions/{id}/realtime/heartbeat:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: heartbeatAssistantRealtimeCall
+      tags: [assistant]
+      summary: Refresh the owner-scoped lease for an active Realtime call
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantRealtimeHeartbeatInput" }
+      responses:
+        "200":
+          description: Heartbeat accepted for the matching call generation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantRealtimeHeartbeatResult" }
+        "409":
+          description: The call generation is no longer active
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
+  /assistant/sessions/{id}/realtime/recover:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string } }
+    post:
+      operationId: recoverAssistantRealtimeCall
+      tags: [assistant]
+      summary: Explicitly end a previous owner-scoped voice call and release its session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantRealtimeRecoveryInput" }
+      responses:
+        "200":
+          description: Previous call was already ended or is now safely released
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AssistantRealtimeRecoveryResult" }
+        "502":
+          description: Provider hang-up could not be confirmed; the owner lock remains
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ApiError" }
   /assistant/sessions/{id}/realtime/end:
     parameters:
       - { name: id, in: path, required: true, schema: { type: string } }
@@ -233,6 +284,11 @@ paths:
       operationId: endAssistantRealtimeCall
       tags: [assistant]
       summary: End the current Realtime call and release its microphone session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AssistantRealtimeEndInput" }
       responses:
         "200":
           description: Conversation state after the call ended
@@ -3013,6 +3069,35 @@ components:
         sessionUpdate:
           type: object
           additionalProperties: true
+    AssistantRealtimeHeartbeatInput:
+      type: object
+      required: [requestId, callId]
+      properties:
+        requestId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
+        callId: { type: string, minLength: 1, maxLength: 200 }
+    AssistantRealtimeHeartbeatResult:
+      type: object
+      required: [ok, lastHeartbeatAt]
+      properties:
+        ok: { type: boolean }
+        lastHeartbeatAt: { type: string, format: date-time }
+    AssistantRealtimeRecoveryInput:
+      type: object
+      required: [requestId, recoveryToken]
+      properties:
+        requestId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
+        recoveryToken: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
+    AssistantRealtimeRecoveryResult:
+      type: object
+      required: [recovered, alreadyRecovered]
+      properties:
+        recovered: { type: boolean }
+        alreadyRecovered: { type: boolean }
+    AssistantRealtimeEndInput:
+      type: object
+      required: [requestId]
+      properties:
+        requestId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
     AssistantRealtimeTurnInput:
       type: object
       required: [callId, toolCallId, text, context]
@@ -3538,8 +3623,21 @@ components:
         requestId:
           type: string
           description: Correlation reference for an unexpected API failure.
+        voiceConflict:
+          $ref: "#/components/schemas/AssistantVoiceConflict"
       required:
         - error
+    AssistantVoiceConflict:
+      type: object
+      required: [recoveryToken, scope, status, startedAt, ageMs, lastHeartbeatAt, lastHeartbeatAgeMs]
+      properties:
+        recoveryToken: { type: string, minLength: 36, maxLength: 36 }
+        scope: { type: string, enum: [same_session, another_session] }
+        status: { type: string, enum: [starting, active, ending] }
+        startedAt: { type: string, format: date-time }
+        ageMs: { type: number, minimum: 0 }
+        lastHeartbeatAt: { type: [string, "null"], format: date-time }
+        lastHeartbeatAgeMs: { type: [number, "null"], minimum: 0 }
 
     HmrcBrowserContext:
       type: object

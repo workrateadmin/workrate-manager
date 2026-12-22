@@ -12,6 +12,7 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import { eq, getTableColumns, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
+import { assistantSessionsTable } from "@workspace/db";
 import {
   configureTestDatabase, db, companiesTable, enquiriesTable, jobsTable, quotesTable,
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable,
@@ -23,6 +24,8 @@ import { executeTool } from "../src/services/assistant/tools";
 import { relativeDateRange } from "../src/services/assistant/record-search";
 import {
   assertActionTarget, reserveRealtimeCall, activateRealtimeCall, processRealtimeTurn, finishRealtimeCall,
+  markRealtimeCallEnding, heartbeatRealtimeCall, recoverRealtimeCall, failRealtimeCallStart,
+  VOICE_STARTING_STALE_MS, VOICE_ENDING_STALE_MS, VOICE_ACTIVE_LEASE_STALE_MS,
 } from "../src/services/assistant/sessions";
 import { buildRealtimeSessionConfig, buildRealtimeSessionUpdate, createRealtimeCall, parseRealtimeSdpOffer } from "../src/services/assistant/realtime";
 import assistantRouter from "../src/routes/assistant";
@@ -559,7 +562,195 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(retriedApproval.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
       const hingeRows = await pool.query("SELECT id FROM job_material_usages WHERE job_id=$1 AND name='Hinges'", [jobId]);
       assert.equal(hingeRows.rows.length, 1);
-      await finishRealtimeCall("owner-a", voiceSessionId, "synthetic-call-id");
+      await finishRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+    });
+    await t.test("voice recovery handles stale starting/ending/active leases, protects genuinely active calls, rejects failed recovery and blocks delayed cleanup", async () => {
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const s1 = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const s2 = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const ownerBSession = (await request("/sessions", "POST", { requestId: randomUUID() }, "owner-b")).body.id as string;
+      const pageContext = { type: "page" as const, page: "/dashboard" };
+      const setVoiceCall = async (sessionId: string, voiceCall: SessionState["voiceCall"]) => {
+        const [row] = await db.select().from(assistantSessionsTable).where(eq(assistantSessionsTable.id, sessionId)).limit(1);
+        const next = { ...(row.state as SessionState), voiceCall };
+        await db.update(assistantSessionsTable).set({ state: next }).where(eq(assistantSessionsTable.id, sessionId));
+      };
+
+      // 1. Fresh starting call blocks concurrent/other session with 409 + voiceConflict; stale starting auto-recovers.
+      const baseTime = new Date("2026-12-22T12:00:00.000Z");
+      const reqStart1 = randomUUID();
+      await reserveRealtimeCall("owner-a", s1, reqStart1, pageContext, { now: () => baseTime });
+      let conflictErr: unknown;
+      try {
+        await reserveRealtimeCall("owner-a", s2, randomUUID(), pageContext, { now: () => new Date(baseTime.getTime() + 10_000) });
+      } catch (error) { conflictErr = error; }
+      assert.ok(conflictErr instanceof AssistantError);
+      assert.equal(conflictErr.status, 409);
+      assert.equal(conflictErr.safeDetails?.voiceConflict?.status, "starting");
+      assert.equal(conflictErr.safeDetails?.voiceConflict?.scope, "another_session");
+
+      const reqAfterStaleStart = randomUUID();
+      const staleStartRecovered = await reserveRealtimeCall("owner-a", s2, reqAfterStaleStart, pageContext, {
+        now: () => new Date(baseTime.getTime() + VOICE_STARTING_STALE_MS + 1_000),
+      });
+      assert.equal(staleStartRecovered.voiceCall?.requestId, reqAfterStaleStart);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall, undefined);
+      // Delayed provider completion for the expired starting reservation cannot activate or touch the newer call.
+      await assert.rejects(
+        activateRealtimeCall("owner-a", s1, reqStart1, "call-late-orphan"),
+        (err: unknown) => err instanceof AssistantError && err.status === 409,
+      );
+      assert.equal((await request(`/sessions/${s2}`)).body.voiceCall?.requestId, reqAfterStaleStart);
+      await failRealtimeCallStart("owner-a", s2, reqAfterStaleStart);
+
+      // 2. Genuinely active call with fresh heartbeat is never silently terminated; heartbeat refreshes lease.
+      const activeReq = randomUUID();
+      await reserveRealtimeCall("owner-a", s1, activeReq, pageContext, { now: () => baseTime });
+      await activateRealtimeCall("owner-a", s1, activeReq, "call-live-1", () => baseTime);
+      await heartbeatRealtimeCall("owner-a", s1, activeReq, "call-live-1", () => new Date(baseTime.getTime() + 20_000));
+      let activeConflict: unknown;
+      try {
+        await reserveRealtimeCall("owner-a", s2, randomUUID(), pageContext, { now: () => new Date(baseTime.getTime() + 45_000) });
+      } catch (error) { activeConflict = error; }
+      assert.ok(activeConflict instanceof AssistantError);
+      assert.equal(activeConflict.status, 409);
+      assert.equal(activeConflict.safeDetails?.voiceConflict?.status, "active");
+      assert.ok(activeConflict.safeDetails?.voiceConflict?.recoveryToken);
+
+      // Cross-tenant recovery attempt using owner-a's recoveryToken cannot touch owner-a's session.
+      const tokenA = activeConflict.safeDetails!.voiceConflict!.recoveryToken;
+      const crossTenantResult = await recoverRealtimeCall("owner-b", ownerBSession, tokenA, randomUUID(), async () => {
+        throw new Error("hangup must not be called for another owner's session");
+      });
+      assert.equal(crossTenantResult.alreadyRecovered, true);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall?.providerCallId, "call-live-1");
+
+      // 3. Missed heartbeats (e.g. suspended mobile browser) NEVER silently terminate an active call;
+      //    server surfaces age + heartbeat staleness and requires explicit recovery confirmation.
+      const hungUpIds: string[] = [];
+      let missedHeartbeatConflict: unknown;
+      try {
+        await reserveRealtimeCall("owner-a", s2, randomUUID(), pageContext, {
+          now: () => new Date(baseTime.getTime() + 20_000 + VOICE_ACTIVE_LEASE_STALE_MS + 1_000),
+          hangup: async callId => { hungUpIds.push(callId); },
+        });
+      } catch (error) { missedHeartbeatConflict = error; }
+      assert.ok(missedHeartbeatConflict instanceof AssistantError);
+      assert.equal(missedHeartbeatConflict.status, 409);
+      assert.equal(missedHeartbeatConflict.safeDetails?.voiceConflict?.status, "active");
+      assert.ok((missedHeartbeatConflict.safeDetails?.voiceConflict?.lastHeartbeatAgeMs ?? 0) > VOICE_ACTIVE_LEASE_STALE_MS);
+      assert.deepEqual(hungUpIds, []);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall?.providerCallId, "call-live-1");
+      // Explicit recovery confirmation ends call-live-1 cleanly.
+      const explicitRecoverLive = await recoverRealtimeCall("owner-a", s2, tokenA, randomUUID(), async callId => {
+        hungUpIds.push(callId);
+      });
+      assert.deepEqual(explicitRecoverLive, { recovered: true, alreadyRecovered: false });
+      assert.deepEqual(hungUpIds, ["call-live-1"]);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall, undefined);
+
+      // 4. Legacy pre-deployment session (no recoveryToken / no heartbeat) can be ended cleanly by an older cached tab
+      //    sending an empty body {}, AND is never silently terminated by age alone on start.
+      const legacyCachedReq = randomUUID();
+      await setVoiceCall(s1, {
+        status: "active", requestId: legacyCachedReq,
+        context: pageContext, startedAt: new Date(baseTime.getTime() - 3_600_000).toISOString(),
+      });
+      const legacyTabEnd = await request(`/sessions/${s1}/realtime/end`, "POST", {});
+      assert.equal(legacyTabEnd.status, 200);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall, undefined);
+
+      // Legacy active call without lastHeartbeatAt is NOT silently terminated by age alone; requires explicit recovery.
+      const legacyReq = randomUUID();
+      await setVoiceCall(s1, {
+        status: "active", requestId: legacyReq, providerCallId: "call-legacy-1",
+        context: pageContext, startedAt: new Date(baseTime.getTime() - 3_600_000).toISOString(),
+      });
+      let legacyConflict: unknown;
+      try {
+        await reserveRealtimeCall("owner-a", s2, randomUUID(), pageContext, { now: () => baseTime });
+      } catch (error) { legacyConflict = error; }
+      assert.ok(legacyConflict instanceof AssistantError);
+      assert.equal(legacyConflict.status, 409);
+      assert.equal(legacyConflict.safeDetails?.voiceConflict?.lastHeartbeatAt, null);
+      const legacyToken = legacyConflict.safeDetails!.voiceConflict!.recoveryToken;
+
+      // 5. Failed recovery preserves the lock; subsequent successful recovery is idempotent and atomic.
+      let failedRecovery: unknown;
+      try {
+        await recoverRealtimeCall("owner-a", s2, legacyToken, randomUUID(), async () => {
+          throw new AssistantError("Provider hang-up failed", 502);
+        });
+      } catch (error) { failedRecovery = error; }
+      assert.ok(failedRecovery instanceof AssistantError);
+      assert.equal(failedRecovery.status, 502);
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall?.status, "ending");
+      assert.equal(failedRecovery.safeDetails?.voiceConflict?.recoveryToken, legacyToken);
+
+      const retriedRecovery = await recoverRealtimeCall("owner-a", s2, legacyToken, randomUUID(), async callId => {
+        hungUpIds.push(callId);
+      });
+      assert.deepEqual(retriedRecovery, { recovered: true, alreadyRecovered: false });
+      assert.equal((await request(`/sessions/${s1}`)).body.voiceCall, undefined);
+      const idempotentRecovery = await recoverRealtimeCall("owner-a", s2, legacyToken, randomUUID(), async () => {
+        throw new Error("hangup must not run twice once already recovered");
+      });
+      assert.deepEqual(idempotentRecovery, { recovered: true, alreadyRecovered: true });
+
+      // 6. Stale ending state auto-recovers with provider hangup.
+      await setVoiceCall(s1, {
+        status: "ending", requestId: randomUUID(), providerCallId: "call-ending-1",
+        context: pageContext, startedAt: baseTime.toISOString(), lastHeartbeatAt: baseTime.toISOString(),
+      });
+      const reqAfterEnding = randomUUID();
+      await reserveRealtimeCall("owner-a", s2, reqAfterEnding, pageContext, {
+        now: () => new Date(baseTime.getTime() + VOICE_ENDING_STALE_MS + 1_000),
+        hangup: async callId => { hungUpIds.push(callId); },
+      });
+      assert.ok(hungUpIds.includes("call-ending-1"));
+      await failRealtimeCallStart("owner-a", s2, reqAfterEnding);
+
+      // 7. Concurrent connection attempts under owner advisory lock allow exactly one winner.
+      const concurrentReq1 = randomUUID();
+      const concurrentReq2 = randomUUID();
+      const concurrentResults = await Promise.allSettled([
+        reserveRealtimeCall("owner-a", s1, concurrentReq1, pageContext, { now: () => baseTime }),
+        reserveRealtimeCall("owner-a", s2, concurrentReq2, pageContext, { now: () => baseTime }),
+      ]);
+      const fulfilled = concurrentResults.filter(r => r.status === "fulfilled");
+      const rejected = concurrentResults.filter(r => r.status === "rejected");
+      assert.equal(fulfilled.length, 1);
+      assert.equal(rejected.length, 1);
+      assert.ok(rejected[0].reason instanceof AssistantError);
+      assert.equal(rejected[0].reason.status, 409);
+      const winnerSession = (fulfilled[0].value as SessionState).id;
+      const winnerReq = (fulfilled[0].value as SessionState).voiceCall!.requestId;
+      await activateRealtimeCall("owner-a", winnerSession, winnerReq, "call-new-winner");
+
+      // 8. Delayed cleanup / heartbeat from an old generation never terminates the newly established call.
+      const oldRequestId = randomUUID();
+      const staleEnd = await markRealtimeCallEnding("owner-a", winnerSession, oldRequestId);
+      assert.equal(staleEnd.matched, false);
+      await finishRealtimeCall("owner-a", winnerSession, oldRequestId, "call-old-1");
+      await failRealtimeCallStart("owner-a", winnerSession, oldRequestId);
+      const staleEndHttp = await request(`/sessions/${winnerSession}/realtime/end`, "POST", { requestId: oldRequestId });
+      assert.equal(staleEndHttp.status, 200);
+      assert.equal(staleEndHttp.body.voiceCall?.providerCallId, "call-new-winner");
+      const unversionedEndHttp = await request(`/sessions/${winnerSession}/realtime/end`, "POST", {});
+      assert.equal(unversionedEndHttp.status, 409);
+      assert.ok(unversionedEndHttp.body.voiceConflict?.recoveryToken);
+      assert.equal((await request(`/sessions/${winnerSession}`)).body.voiceCall?.providerCallId, "call-new-winner");
+      const staleHeartbeatHttp = await request(`/sessions/${winnerSession}/realtime/heartbeat`, "POST", {
+        requestId: oldRequestId, callId: "call-new-winner",
+      });
+      assert.equal(staleHeartbeatHttp.status, 409);
+
+      // Clean up winner session cleanly using its own requestId.
+      const matchedEnd = await markRealtimeCallEnding("owner-a", winnerSession, winnerReq);
+      assert.equal(matchedEnd.matched, true);
+      await finishRealtimeCall("owner-a", winnerSession, winnerReq, "call-new-winner");
+      assert.equal((await request(`/sessions/${winnerSession}`)).body.voiceCall, undefined);
       await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
     });
     await t.test("read-only invoice, reminder, schedule and summary tools have no side effects", async () => {

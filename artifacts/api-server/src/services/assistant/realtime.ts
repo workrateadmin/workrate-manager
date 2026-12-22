@@ -147,7 +147,12 @@ export async function hangupRealtimeCall(
   fetcher: Fetcher = fetch,
   apiKey = process.env.OPENAI_API_KEY,
 ): Promise<void> {
-  if (!apiKey) return;
+  if (!apiKey) {
+    throw new AssistantError(
+      "OpenAI Realtime is not configured, so WorkRate cannot confirm that the previous voice connection ended.",
+      503,
+    );
+  }
   const response = await fetcher(`https://api.openai.com/v1/realtime/calls/${encodeURIComponent(callId)}/hangup`, {
     method: "POST",
     headers: { Authorization: `Bearer ${apiKey}` },

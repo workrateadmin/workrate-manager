@@ -2,12 +2,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, assistantSessionsTable as sessions, assistantActionsTable as audit, companiesTable, quotesTable } from "@workspace/db";
 import { tenantEntitlements } from "../billing/authorization";
-import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext, type SearchMatchQuality } from "./contracts";
+import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext, type SearchMatchQuality, type VoiceConflictDetails } from "./contracts";
 import {
   executeTool, targetVersion, ownedQuote, ownedJob, assertEditableDraft,
   previewAssistantAction, type AssistantTx,
 } from "./tools";
 import { planTurn, transcribeChunk, type AssistantPlan } from "./provider";
+import { hangupRealtimeCall } from "./realtime";
 
 const scope = (owner: string, id: string) => and(eq(sessions.ownerUserId, owner), eq(sessions.id, id));
 export type AssistantProviders = { plan: typeof planTurn; transcribe: typeof transcribeChunk };
@@ -322,52 +323,349 @@ export async function processMessage(owner: string, id: string, input: { request
     throw error;
   }
 }
-export async function reserveRealtimeCall(owner: string, id: string, requestId: string, context: PageContext) {
-  return locked(owner, id, async (tx, state) => {
+export const VOICE_STARTING_STALE_MS = 60_000;
+export const VOICE_ENDING_STALE_MS = 30_000;
+export const VOICE_ACTIVE_LEASE_STALE_MS = 120_000;
+const VOICE_HEARTBEAT_WRITE_INTERVAL_MS = 15_000;
+
+async function withVoiceOwnerLock<T>(owner: string, fn: (tx: AssistantTx) => Promise<T>) {
+  return db.transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`assistant-voice:${owner}`}))`);
-    const [otherActive] = await tx.select({ id: sessions.id }).from(sessions).where(and(
+    return fn(tx);
+  });
+}
+
+function ageMs(value: string | undefined, now: number) {
+  const timestamp = value ? Date.parse(value) : NaN;
+  return Number.isFinite(timestamp) ? Math.max(0, now - timestamp) : 0;
+}
+
+function ensureRecoveryToken(state: SessionState) {
+  if (!state.voiceCall) throw new Error("Voice recovery token requested without a voice call.");
+  state.voiceCall.recoveryToken ??= randomUUID();
+  return state.voiceCall.recoveryToken;
+}
+
+function describeVoiceConflict(
+  state: SessionState,
+  conflictScope: VoiceConflictDetails["scope"],
+  now: number,
+): VoiceConflictDetails {
+  const call = state.voiceCall;
+  if (!call) throw new Error("Voice conflict requested without a voice call.");
+  return {
+    recoveryToken: ensureRecoveryToken(state),
+    scope: conflictScope,
+    status: call.status,
+    startedAt: call.startedAt,
+    ageMs: ageMs(call.startedAt, now),
+    lastHeartbeatAt: call.lastHeartbeatAt ?? null,
+    lastHeartbeatAgeMs: call.lastHeartbeatAt ? ageMs(call.lastHeartbeatAt, now) : null,
+  };
+}
+
+type ReserveOptions = {
+  now?: () => Date;
+  hangup?: typeof hangupRealtimeCall;
+};
+
+function isStaleBlocker(call: NonNullable<SessionState["voiceCall"]>, nowMs: number) {
+  if (call.status === "starting") {
+    return !call.providerCallId && ageMs(call.startedAt, nowMs) >= VOICE_STARTING_STALE_MS;
+  }
+  if (call.status === "ending") {
+    const reference = call.lastHeartbeatAt ?? call.startedAt;
+    return ageMs(reference, nowMs) >= VOICE_ENDING_STALE_MS;
+  }
+  // Never silently terminate an active call on missed heartbeats (e.g. mobile browser
+  // suspension or interrupted connectivity). Always require explicit user confirmation.
+  return false;
+}
+
+export async function reserveRealtimeCall(
+  owner: string,
+  id: string,
+  requestId: string,
+  context: PageContext,
+  options: ReserveOptions = {},
+) {
+  const getNow = options.now ?? (() => new Date());
+  const hangup = options.hangup ?? hangupRealtimeCall;
+
+  const attemptReserve = () => withVoiceOwnerLock(owner, async tx => {
+    const [currentRow] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!currentRow) throw new AssistantError("Conversation not found.", 404);
+
+    const [otherRow] = await tx.select().from(sessions).where(and(
       eq(sessions.ownerUserId, owner),
       sql`${sessions.id} <> ${id}`,
       sql`${sessions.state}->'voiceCall'->>'status' in ('starting', 'active', 'ending')`,
-    )).limit(1);
-    if (otherActive) throw new AssistantError("End the other WorkRate voice conversation before starting another.", 409);
-    if (state.voiceCall) throw new AssistantError("This conversation already has a voice session. End it before starting another.", 409);
-    state.voiceCall = { status: "starting", requestId, context, startedAt: new Date().toISOString() };
+    )).orderBy(sessions.id).for("update").limit(1);
+    const now = getNow();
+    const nowMs = now.getTime();
+    const state = currentRow.state as SessionState;
+
+    const blockerRow = otherRow ?? (state.voiceCall ? currentRow : undefined);
+    if (blockerRow) {
+      const blockerScope: VoiceConflictDetails["scope"] = blockerRow.id === id ? "same_session" : "another_session";
+      const blockerState = blockerRow.id === id ? state : (blockerRow.state as SessionState);
+      const blockerCall = blockerState.voiceCall!;
+      if (isStaleBlocker(blockerCall, nowMs)) {
+        if (!blockerCall.providerCallId) {
+          delete blockerState.voiceCall;
+          await tx.update(sessions).set({ state: blockerState, updatedAt: now })
+            .where(scope(owner, blockerRow.id));
+        } else {
+          blockerCall.status = "ending";
+          blockerCall.recoveryRequestId = requestId;
+          const voiceConflict = describeVoiceConflict(blockerState, blockerScope, nowMs);
+          await tx.update(sessions).set({ state: blockerState, updatedAt: now })
+            .where(scope(owner, blockerRow.id));
+          return {
+            kind: "auto_recover" as const,
+            blockerId: blockerRow.id,
+            callRequestId: blockerCall.requestId,
+            providerCallId: blockerCall.providerCallId,
+            recoveryToken: voiceConflict.recoveryToken,
+            voiceConflict,
+          };
+        }
+      } else {
+        const voiceConflict = describeVoiceConflict(blockerState, blockerScope, nowMs);
+        await tx.update(sessions).set({ state: blockerState, updatedAt: now })
+          .where(scope(owner, blockerRow.id));
+        return {
+          kind: "conflict" as const,
+          voiceConflict,
+          message: blockerScope === "another_session"
+            ? "End the other WorkRate voice conversation before starting another."
+            : "This conversation already has a voice session. End it before starting another.",
+        };
+      }
+    }
+
+    const startedAt = now.toISOString();
+    state.voiceCall = {
+      status: "starting", requestId, context, startedAt,
+      lastHeartbeatAt: startedAt, recoveryToken: randomUUID(),
+    };
+    await tx.update(sessions).set({ state, updatedAt: now }).where(scope(owner, id));
+    return { kind: "reserved" as const, state };
+  });
+
+  let outcome = await attemptReserve();
+  if (outcome.kind === "auto_recover") {
+    const recovery = outcome;
+    try {
+      await hangup(recovery.providerCallId);
+    } catch (error) {
+      throw new AssistantError(
+        "WorkRate found an abandoned voice session, but could not confirm that OpenAI ended it. Retry recovery before reconnecting.",
+        error instanceof AssistantError ? error.status : 502,
+        undefined,
+        { voiceConflict: recovery.voiceConflict },
+      );
+    }
+    await withVoiceOwnerLock(owner, async tx => {
+      const [row] = await tx.select().from(sessions).where(scope(owner, recovery.blockerId)).for("update").limit(1);
+      if (!row) return;
+      const blockerState = row.state as SessionState;
+      const call = blockerState.voiceCall;
+      if (
+        call &&
+        call.recoveryToken === recovery.recoveryToken &&
+        call.requestId === recovery.callRequestId &&
+        call.recoveryRequestId === requestId &&
+        call.status === "ending"
+      ) {
+        delete blockerState.voiceCall;
+        await tx.update(sessions).set({ state: blockerState, updatedAt: getNow() })
+          .where(scope(owner, recovery.blockerId));
+      }
+    });
+    outcome = await attemptReserve();
+  }
+
+  if (outcome.kind === "conflict") {
+    throw new AssistantError(outcome.message, 409, undefined, { voiceConflict: outcome.voiceConflict });
+  }
+  if (outcome.kind !== "reserved") {
+    throw new AssistantError("Another voice session is still closing. Retry in a moment.", 409);
+  }
+  return outcome.state;
+}
+
+export async function activateRealtimeCall(
+  owner: string,
+  id: string,
+  requestId: string,
+  providerCallId: string,
+  now: () => Date = () => new Date(),
+) {
+  return withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!row) throw new AssistantError("Conversation not found.", 404);
+    const state = row.state as SessionState;
+    if (state.voiceCall?.requestId !== requestId || state.voiceCall.status !== "starting") {
+      throw new AssistantError("The voice session changed before it could connect. End it and start again.", 409);
+    }
+    const currentTime = now();
+    state.voiceCall.status = "active";
+    state.voiceCall.providerCallId = providerCallId;
+    state.voiceCall.lastHeartbeatAt = currentTime.toISOString();
+    await tx.update(sessions).set({ state, updatedAt: currentTime }).where(scope(owner, id));
     return state;
   });
 }
 
-export async function activateRealtimeCall(owner: string, id: string, requestId: string, providerCallId: string) {
-  return locked(owner, id, async (_tx, state) => {
-    if (state.voiceCall?.requestId !== requestId || state.voiceCall.status !== "starting") {
-      throw new AssistantError("The voice session changed before it could connect. End it and start again.", 409);
+export async function heartbeatRealtimeCall(
+  owner: string,
+  id: string,
+  requestId: string,
+  providerCallId: string,
+  now: () => Date = () => new Date(),
+) {
+  return withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!row) throw new AssistantError("Conversation not found.", 404);
+    const state = row.state as SessionState;
+    const call = state.voiceCall;
+    if (call?.status !== "active" || call.requestId !== requestId || call.providerCallId !== providerCallId) {
+      throw new AssistantError("This voice connection is no longer active. Start a new conversation.", 409);
     }
-    state.voiceCall.status = "active";
-    state.voiceCall.providerCallId = providerCallId;
-    return state;
+    const currentTime = now();
+    const heartbeatAge = ageMs(call.lastHeartbeatAt, currentTime.getTime());
+    if (!call.lastHeartbeatAt || heartbeatAge >= VOICE_HEARTBEAT_WRITE_INTERVAL_MS) {
+      call.lastHeartbeatAt = currentTime.toISOString();
+      await tx.update(sessions).set({ state, updatedAt: currentTime }).where(scope(owner, id));
+    }
+    return { ok: true, lastHeartbeatAt: call.lastHeartbeatAt ?? currentTime.toISOString() };
   });
 }
 
 export async function failRealtimeCallStart(owner: string, id: string, requestId: string) {
-  return locked(owner, id, async (_tx, state) => {
-    if (state.voiceCall?.requestId === requestId && state.voiceCall.status === "starting") delete state.voiceCall;
+  return withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!row) return null;
+    const state = row.state as SessionState;
+    if (state.voiceCall?.requestId === requestId && state.voiceCall.status === "starting") {
+      delete state.voiceCall;
+      await tx.update(sessions).set({ state, updatedAt: new Date() }).where(scope(owner, id));
+    }
     return state;
   });
 }
 
-export async function markRealtimeCallEnding(owner: string, id: string) {
-  return locked(owner, id, async (_tx, state) => {
-    if (!state.voiceCall) return null;
-    state.voiceCall.status = "ending";
-    return state.voiceCall.providerCallId ?? null;
+export async function markRealtimeCallEnding(owner: string, id: string, requestId?: string) {
+  return withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!row) throw new AssistantError("Conversation not found.", 404);
+    const state = row.state as SessionState;
+    const call = state.voiceCall;
+    if (!call) return { matched: false as const, providerCallId: undefined, resolvedRequestId: requestId };
+    if (requestId) {
+      if (call.requestId !== requestId) return { matched: false as const, providerCallId: undefined, resolvedRequestId: requestId };
+    } else if (call.recoveryToken) {
+      // Do not let an unversioned/cached teardown without requestId terminate a post-deployment call.
+      const voiceConflict = describeVoiceConflict(state, "same_session", Date.now());
+      throw new AssistantError(
+        "Reload WorkRate and confirm ending this voice conversation before starting another.",
+        409,
+        undefined,
+        { voiceConflict },
+      );
+    }
+    call.status = "ending";
+    await tx.update(sessions).set({ state, updatedAt: new Date() }).where(scope(owner, id));
+    return { matched: true as const, providerCallId: call.providerCallId, resolvedRequestId: call.requestId };
   });
 }
 
-export async function finishRealtimeCall(owner: string, id: string, providerCallId?: string) {
-  return locked(owner, id, async (_tx, state) => {
-    if (!providerCallId || state.voiceCall?.providerCallId === providerCallId) delete state.voiceCall;
+export async function finishRealtimeCall(
+  owner: string,
+  id: string,
+  requestId?: string,
+  providerCallId?: string,
+) {
+  return withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(scope(owner, id)).for("update").limit(1);
+    if (!row) throw new AssistantError("Conversation not found.", 404);
+    const state = row.state as SessionState;
+    const call = state.voiceCall;
+    const matchesRequest = requestId ? call?.requestId === requestId : Boolean(call && !call.recoveryToken);
+    if (call && matchesRequest && (!providerCallId || call.providerCallId === providerCallId)) {
+      delete state.voiceCall;
+      await tx.update(sessions).set({ state, updatedAt: new Date() }).where(scope(owner, id));
+    }
     return state;
   });
+}
+
+export async function recoverRealtimeCall(
+  owner: string,
+  targetSessionId: string,
+  recoveryToken: string,
+  recoveryRequestId: string,
+  hangup: typeof hangupRealtimeCall = hangupRealtimeCall,
+) {
+  const claimed = await withVoiceOwnerLock(owner, async tx => {
+    const [target] = await tx.select({ id: sessions.id }).from(sessions)
+      .where(scope(owner, targetSessionId)).for("update").limit(1);
+    if (!target) throw new AssistantError("Conversation not found.", 404);
+    const [blocker] = await tx.select().from(sessions).where(and(
+      eq(sessions.ownerUserId, owner),
+      sql`${sessions.state}->'voiceCall'->>'recoveryToken' = ${recoveryToken}`,
+      sql`${sessions.state}->'voiceCall'->>'status' in ('starting', 'active', 'ending')`,
+    )).for("update").limit(1);
+    if (!blocker) return { kind: "already_recovered" as const };
+
+    const state = blocker.state as SessionState;
+    const call = state.voiceCall!;
+    call.status = "ending";
+    call.recoveryRequestId = recoveryRequestId;
+    const now = new Date();
+    const blockerScope: VoiceConflictDetails["scope"] = blocker.id === targetSessionId ? "same_session" : "another_session";
+    const voiceConflict = describeVoiceConflict(state, blockerScope, now.getTime());
+    await tx.update(sessions).set({ state, updatedAt: now }).where(scope(owner, blocker.id));
+    return {
+      kind: "claimed" as const,
+      blockerId: blocker.id,
+      callRequestId: call.requestId,
+      providerCallId: call.providerCallId,
+      voiceConflict,
+    };
+  });
+
+  if (claimed.kind === "already_recovered") return { recovered: true, alreadyRecovered: true };
+  try {
+    if (claimed.providerCallId) await hangup(claimed.providerCallId);
+  } catch (error) {
+    throw new AssistantError(
+      "WorkRate could not confirm that the previous voice connection ended. It remains protected; retry recovery before reconnecting.",
+      error instanceof AssistantError ? error.status : 502,
+      undefined,
+      { voiceConflict: claimed.voiceConflict },
+    );
+  }
+
+  const cleared = await withVoiceOwnerLock(owner, async tx => {
+    const [row] = await tx.select().from(sessions).where(and(
+      eq(sessions.ownerUserId, owner), eq(sessions.id, claimed.blockerId),
+    )).for("update").limit(1);
+    if (!row) return false;
+    const state = row.state as SessionState;
+    const call = state.voiceCall;
+    if (
+      call?.recoveryToken !== recoveryToken ||
+      call.requestId !== claimed.callRequestId ||
+      call.recoveryRequestId !== recoveryRequestId ||
+      call.status !== "ending"
+    ) return false;
+    delete state.voiceCall;
+    await tx.update(sessions).set({ state, updatedAt: new Date() }).where(scope(owner, claimed.blockerId));
+    return true;
+  });
+  return { recovered: true, alreadyRecovered: !cleared };
 }
 
 function realtimeRequestId(owner: string, sessionId: string, callId: string, toolCallId: string) {
@@ -415,6 +713,9 @@ export async function processRealtimeTurn(
   const state = await readSession(owner, id);
   if (state.voiceCall?.status !== "active" || state.voiceCall.providerCallId !== input.callId) {
     throw new AssistantError("This voice session has ended. Start a new conversation to continue.", 409);
+  }
+  if (!state.voiceCall.lastHeartbeatAt || ageMs(state.voiceCall.lastHeartbeatAt, Date.now()) >= VOICE_HEARTBEAT_WRITE_INTERVAL_MS) {
+    await heartbeatRealtimeCall(owner, id, state.voiceCall.requestId, input.callId).catch(() => undefined);
   }
   const context = input.context.type === "page" && state.voiceCall.context.type !== "page"
     ? state.voiceCall.context : input.context;

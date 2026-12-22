@@ -451,10 +451,13 @@ export function AskWorkRate() {
                       playbackError={voice.playbackError}
                       sessionError={voice.sessionError ?? voicePreferenceError}
                       isSendingText={voice.isSendingText}
+                      recoveryConflict={voice.recoveryConflict}
+                      isRecovering={voice.isRecovering}
                       onTypedTextChange={voice.setTypedText}
                       onSendText={text => { if (session) void voice.sendText(text, session.id); }}
                       onToggleMicrophone={() => void voice.toggleMicrophone()}
                       onEndConversation={() => void endVoiceConversation()}
+                      onRecoverPrevious={() => void voice.recoverPrevious()}
                     />
                     {pending.map(action => (
                       <ActionCard

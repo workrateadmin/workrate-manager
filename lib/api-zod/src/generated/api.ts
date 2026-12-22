@@ -369,10 +369,78 @@ export const SendAssistantRealtimeTurnResponse = zod.object({
 
 
 /**
+ * @summary Refresh the owner-scoped lease for an active Realtime call
+ */
+export const HeartbeatAssistantRealtimeCallParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const heartbeatAssistantRealtimeCallBodyRequestIdMin = 36;
+export const heartbeatAssistantRealtimeCallBodyRequestIdMax = 36;
+
+
+export const heartbeatAssistantRealtimeCallBodyRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const heartbeatAssistantRealtimeCallBodyCallIdMax = 200;
+
+
+
+export const HeartbeatAssistantRealtimeCallBody = zod.object({
+  "requestId": zod.string().min(heartbeatAssistantRealtimeCallBodyRequestIdMin).max(heartbeatAssistantRealtimeCallBodyRequestIdMax).regex(heartbeatAssistantRealtimeCallBodyRequestIdRegExp),
+  "callId": zod.string().min(1).max(heartbeatAssistantRealtimeCallBodyCallIdMax)
+})
+
+export const HeartbeatAssistantRealtimeCallResponse = zod.object({
+  "ok": zod.boolean(),
+  "lastHeartbeatAt": zod.coerce.date()
+})
+
+
+/**
+ * @summary Explicitly end a previous owner-scoped voice call and release its session
+ */
+export const RecoverAssistantRealtimeCallParams = zod.object({
+  "id": zod.coerce.string()
+})
+
+export const recoverAssistantRealtimeCallBodyRequestIdMin = 36;
+export const recoverAssistantRealtimeCallBodyRequestIdMax = 36;
+
+
+export const recoverAssistantRealtimeCallBodyRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+export const recoverAssistantRealtimeCallBodyRecoveryTokenMin = 36;
+export const recoverAssistantRealtimeCallBodyRecoveryTokenMax = 36;
+
+
+export const recoverAssistantRealtimeCallBodyRecoveryTokenRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const RecoverAssistantRealtimeCallBody = zod.object({
+  "requestId": zod.string().min(recoverAssistantRealtimeCallBodyRequestIdMin).max(recoverAssistantRealtimeCallBodyRequestIdMax).regex(recoverAssistantRealtimeCallBodyRequestIdRegExp),
+  "recoveryToken": zod.string().min(recoverAssistantRealtimeCallBodyRecoveryTokenMin).max(recoverAssistantRealtimeCallBodyRecoveryTokenMax).regex(recoverAssistantRealtimeCallBodyRecoveryTokenRegExp)
+})
+
+export const RecoverAssistantRealtimeCallResponse = zod.object({
+  "recovered": zod.boolean(),
+  "alreadyRecovered": zod.boolean()
+})
+
+
+/**
  * @summary End the current Realtime call and release its microphone session
  */
 export const EndAssistantRealtimeCallParams = zod.object({
   "id": zod.coerce.string()
+})
+
+export const endAssistantRealtimeCallBodyRequestIdMin = 36;
+export const endAssistantRealtimeCallBodyRequestIdMax = 36;
+
+
+export const endAssistantRealtimeCallBodyRequestIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
+
+
+export const EndAssistantRealtimeCallBody = zod.object({
+  "requestId": zod.string().min(endAssistantRealtimeCallBodyRequestIdMin).max(endAssistantRealtimeCallBodyRequestIdMax).regex(endAssistantRealtimeCallBodyRequestIdRegExp)
 })
 
 export const EndAssistantRealtimeCallResponse = zod.object({

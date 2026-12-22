@@ -153,6 +153,54 @@ export interface AssistantRealtimeCall {
   sessionUpdate: AssistantRealtimeCallSessionUpdate;
 }
 
+export interface AssistantRealtimeHeartbeatInput {
+  /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  requestId: string;
+  /**
+     * @minLength 1
+     * @maxLength 200
+     */
+  callId: string;
+}
+
+export interface AssistantRealtimeHeartbeatResult {
+  ok: boolean;
+  lastHeartbeatAt: string;
+}
+
+export interface AssistantRealtimeRecoveryInput {
+  /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  requestId: string;
+  /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  recoveryToken: string;
+}
+
+export interface AssistantRealtimeRecoveryResult {
+  recovered: boolean;
+  alreadyRecovered: boolean;
+}
+
+export interface AssistantRealtimeEndInput {
+  /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  requestId: string;
+}
+
 export interface AssistantRealtimeTurnInput {
   /**
      * @minLength 1
@@ -1153,10 +1201,48 @@ export interface Diagnostics {
   latestEnquiryAt: string | null;
 }
 
+export type AssistantVoiceConflictScope = typeof AssistantVoiceConflictScope[keyof typeof AssistantVoiceConflictScope];
+
+
+export const AssistantVoiceConflictScope = {
+  same_session: 'same_session',
+  another_session: 'another_session',
+} as const;
+
+export type AssistantVoiceConflictStatus = typeof AssistantVoiceConflictStatus[keyof typeof AssistantVoiceConflictStatus];
+
+
+export const AssistantVoiceConflictStatus = {
+  starting: 'starting',
+  active: 'active',
+  ending: 'ending',
+} as const;
+
+export interface AssistantVoiceConflict {
+  /**
+     * @minLength 36
+     * @maxLength 36
+     */
+  recoveryToken: string;
+  scope: AssistantVoiceConflictScope;
+  status: AssistantVoiceConflictStatus;
+  startedAt: string;
+  /** @minimum 0 */
+  ageMs: number;
+  /** @nullable */
+  lastHeartbeatAt: string | null;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  lastHeartbeatAgeMs: number | null;
+}
+
 export interface ApiError {
   error: string;
   /** Correlation reference for an unexpected API failure. */
   requestId?: string;
+  voiceConflict?: AssistantVoiceConflict;
 }
 
 export interface HmrcConnectionInput {

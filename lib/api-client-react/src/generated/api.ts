@@ -31,6 +31,11 @@ import type {
   AssistantDecisionInput,
   AssistantRealtimeCall,
   AssistantRealtimeCallInput,
+  AssistantRealtimeEndInput,
+  AssistantRealtimeHeartbeatInput,
+  AssistantRealtimeHeartbeatResult,
+  AssistantRealtimeRecoveryInput,
+  AssistantRealtimeRecoveryResult,
   AssistantRealtimeTurnInput,
   AssistantRealtimeTurnResult,
   AssistantSessionInput,
@@ -907,7 +912,7 @@ export const startAssistantRealtimeCall = async (id: string,
 
 
 
-export const getStartAssistantRealtimeCallMutationOptions = <TError = ErrorType<unknown>,
+export const getStartAssistantRealtimeCallMutationOptions = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
 ): UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext> => {
 
@@ -936,12 +941,12 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
     export type StartAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof startAssistantRealtimeCall>>>
     export type StartAssistantRealtimeCallMutationBody = BodyType<AssistantRealtimeCallInput>
-    export type StartAssistantRealtimeCallMutationError = ErrorType<unknown>
+    export type StartAssistantRealtimeCallMutationError = ErrorType<ApiError>
 
     /**
  * @summary Negotiate an authenticated browser Realtime voice call
  */
-export const useStartAssistantRealtimeCall = <TError = ErrorType<unknown>,
+export const useStartAssistantRealtimeCall = <TError = ErrorType<ApiError>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof startAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeCallInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof startAssistantRealtimeCall>>,
@@ -1024,6 +1029,150 @@ export const useSendAssistantRealtimeTurn = <TError = ErrorType<unknown>,
       return useMutation(getSendAssistantRealtimeTurnMutationOptions(options));
     }
 
+export const getHeartbeatAssistantRealtimeCallUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/realtime/heartbeat`
+}
+
+/**
+ * @summary Refresh the owner-scoped lease for an active Realtime call
+ */
+export const heartbeatAssistantRealtimeCall = async (id: string,
+    assistantRealtimeHeartbeatInput: AssistantRealtimeHeartbeatInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantRealtimeHeartbeatResult> => {
+
+  return customFetch<AssistantRealtimeHeartbeatResult>(getHeartbeatAssistantRealtimeCallUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantRealtimeHeartbeatInput)
+  }
+);}
+
+
+
+
+
+export const getHeartbeatAssistantRealtimeCallMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeHeartbeatInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeHeartbeatInput>}, TContext> => {
+
+const mutationKey = ['heartbeatAssistantRealtimeCall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>, {id: string;data: BodyType<AssistantRealtimeHeartbeatInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  heartbeatAssistantRealtimeCall(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type HeartbeatAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>>
+    export type HeartbeatAssistantRealtimeCallMutationBody = BodyType<AssistantRealtimeHeartbeatInput>
+    export type HeartbeatAssistantRealtimeCallMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Refresh the owner-scoped lease for an active Realtime call
+ */
+export const useHeartbeatAssistantRealtimeCall = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeHeartbeatInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof heartbeatAssistantRealtimeCall>>,
+        TError,
+        {id: string;data: BodyType<AssistantRealtimeHeartbeatInput>},
+        TContext
+      > => {
+      return useMutation(getHeartbeatAssistantRealtimeCallMutationOptions(options));
+    }
+
+export const getRecoverAssistantRealtimeCallUrl = (id: string,) => {
+
+
+
+
+  return `/api/assistant/sessions/${id}/realtime/recover`
+}
+
+/**
+ * @summary Explicitly end a previous owner-scoped voice call and release its session
+ */
+export const recoverAssistantRealtimeCall = async (id: string,
+    assistantRealtimeRecoveryInput: AssistantRealtimeRecoveryInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantRealtimeRecoveryResult> => {
+
+  return customFetch<AssistantRealtimeRecoveryResult>(getRecoverAssistantRealtimeCallUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantRealtimeRecoveryInput)
+  }
+);}
+
+
+
+
+
+export const getRecoverAssistantRealtimeCallMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeRecoveryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeRecoveryInput>}, TContext> => {
+
+const mutationKey = ['recoverAssistantRealtimeCall'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>, {id: string;data: BodyType<AssistantRealtimeRecoveryInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  recoverAssistantRealtimeCall(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RecoverAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>>
+    export type RecoverAssistantRealtimeCallMutationBody = BodyType<AssistantRealtimeRecoveryInput>
+    export type RecoverAssistantRealtimeCallMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Explicitly end a previous owner-scoped voice call and release its session
+ */
+export const useRecoverAssistantRealtimeCall = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeRecoveryInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof recoverAssistantRealtimeCall>>,
+        TError,
+        {id: string;data: BodyType<AssistantRealtimeRecoveryInput>},
+        TContext
+      > => {
+      return useMutation(getRecoverAssistantRealtimeCallMutationOptions(options));
+    }
+
 export const getEndAssistantRealtimeCallUrl = (id: string,) => {
 
 
@@ -1035,14 +1184,15 @@ export const getEndAssistantRealtimeCallUrl = (id: string,) => {
 /**
  * @summary End the current Realtime call and release its microphone session
  */
-export const endAssistantRealtimeCall = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
+export const endAssistantRealtimeCall = async (id: string,
+    assistantRealtimeEndInput: AssistantRealtimeEndInput, options?: Parameters<typeof customFetch>[1]): Promise<AssistantSessionState> => {
 
   return customFetch<AssistantSessionState>(getEndAssistantRealtimeCallUrl(id),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(assistantRealtimeEndInput)
   }
 );}
 
@@ -1051,8 +1201,8 @@ export const endAssistantRealtimeCall = async (id: string, options?: Parameters<
 
 
 export const getEndAssistantRealtimeCallMutationOptions = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
-): UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext> => {
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeEndInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeEndInput>}, TContext> => {
 
 const mutationKey = ['endAssistantRealtimeCall'];
 const {mutation: mutationOptions, request: requestOptions} = options ?
@@ -1064,10 +1214,10 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
 
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, {id: string}> = (props) => {
-          const {id} = props ?? {};
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, {id: string;data: BodyType<AssistantRealtimeEndInput>}> = (props) => {
+          const {id,data} = props ?? {};
 
-          return  endAssistantRealtimeCall(id,requestOptions)
+          return  endAssistantRealtimeCall(id,data,requestOptions)
         }
 
 
@@ -1078,18 +1228,18 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type EndAssistantRealtimeCallMutationResult = NonNullable<Awaited<ReturnType<typeof endAssistantRealtimeCall>>>
-
+    export type EndAssistantRealtimeCallMutationBody = BodyType<AssistantRealtimeEndInput>
     export type EndAssistantRealtimeCallMutationError = ErrorType<unknown>
 
     /**
  * @summary End the current Realtime call and release its microphone session
  */
 export const useEndAssistantRealtimeCall = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string}, TContext>, request?: SecondParameter<typeof customFetch>}
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof endAssistantRealtimeCall>>, TError,{id: string;data: BodyType<AssistantRealtimeEndInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
  ): UseMutationResult<
         Awaited<ReturnType<typeof endAssistantRealtimeCall>>,
         TError,
-        {id: string},
+        {id: string;data: BodyType<AssistantRealtimeEndInput>},
         TContext
       > => {
       return useMutation(getEndAssistantRealtimeCallMutationOptions(options));

@@ -1,14 +1,16 @@
 import { customFetch, type AssistantPageContext, type AssistantMessage as ApiAssistantMessage,
   getAssistantVoicePreference, updateAssistantVoicePreference, startAssistantRealtimeCall,
-  sendAssistantRealtimeTurn, endAssistantRealtimeCall, type AssistantAction as ApiAssistantAction,
+  sendAssistantRealtimeTurn, endAssistantRealtimeCall, heartbeatAssistantRealtimeCall,
+  recoverAssistantRealtimeCall, type AssistantAction as ApiAssistantAction,
   type AssistantSessionState, type AssistantVoicePreference, type AssistantRealtimeCallInput,
-  type AssistantRealtimeTurnInput } from "@workspace/api-client-react";
+  type AssistantRealtimeTurnInput, type AssistantVoiceConflict } from "@workspace/api-client-react";
 
 export type AssistantContext = AssistantPageContext;
 export type AssistantMessage = ApiAssistantMessage;
 export type AssistantAction = ApiAssistantAction;
 export type AssistantSession = AssistantSessionState;
 export type { AssistantVoicePreference };
+export type AssistantVoiceRecoveryConflict = AssistantVoiceConflict;
 const api = "/api/assistant";
 export const assistantApi = {
   list: () => customFetch<Array<{ id: string; title: string; updatedAt: string }>>(`${api}/sessions`),
@@ -30,7 +32,11 @@ export const assistantApi = {
   setVoicePreference: (voiceRepliesEnabled: boolean) => updateAssistantVoicePreference({ voiceRepliesEnabled }),
   startRealtime: (id: string, input: AssistantRealtimeCallInput) => startAssistantRealtimeCall(id, input),
   realtimeTurn: (id: string, input: AssistantRealtimeTurnInput) => sendAssistantRealtimeTurn(id, input),
-  endRealtime: (id: string) => endAssistantRealtimeCall(id),
+  heartbeatRealtime: (id: string, requestId: string, callId: string) =>
+    heartbeatAssistantRealtimeCall(id, { requestId, callId }),
+  recoverRealtime: (id: string, recoveryToken: string, requestId: string) =>
+    recoverAssistantRealtimeCall(id, { recoveryToken, requestId }),
+  endRealtime: (id: string, requestId: string) => endAssistantRealtimeCall(id, { requestId }),
 };
 
 /** No names guessed from a URL: IDs are checked again by each server tool. */
