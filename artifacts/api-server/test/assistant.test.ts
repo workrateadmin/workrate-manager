@@ -20,6 +20,7 @@ import {
 } from "./assistant-postgres-context";
 import { AssistantError, mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
 import { executeTool } from "../src/services/assistant/tools";
+import { relativeDateRange } from "../src/services/assistant/record-search";
 import {
   assertActionTarget, reserveRealtimeCall, activateRealtimeCall, processRealtimeTurn, finishRealtimeCall,
 } from "../src/services/assistant/sessions";
@@ -45,6 +46,16 @@ test("tool schemas deny unrestricted/risky operations and invalid prices/fields"
   assert.throws(() => parseTool("update_draft_quote", { id: 1, lineItems: [{ description: "", quantity: 1, unitPrice: 5 }] }));
   assert.throws(() => parseTool("update_draft_quote", { id: 1, lineItems: [{ description: "Work", quantity: "1", unitPrice: 5 }] }));
 });
+test("relative search windows use Europe/London calendar dates", () => {
+  const afterLondonMidnight = new Date("2026-03-29T23:30:00.000Z");
+  assert.deepEqual(relativeDateRange("today", afterLondonMidnight), { from: "2026-03-30", to: "2026-03-30" });
+  assert.deepEqual(relativeDateRange("last_week", afterLondonMidnight), { from: "2026-03-23", to: "2026-03-29" });
+  assert.deepEqual(relativeDateRange("next_month", afterLondonMidnight), { from: "2026-04-01", to: "2026-04-30" });
+  assert.throws(() => parseTool("search_records", { recordTypes: ["job"], dateWindow: "tomorrow" }), /dateField/);
+  assert.doesNotThrow(() => parseTool("search_records", {
+    recordTypes: ["job"], dateField: "scheduledAt", dateWindow: "tomorrow",
+  }));
+});
 test("measurements preserve units and corrections replace a prior value, never guesses", () => {
   let measurements = mergeMeasurements([], [{ label: "Width", value: 2400, unit: "mm", source: "2400 mm" }], "Width is 2400 mm");
   measurements = mergeMeasurements(measurements, [{ label: "Width", value: 2460, unit: "mm", source: "2460 mm" }], "Actually 2460 mm");
@@ -67,6 +78,15 @@ test("capture permission is narrow and ambiguous context never authorizes a writ
   const action: Action = { id: "test", tool: "add_job_note", title: "Note", input: { id: 7, note: "Test" }, status: "pending" };
   assert.throws(() => assertActionTarget(state, action, "Add this to that job", { type: "page" }, null), /will not guess/);
   assert.doesNotThrow(() => assertActionTarget(state, action, "Add a note to job 7", { type: "page" }, null));
+  const conflicting: SessionState = {
+    ...state, messages: [{ id: "current-turn", role: "user", content: "Add a note to that Job" }],
+    selectedRecord: { type: "job", id: 8, label: "Another Job", confirmed: true, selectedAtRequestId: "previous-turn" },
+  };
+  assert.throws(() => assertActionTarget(conflicting, { ...action, input: { id: 8, note: "Wrong Job" } },
+    "Add a note to that Job", { type: "job", id: 7 }, { id: 7 }), /will not guess/);
+  conflicting.selectedRecord!.selectedAtRequestId = "current-turn";
+  assert.doesNotThrow(() => assertActionTarget(conflicting, { ...action, input: { id: 8, note: "Explicit choice" } },
+    "Use the second Job", { type: "job", id: 7 }, { id: 7 }));
 });
 test("Realtime voice keeps provider credentials server-side and exposes one controlled action bridge", async () => {
   const update = buildRealtimeSessionUpdate() as any;
@@ -257,8 +277,8 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     });
     assert.equal(rejectedSdp.status, 400);
     assert.equal(rejectedSdp.body.error, "The browser did not provide a valid SDP offer. Restart voice and try again.");
-    const turn = async (text: string, tool: string | null, input?: Record<string, unknown>, context: Record<string, unknown> = { type: "page", page: "/dashboard" }, requestId = randomUUID()) => {
-      plannedTurns.push({ reply: tool ? "Here are the details." : "Which record do you mean?", tool, input });
+    const turn = async (text: string, tool: string | null, input?: Record<string, unknown>, context: Record<string, unknown> = { type: "page", page: "/dashboard" }, requestId = randomUUID(), reply?: string) => {
+      plannedTurns.push({ reply: reply ?? (tool ? "Here are the details." : "Which record do you mean?"), tool, input });
       return request(`/sessions/${id}/messages`, "POST", { requestId, text, context });
     };
     const approve = (actionId: string, input?: Record<string, unknown>) => request(`/sessions/${id}/actions/${actionId}`, "POST", { decision: "approve", input });
@@ -306,6 +326,8 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(row.total_with_vat, "1080.00");
       assert.equal(JSON.parse(row.line_items)[0].description, "Wardrobes");
       assert.equal(approved.body.actions.at(-1).result.href, `/quotes/manual/${quoteId}`);
+      assert.equal(approved.body.selectedRecord.type, "quote");
+      assert.equal(approved.body.selectedRecord.id, quoteId);
       const branding = JSON.parse(row.branding_snapshot);
       assert.equal(branding.manualQuoteDetails.customerName, quoteInput.customerName);
       assert.equal(branding.name, "Synthetic A");
@@ -357,8 +379,10 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       await assert.rejects(db.transaction(tx => executeTool(tx, "owner-a", "update_draft_quote", { id: quoteId, notes: "Bad" })), /unsent draft/);
       assert.equal((await request(`/sessions/${id}/capture`, "PATCH", { enabled: true, quoteId })).status, 409);
       await pool.query("update quotes set status='draft', proposal_status='draft', accepted_at=null where id=$1", [quoteId]);
-      const ambiguous = await turn("Change that quote", "update_draft_quote", { id: quoteId, notes: "Wrong target" });
-      assert.equal(ambiguous.status, 400); assert.match(ambiguous.body.error, /will not guess/);
+      const contextual = await turn("Change that quote", "update_draft_quote", { id: quoteId, notes: "Wrong target" });
+      assert.equal(contextual.status, 200);
+      assert.equal(contextual.body.actions.at(-1).status, "pending");
+      assert.equal((await pool.query("select notes from quotes where id=$1", [quoteId])).rows[0].notes, "Newer editor value");
     });
     await t.test("enquiry-generated quote creation uses the shared quote draft insert and company identity", async () => {
       const [enquiry] = await db.insert(enquiriesTable).values({
@@ -956,6 +980,187 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       await pool.query("UPDATE quotes SET deposit_paid_at=now(),deposit_paid_amount=200 WHERE id=$1", [invoiceId]);
       assert.equal((await apiRequest(`/invoices/${invoiceId}`, "PATCH", { depositFixed: 250 })).status, 400);
       assert.equal((await apiRequest(`/invoices/${invoiceId}`, "GET", undefined, "owner-b")).status, 404);
+    });
+    await t.test("natural-language record search filters, ranks, labels and scopes every result", async () => {
+      const day = (offset: number) => {
+        const date = new Date();
+        date.setUTCDate(date.getUTCDate() + offset);
+        return date.toISOString().slice(0, 10);
+      };
+      const createdIds: number[] = [];
+      try {
+        const [gateJob] = await db.insert(jobsTable).values({
+          ownerUserId: "owner-a", customerName: "Ollie Clark", projectType: "Garage Gates",
+          projectDescription: "Test garage gate installation", location: "Watford",
+          status: "Survey Booked", siteSurveyDate: day(3),
+          createdAt: new Date("2026-01-10T12:00:00.000Z"),
+          updatedAt: new Date("2026-12-21T12:00:00.000Z"),
+        }).returning();
+        createdIds.push(gateJob.id);
+        const [wardrobeJob] = await db.insert(jobsTable).values({
+          ownerUserId: "owner-a", customerName: "Ollie Clark", projectType: "Wardrobes",
+          projectDescription: "Test wardrobe fitting", location: "St Albans",
+          status: "In Progress", installDate: day(2),
+          createdAt: new Date("2026-12-20T12:00:00.000Z"),
+          updatedAt: new Date("2026-12-20T12:00:00.000Z"),
+        }).returning();
+        createdIds.push(wardrobeJob.id);
+        const [completedJob] = await db.insert(jobsTable).values({
+          ownerUserId: "owner-a", customerName: "Ollie Clark", projectType: "Front Door",
+          projectDescription: "Completed test door installation", location: "Watford",
+          status: "Completed", completedAt: day(-2),
+          createdAt: new Date("2026-12-01T12:00:00.000Z"),
+          updatedAt: new Date("2026-12-19T12:00:00.000Z"),
+        }).returning();
+        createdIds.push(completedJob.id);
+        const [foreignJob] = await db.insert(jobsTable).values({
+          ownerUserId: "owner-b", customerName: "Ollie Clark", projectType: "Foreign Test Job",
+          projectDescription: "Test garage gates", location: "Watford",
+          status: "Survey Booked", siteSurveyDate: day(1),
+          createdAt: new Date("2026-12-22T12:00:00.000Z"),
+          updatedAt: new Date("2026-12-22T12:00:00.000Z"),
+        }).returning();
+        createdIds.push(foreignJob.id);
+
+        const search = (input: Record<string, unknown>) =>
+          db.transaction(tx => executeTool(tx, "owner-a", "search_records", input));
+        const byNaturalQuery = await search({
+          query: "most recent test job under Ollie", recordTypes: ["job"], sortBy: "createdAt",
+        });
+        const naturalResults = (byNaturalQuery.data as { results: Array<{ id: number; label: string }> }).results;
+        assert.equal(naturalResults[0].id, wardrobeJob.id,
+          "creation recency must win even when the older record was updated later");
+        assert.ok(naturalResults.some(record => record.id === gateJob.id));
+        assert.ok(!naturalResults.some(record => record.id === foreignJob.id));
+        assert.match(naturalResults[0].label, /Ollie Clark.*Wardrobes.*St Albans/);
+
+        const byUpdated = await search({ query: "Ollie test", recordTypes: ["job"], sortBy: "updatedAt" });
+        assert.equal((byUpdated.data as { results: Array<{ id: number }> }).results[0].id, gateJob.id);
+        const inProgress = await search({ query: "Ollie", recordTypes: ["job"], status: "In Progress" });
+        assert.deepEqual((inProgress.data as { results: Array<{ id: number }> }).results.map(row => row.id), [wardrobeJob.id]);
+        const active = await search({ query: "Ollie", recordTypes: ["job"], statusGroup: "active" });
+        assert.deepEqual(new Set((active.data as { results: Array<{ id: number }> }).results.map(row => row.id)),
+          new Set([gateJob.id, wardrobeJob.id]));
+        const upcoming = await search({ query: "Ollie", recordTypes: ["job"], statusGroup: "upcoming" });
+        assert.deepEqual((upcoming.data as { results: Array<{ id: number }> }).results.map(row => row.id),
+          [wardrobeJob.id, gateJob.id]);
+        const completed = await search({
+          query: "Ollie", recordTypes: ["job"], statusGroup: "completed",
+          completedFrom: day(-3), completedTo: day(-1),
+        });
+        assert.deepEqual((completed.data as { results: Array<{ id: number }> }).results.map(row => row.id), [completedJob.id]);
+        const createdRange = await search({
+          query: "Ollie", recordTypes: ["job"], createdFrom: "2026-12-20", createdTo: "2026-12-20",
+        });
+        assert.deepEqual((createdRange.data as { results: Array<{ id: number }> }).results.map(row => row.id), [wardrobeJob.id]);
+        const updatedRange = await search({
+          query: "Ollie", recordTypes: ["job"], updatedFrom: "2026-12-21", updatedTo: "2026-12-21",
+        });
+        assert.deepEqual((updatedRange.data as { results: Array<{ id: number }> }).results.map(row => row.id), [gateJob.id]);
+        const scheduledRange = await search({
+          recordTypes: ["job"], scheduledFrom: day(2), scheduledTo: day(2),
+        });
+        assert.deepEqual((scheduledRange.data as { results: Array<{ id: number }> }).results.map(row => row.id), [wardrobeJob.id]);
+
+        const byReference = await search({ query: `J-${gateJob.id}`, recordTypes: ["job"] });
+        assert.deepEqual((byReference.data as { results: Array<{ id: number }> }).results.map(row => row.id), [gateJob.id]);
+        assert.equal((await search({ query: `J-${gateJob.id}`, recordTypes: ["invoice"] })).candidates?.length, 0);
+        const spellingCorrection = await search({ query: "Olie garage gates", recordTypes: ["job"] });
+        const fuzzyResults = (spellingCorrection.data as { results: Array<{ id: number; matchQuality: string }> }).results;
+        assert.equal(fuzzyResults[0]?.id, gateJob.id);
+        assert.equal(fuzzyResults[0]?.matchQuality, "fuzzy");
+        assert.equal(spellingCorrection.candidates?.[0]?.matchQuality, "fuzzy");
+        assert.ok(!fuzzyResults.some(record => record.id === foreignJob.id));
+      } finally {
+        for (const id of createdIds) await db.delete(jobsTable).where(eq(jobsTable.id, id));
+      }
+    });
+    await t.test("record search is tenant-scoped, retains selections and exposes only linked quote finance", async () => {
+      const [ollieJob] = await db.insert(jobsTable).values({
+        ownerUserId: "owner-a", customerName: "Ollie Clark", projectType: "Garage gates",
+        projectDescription: "Test garage gate installation", location: "Test Town",
+      }).returning();
+      const [foreignJob] = await db.insert(jobsTable).values({
+        ownerUserId: "owner-b", customerName: "Ollie Clark", projectType: "Test garage gates",
+        projectDescription: "Private foreign test record",
+      }).returning();
+      const [linkedQuote] = await db.insert(quotesTable).values({
+        ownerUserId: "owner-a", jobId: ollieJob.id, documentType: "quote",
+        customerDetails: "Ollie Clark", projectDescription: "Garage gates",
+        totalWithVat: "1250.00", depositType: "fixed", depositAmount: "250.00",
+        depositPaidAmount: "100.00", depositPaidAt: new Date(),
+      }).returning();
+      await db.insert(quotesTable).values({
+        ownerUserId: "owner-b", jobId: ollieJob.id, documentType: "quote",
+        customerDetails: "Private foreign quote", totalWithVat: "9999.00",
+      });
+
+      const direct = await db.transaction(tx => executeTool(tx, "owner-a", "search_records", {
+        query: "Ollie test", recordTypes: ["job"], sortBy: "createdAt", sortOrder: "desc",
+      }));
+      const directResults = (direct.data as { results: Array<{ id: number }> }).results;
+      assert.ok(directResults.some(result => result.id === ollieJob.id));
+      assert.ok(!directResults.some(result => result.id === foreignJob.id));
+
+      const search = await turn("Find my most recent test job under Ollie", "search_records", {
+        query: "Ollie test", recordTypes: ["job"], sortBy: "createdAt", sortOrder: "desc",
+      });
+      assert.equal(search.status, 200, JSON.stringify(search.body));
+      assert.equal(search.body.selectedRecord.id, ollieJob.id);
+      const followup = await turn("Add a note to that job", "add_job_note", {
+        id: ollieJob.id, note: "Selected from the current conversation",
+      });
+      assert.equal(followup.status, 200, JSON.stringify(followup.body));
+      assert.equal(followup.body.actions.at(-1).status, "pending");
+      assert.equal((await pool.query("select notes from jobs where id=$1", [ollieJob.id])).rows[0].notes, null);
+
+      const [secondJob] = await db.insert(jobsTable).values({
+        ownerUserId: "owner-a", customerName: "Ollie Smith", projectType: "Wardrobes",
+        projectDescription: "Test wardrobe fitting",
+      }).returning();
+      const ambiguous = await turn("Find Ollie jobs", "search_records", {
+        query: "Ollie", recordTypes: ["job"],
+      });
+      assert.equal(ambiguous.status, 200, JSON.stringify(ambiguous.body));
+      assert.equal(ambiguous.body.selectedRecord, undefined);
+      const choices = ambiguous.body.actions.at(-1).candidates as Array<{ id: number; label?: string }>;
+      assert.ok(choices.length >= 2);
+      const chosen = choices[1];
+      const ordinalFollowup = await turn("The second one", "add_job_note", {
+        id: chosen.id, note: "Explicitly selected option",
+      });
+      assert.equal(ordinalFollowup.status, 200, JSON.stringify(ordinalFollowup.body));
+      assert.equal(ordinalFollowup.body.selectedRecord.id, chosen.id);
+      assert.ok([ollieJob.id, secondJob.id].includes(chosen.id));
+
+      const fuzzy = await turn("Find Olie garage job", "search_records", {
+        query: "Olie garage", recordTypes: ["job"],
+      }, undefined, randomUUID(), "Did you mean Ollie Clark's garage gates job? Please confirm.");
+      assert.equal(fuzzy.status, 200, JSON.stringify(fuzzy.body));
+      const fuzzyCandidates = fuzzy.body.actions.at(-1).candidates as Array<{ id: number; matchQuality?: string }>;
+      assert.equal(fuzzyCandidates[0]?.id, ollieJob.id);
+      assert.equal(fuzzyCandidates[0]?.matchQuality, "fuzzy");
+      assert.equal(fuzzy.body.selectedRecord, undefined);
+      const unsafeAction: Action = {
+        id: "fuzzy-write", tool: "add_job_note", title: "Add a note",
+        input: { id: ollieJob.id, note: "Must not apply before confirmation" }, status: "pending",
+      };
+      assert.throws(() => assertActionTarget(fuzzy.body as SessionState, unsafeAction,
+        "Add a note to that job", { type: "page" }, null), /will not guess/);
+      const confirmed = await turn("Yes", "add_job_note", {
+        id: ollieJob.id, note: "Confirmed fuzzy match",
+      });
+      assert.equal(confirmed.status, 200, JSON.stringify(confirmed.body));
+      assert.equal(confirmed.body.selectedRecord.id, ollieJob.id);
+
+      const read = await db.transaction(tx => executeTool(tx, "owner-a", "read_job", { id: ollieJob.id }));
+      const jobData = read.data as { linkedRecords: { quotes: Array<Record<string, unknown>> } };
+      assert.equal(jobData.linkedRecords.quotes.length, 1);
+      assert.equal(jobData.linkedRecords.quotes[0].id, linkedQuote.id);
+      assert.equal(jobData.linkedRecords.quotes[0].totalWithVat, 1250);
+      assert.equal(jobData.linkedRecords.quotes[0].depositAmount, 250);
+      assert.equal(jobData.linkedRecords.quotes[0].depositPaidAmount, 100);
+      assert.ok(jobData.linkedRecords.quotes[0].depositPaidAt);
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

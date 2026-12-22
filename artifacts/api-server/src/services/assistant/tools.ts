@@ -9,19 +9,16 @@ import { createManualQuoteDraft, mergeManualQuoteBrandingSnapshot } from "../../
 import { hasBrandingSnapshot, hydrateManualQuote } from "../../lib/manual-quote-storage";
 import { companyBrandingSnapshot } from "../../lib/document-branding";
 import { calculateManualQuoteTotals, calculateManualQuoteDeposit, normalizeManualQuoteLineItems } from "../../lib/manual-quote-financials";
-import { AssistantError, parseTool, type Measurement, type ToolName } from "./contracts";
+import { AssistantError, parseTool, type Measurement, type SearchRecordsInput, type ToolName } from "./contracts";
+import { owner, quoteScope, jobScope } from "./scope";
+import { searchRecords } from "./record-search";
 import { evidenceState, finiteNonNegative } from "../jobCostEvidence";
 import { findComparableJobs, getJobProfitability, getSupplierPriceHistory } from "../cost-intelligence";
 import { createCalendarEvent, getCalendarEvent, listCalendarEvents, updateCalendarEvent } from "../calendar-events";
 import { capturedContacts, correctCapturedDimensions, quoteCaptureDescription, quoteMeasurements } from "./quote-capture";
 
 export type AssistantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
-export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number; label?: string }> };
-const owner = (userId: string) => eq(enquiriesTable.ownerUserId, userId);
-const quoteScope = (userId: string) => or(eq(quotesTable.ownerUserId, userId),
-  and(isNull(quotesTable.ownerUserId), eq(enquiriesTable.ownerUserId, userId)));
-const jobScope = (userId: string) => or(eq(jobsTable.ownerUserId, userId),
-  and(isNull(jobsTable.ownerUserId), eq(enquiriesTable.ownerUserId, userId)));
+export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: "exact" | "fuzzy" }> };
 
 export async function ownedQuote(tx: AssistantTx, userId: string, id: number) {
   const [row] = await tx.select({ quote: quotesTable }).from(quotesTable)
@@ -129,6 +126,10 @@ function safeQuote(quote: typeof quotesTable.$inferSelect) {
     projectDescription: q.projectDescription, notes: q.notes, assumptions: q.assumptions,
     lineItems: q.lineItems ? JSON.parse(q.lineItems) : null, vatRate: q.vatRate, totalWithVat: q.totalWithVat,
     status: q.status, proposalStatus: q.proposalStatus, depositType: q.depositType, depositPercent: q.depositPercent,
+    depositAmount: q.depositAmount == null ? null : Number(q.depositAmount),
+    depositPaidAmount: q.depositPaidAmount == null ? 0 : Number(q.depositPaidAmount),
+    depositPaidAt: q.depositPaidAt, remainingBalance: q.remainingBalance == null ? null : Number(q.remainingBalance),
+    paidAt: q.paidAt,
     invoiceNumber: q.invoiceNumber, dueDate: q.dueDate,
     brandingIdentity: quoteBrandingIdentity(q.brandingSnapshot),
   };
@@ -160,6 +161,36 @@ function withMeasurements(snapshot: string | null | undefined, measurements: Mea
 function measurementNotes(notes: string | null | undefined, measurements: Measurement[]) {
   const clean = (notes ?? "").replace(/\n?\[WorkRate measurements\][\s\S]*?\[\/WorkRate measurements\]/g, "").trim();
   return [clean, measurements.length ? `[WorkRate measurements]\n${measurements.map(m => `${m.label}: ${m.value} ${m.unit}`).join("\n")}\n[/WorkRate measurements]` : ""].filter(Boolean).join("\n\n");
+}
+async function resolveLinkedRecords(tx: AssistantTx, userId: string, job: typeof jobsTable.$inferSelect) {
+  const links = [eq(quotesTable.jobId, job.id)];
+  if (job.quoteId != null) links.push(eq(quotesTable.id, job.quoteId));
+  if (job.enquiryId != null) links.push(eq(quotesTable.enquiryId, job.enquiryId));
+  const rows = await tx.select({ quote: quotesTable }).from(quotesTable)
+    .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
+    .where(and(quoteScope(userId), or(...links)))
+    .orderBy(desc(quotesTable.createdAt));
+  const unique = [...new Map(rows.map(({ quote }) => [quote.id, quote])).values()];
+  const safe = (quote: typeof quotesTable.$inferSelect) => ({
+    id: quote.id,
+    customerName: quote.customerDetails?.split("\n")[0]?.trim() || null,
+    status: quote.documentType === "quote" ? quote.proposalStatus || quote.status : quote.status,
+    totalWithVat: quote.totalWithVat == null ? null : Number(quote.totalWithVat),
+    href: quoteHref(quote),
+    ...(quote.documentType === "quote" ? {
+      depositType: quote.depositType,
+      depositAmount: quote.depositAmount == null ? null : Number(quote.depositAmount),
+      depositPaidAmount: quote.depositPaidAmount == null ? 0 : Number(quote.depositPaidAmount),
+      depositPaidAt: quote.depositPaidAt,
+    } : {
+      paidAt: quote.paidAt,
+      dueDate: quote.dueDate,
+    }),
+  });
+  return {
+    quotes: unique.filter(quote => quote.documentType === "quote").map(safe),
+    invoices: unique.filter(quote => quote.documentType === "invoice").map(safe),
+  };
 }
 
 /** Only this allow-listed layer can be called by the model; never accepts SQL or arbitrary record fields. */
@@ -203,6 +234,8 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       return { text: "Matching customer records. Choose the exact record if more than one matches.", data: { enquiries, quotes, jobs },
         candidates: [...enquiries.map(r => ({ type: "enquiry", id: r.id })), ...quotes.map(r => ({ type: "quote", id: r.id })), ...jobs.map(r => ({ type: "job", id: r.id }))] };
     }
+    case "search_records":
+      return searchRecords(tx, userId, args as SearchRecordsInput);
     case "create_enquiry": {
       const fields = CreateEnquiryBody.parse(args);
       const [row] = await tx.insert(enquiriesTable).values({ ...fields, ownerUserId: userId, status: "new_enquiry", channel: "manual" }).returning();
@@ -240,7 +273,10 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "read_quote": {
       const row = await ownedQuote(tx, userId, Number(args.id));
-      return { text: `${row.documentType === "invoice" ? "Invoice" : "Quote"} ${row.id}.`, href: quoteHref(row), data: safeQuote(row) };
+      return {
+        text: `${row.documentType === "invoice" ? "Invoice" : "Quote"} ${row.id}.`,
+        href: quoteHref(row), recordType: row.documentType, recordId: row.id, data: safeQuote(row),
+      };
     }
     case "update_draft_quote": {
       // Lock the record so simultaneous approval/editor changes cannot race the draft guard.
@@ -312,10 +348,12 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "read_job": {
       const row = await ownedJob(tx, userId, Number(args.id));
-      return { text: `Job ${row.id}: ${row.customerName}.`, href: `/jobs/${row.id}`, data: {
+      const linkedRecords = await resolveLinkedRecords(tx, userId, row);
+      return { text: `Job ${row.id}: ${row.customerName}.`, href: `/jobs/${row.id}`, recordType: "job", recordId: row.id, data: {
         id: row.id, customerName: row.customerName, location: row.location, projectDescription: row.projectDescription,
         status: row.status, notes: row.notes, siteSurveyDate: row.siteSurveyDate,
         installationStartDate: row.installationStartDate, installationEndDate: row.installationEndDate,
+        linkedRecords,
       } };
     }
     case "read_job_profitability": {

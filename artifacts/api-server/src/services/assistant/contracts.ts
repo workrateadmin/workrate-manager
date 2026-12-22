@@ -37,8 +37,38 @@ export const jobCostItemSchema = z.object({
   workDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
 }).strict();
 export type JobCostItem = z.infer<typeof jobCostItemSchema>;
+const searchDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 export const toolSchemas = {
   search_customers: z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+  search_records: z.object({
+    query: z.string().trim().min(1).max(200).optional(),
+    recordTypes: z.array(z.enum(["enquiry", "quote", "invoice", "job", "calendar_event"])).min(1).max(5).optional(),
+    status: z.string().trim().min(1).max(80).optional(),
+    statusGroup: z.enum(["active", "upcoming", "completed", "outstanding"]).optional(),
+    createdFrom: searchDate.optional(), createdTo: searchDate.optional(),
+    updatedFrom: searchDate.optional(), updatedTo: searchDate.optional(),
+    scheduledFrom: searchDate.optional(), scheduledTo: searchDate.optional(),
+    completedFrom: searchDate.optional(), completedTo: searchDate.optional(),
+    dateField: z.enum(["createdAt", "updatedAt", "scheduledAt", "completedAt"]).optional(),
+    dateWindow: z.enum(["today", "tomorrow", "last_week", "this_week", "next_week", "last_month", "this_month", "next_month"]).optional(),
+    sortBy: z.enum(["relevance", "createdAt", "updatedAt", "scheduledAt", "completedAt"]).optional(),
+    sortOrder: z.enum(["asc", "desc"]).optional(),
+    limit: z.number().int().min(1).max(25).optional(),
+  }).strict()
+    .refine(value => !!value.query || !!value.recordTypes?.length || !!value.status || !!value.statusGroup ||
+      !!value.createdFrom || !!value.createdTo || !!value.updatedFrom || !!value.updatedTo ||
+      !!value.scheduledFrom || !!value.scheduledTo || !!value.completedFrom || !!value.completedTo || !!value.dateWindow,
+    { message: "Provide recordTypes, a query, status, or date filter." })
+    .refine(value => Boolean(value.dateField) === Boolean(value.dateWindow),
+      { path: ["dateField"], message: "Choose both a dateField and dateWindow for relative dates." })
+    .refine(value => !value.createdFrom || !value.createdTo || value.createdFrom <= value.createdTo,
+      { path: ["createdTo"], message: "createdTo must be on or after createdFrom." })
+    .refine(value => !value.updatedFrom || !value.updatedTo || value.updatedFrom <= value.updatedTo,
+      { path: ["updatedTo"], message: "updatedTo must be on or after updatedFrom." })
+    .refine(value => !value.scheduledFrom || !value.scheduledTo || value.scheduledFrom <= value.scheduledTo,
+      { path: ["scheduledTo"], message: "scheduledTo must be on or after scheduledFrom." })
+    .refine(value => !value.completedFrom || !value.completedTo || value.completedFrom <= value.completedTo,
+      { path: ["completedTo"], message: "completedTo must be on or after completedFrom." }),
   read_enquiry: z.object({ id }).strict(),
   create_enquiry: z.object({
     customerName: z.string().trim().min(1).max(300), customerEmail: z.string().email().optional(),
@@ -133,6 +163,8 @@ export const toolSchemas = {
   business_summary: z.object({}).strict(),
 } as const;
 export type ToolName = keyof typeof toolSchemas;
+export type SearchRecordsInput = z.infer<typeof toolSchemas.search_records>;
+export type SearchMatchQuality = "exact" | "fuzzy";
 export const writeTools = new Set<ToolName>([
   "create_enquiry", "update_enquiry", "create_draft_quote", "update_draft_quote",
   "add_job_note", "add_job_cost", "update_job_cost",
@@ -146,11 +178,19 @@ export type Action = {
   preview?: string;
   recordVersion?: string;
   sourceText?: string;
-  candidates?: Array<{ type: string; id: number; label?: string }>;
+  candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: SearchMatchQuality }>;
 };
 export type SessionState = {
   id: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string }>;
   actions: Action[]; capture: boolean; activeQuoteId?: number;
+  selectedRecord?: {
+    type: "enquiry" | "quote" | "invoice" | "job" | "calendar_event";
+    id: number;
+    label: string;
+    matchQuality?: SearchMatchQuality;
+    confirmed?: boolean;
+    selectedAtRequestId?: string;
+  };
   requests: string[]; transcriptions: Record<string, string>;
   voiceCall?: {
     status: "starting" | "active" | "ending";

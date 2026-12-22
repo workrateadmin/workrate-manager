@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, assistantSessionsTable as sessions, assistantActionsTable as audit, companiesTable, quotesTable } from "@workspace/db";
 import { tenantEntitlements } from "../billing/authorization";
-import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext } from "./contracts";
+import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext, type SearchMatchQuality } from "./contracts";
 import {
   executeTool, targetVersion, ownedQuote, ownedJob, assertEditableDraft,
   previewAssistantAction, type AssistantTx,
@@ -106,6 +106,61 @@ function quoteSourceForAction(state: SessionState) {
 function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
   return result.text + (result.data ? `\n\n${JSON.stringify(result.data, null, 2)}` : "");
 }
+function resolveSearchSelection(state: SessionState, text: string, previousAssistantText: string) {
+  const lastAction = state.actions.at(-1);
+  if (!lastAction || !["search_customers", "search_records"].includes(lastAction.tool) || lastAction.status !== "succeeded") return undefined;
+  const candidates = lastAction.candidates ?? [];
+  if (!candidates.length) return undefined;
+  const lower = text.toLocaleLowerCase("en-GB");
+  const typeHint = /\bjobs?\b/.test(lower) ? "job"
+    : /\binvoices?\b/.test(lower) ? "invoice"
+      : /\bquotes?\b/.test(lower) ? "quote"
+        : /\benquir(?:y|ies)\b/.test(lower) ? "enquiry"
+          : /\b(?:calendar\s+)?events?\b/.test(lower) ? "calendar_event" : undefined;
+  const options = typeHint ? candidates.filter(candidate => candidate.type === typeHint) : candidates;
+  if (!options.length) return undefined;
+  const ordinals = [...lower.matchAll(/\b(first|1st|second|2nd|third|3rd|last)\s+(?:one|option|result|record|job|quote|invoice|enquiry|event)\b/g)];
+  const ordinal = ordinals.at(-1);
+  let candidate = ordinal
+    ? options[ordinal[1] === "first" || ordinal[1] === "1st" ? 0
+      : ordinal[1] === "second" || ordinal[1] === "2nd" ? 1
+        : ordinal[1] === "third" || ordinal[1] === "3rd" ? 2 : options.length - 1]
+    : undefined;
+  if (!candidate && options.length === 1 && options[0].matchQuality === "fuzzy"
+    && /\b(?:yes|yeah|yep|correct|that's right|thats right|you got it)\b/i.test(text)
+    && /\b(?:confirm|did you mean|is that|correct)\b/i.test(previousAssistantText)) {
+    candidate = options[0];
+  }
+  if (!candidate) {
+    const matching = options.filter(item => {
+      if (!item.label) return false;
+      const parts = item.label.split(" · ").map(part => part.trim().toLocaleLowerCase("en-GB")).filter(part => part.length >= 3);
+      return parts.some(part => lower.includes(part)
+        && options.every(other => other.id === item.id || !(other.label ?? "").toLocaleLowerCase("en-GB").includes(part)));
+    });
+    if (matching.length === 1) candidate = matching[0];
+  }
+  if (!candidate && options.length === 1 && options[0].matchQuality !== "fuzzy"
+    && /\b(?:that one|that job|that quote|that invoice|that enquiry|that event|it|him|her)\b/i.test(text)) {
+    candidate = options[0];
+  }
+  if (!candidate) return undefined;
+  return {
+    type: candidate.type as NonNullable<SessionState["selectedRecord"]>["type"],
+    id: candidate.id,
+    label: candidate.label ?? `${candidate.type} ${candidate.id}`,
+    matchQuality: (candidate.matchQuality ?? "exact") as SearchMatchQuality,
+    confirmed: true,
+  };
+}
+function recordLabel(result: Awaited<ReturnType<typeof executeTool>>) {
+  const data = result.data && typeof result.data === "object" && !Array.isArray(result.data)
+    ? result.data as Record<string, unknown> : {};
+  const name = typeof data.customerName === "string" ? data.customerName
+    : typeof data.customerDetails === "string" ? data.customerDetails.split("\n")[0]
+      : typeof data.title === "string" ? data.title : result.text;
+  return String(name).slice(0, 240);
+}
 export function assertActionTarget(state: SessionState, action: Action, text: string, context: PageContext, current: unknown) {
   if (action.tool === "update_job_cost") {
     const jobId = Number(action.input.id);
@@ -149,9 +204,19 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
     if (jobId == null || action.tool === "update_calendar_event") return;
     const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
     if (context.type === "job" && context.id === Number(jobId) && Number(record.id) === Number(jobId)) return;
-    const search = [...state.actions].reverse().find(item => item.tool === "search_customers" && item.status === "succeeded");
-    if (search?.candidates?.filter(candidate => candidate.type === "job").length === 1
-      && search.candidates.some(candidate => candidate.type === "job" && candidate.id === Number(jobId))) return;
+    const selected = state.selectedRecord;
+    const hasConflictingContext = !!context.id && context.type !== "page" &&
+      !(context.type === "job" && context.id === Number(jobId));
+    const selectedInThisTurn = selected?.selectedAtRequestId === state.messages.at(-1)?.id;
+    const selectedIsConfirmed = selected?.matchQuality !== "fuzzy" || selected.confirmed === true;
+    if (selected?.type === "job" && selected.id === Number(jobId) && selectedIsConfirmed &&
+      (!hasConflictingContext || selectedInThisTurn)) return;
+    const search = [...state.actions].reverse().find(item =>
+      (item.tool === "search_customers" || item.tool === "search_records") && item.status === "succeeded",
+    );
+    const matches = search?.candidates?.filter(candidate => candidate.type === "job") ?? [];
+    if (matches.length === 1 && matches[0].id === Number(jobId) && matches[0].matchQuality !== "fuzzy"
+      && !hasConflictingContext) return;
     throw new AssistantError("Open the intended Job or select one matching Job before linking this event.");
   }
   if (!writeTools.has(action.tool) || action.input.id == null) return;
@@ -163,9 +228,19 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
     : context.type === "job" || context.type === "enquiry" ? context.type : undefined;
   if (currentType === type && record.id === target) return;
   if (new RegExp(`\\b${type}\\s*(?:number\\s*|#)?${target}\\b`, "i").test(text)) return;
-  const search = [...state.actions].reverse().find(a => a.tool === "search_customers" && a.status === "succeeded");
+  const selected = state.selectedRecord;
+  const hasConflictingContext = !!context.id && context.type !== "page" &&
+    !(context.type === type && context.id === target);
+  const selectedInThisTurn = selected?.selectedAtRequestId === state.messages.at(-1)?.id;
+  const selectedIsConfirmed = selected?.matchQuality !== "fuzzy" || selected.confirmed === true;
+  if (selected?.type === type && selected.id === target && selectedIsConfirmed &&
+    (!hasConflictingContext || selectedInThisTurn)) return;
+  const search = [...state.actions].reverse().find(a =>
+    (a.tool === "search_customers" || a.tool === "search_records") && a.status === "succeeded",
+  );
   const matches = search?.candidates?.filter(c => c.type === type) ?? [];
-  if (matches.length === 1 && matches[0].id === target) return;
+  if (matches.length === 1 && matches[0].id === target && matches[0].matchQuality !== "fuzzy"
+    && !hasConflictingContext) return;
   throw new AssistantError(`Please open the intended ${type}, or state its ${type} number. I will not guess which record to change.`);
 }
 export async function processMessage(owner: string, id: string, input: { requestId: string; text: string; context: PageContext }, provider: AssistantProviders = providers) {
@@ -182,6 +257,10 @@ export async function processMessage(owner: string, id: string, input: { request
   try {
     const result = await locked(owner, id, async (tx, state) => {
       if (state.requests.includes(input.requestId)) return state;
+      const previousAssistantText = [...state.messages].reverse()
+        .find(message => message.role === "assistant" && message.id !== input.requestId)?.content ?? "";
+      const chosen = resolveSearchSelection(state, input.text, previousAssistantText);
+      if (chosen) state.selectedRecord = { ...chosen, selectedAtRequestId: input.requestId };
       const record = await currentRecord(tx, owner, input.context, state);
       if (JSON.stringify(record ?? null).length > 60000) throw new AssistantError("This record is too large for the assistant to review safely. Use its normal WorkRate editor.");
       const plan: AssistantPlan = await provider.plan({ ...state, messages: state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`) }, input.text, input.context, record);
@@ -201,6 +280,21 @@ export async function processMessage(owner: string, id: string, input: { request
           const result = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion, action.id);
           action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
           action.candidates = result.candidates;
+          if (action.tool === "search_records" || action.tool === "search_customers") {
+            const candidates = result.candidates ?? [];
+            const match = candidates.length === 1 && candidates[0].matchQuality !== "fuzzy" ? candidates[0] : undefined;
+            state.selectedRecord = match ? {
+              type: match.type as NonNullable<SessionState["selectedRecord"]>["type"],
+              id: match.id, label: match.label ?? `${match.type} ${match.id}`,
+              matchQuality: "exact", confirmed: true, selectedAtRequestId: input.requestId,
+            } : undefined;
+          } else if (result.recordType && result.recordId != null) {
+            state.selectedRecord = {
+              type: result.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
+              id: result.recordId, label: recordLabel(result), matchQuality: "exact",
+              confirmed: true, selectedAtRequestId: input.requestId,
+            };
+          }
           messages[1].content += `\n\n${formatResult(result)}`;
           if (mayAutosave(state, action) && result.recordType === "quote") state.activeQuoteId = result.recordId;
           await logAction(tx, owner, state, action, writeTools.has(action.tool) ? "capture_opt_in" : "read_only", input.requestId);
@@ -396,6 +490,13 @@ export async function decideAction(
     try {
       const result = await tx.transaction(savepoint => executeTool(savepoint, owner, action.tool, next.input, action.sourceText ?? "", action.recordVersion, action.id));
       action.input = next.input; action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
+      if (result.recordType && result.recordId != null) {
+        state.selectedRecord = {
+          type: result.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
+          id: result.recordId, label: recordLabel(result), matchQuality: "exact",
+          confirmed: true, selectedAtRequestId: voiceTurn?.requestId ?? action.id,
+        };
+      }
       state.messages.push({ id: randomUUID(), role: "assistant", content: action.result.text });
     } catch (error) {
       action.status = "failed";
