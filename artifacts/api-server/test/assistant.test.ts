@@ -12,7 +12,10 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import { eq, getTableColumns, sql } from "drizzle-orm";
 import { PgDialect } from "drizzle-orm/pg-core";
-import { assistantSessionsTable } from "@workspace/db";
+import {
+  assistantSessionsTable, aiCallsTable, conceptVisualsTable,
+  enquiryAttachmentsTable, enquiryMessagesTable, calendarEventsTable,
+} from "@workspace/db";
 import {
   configureTestDatabase, db, companiesTable, enquiriesTable, jobsTable, quotesTable,
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable,
@@ -226,6 +229,10 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       job_labour_entries: jobLabourEntriesTable, job_material_usages: jobMaterialUsagesTable,
       job_other_direct_costs: jobOtherDirectCostsTable,
       finance_audit_events: financeAuditEventsTable,
+      ai_calls: aiCallsTable,
+      enquiry_messages: enquiryMessagesTable,
+      enquiry_attachments: enquiryAttachmentsTable,
+      concept_visuals: conceptVisualsTable,
     })) {
       const columns = Object.values(getTableColumns(table)).map(column => {
         const defaultSql = column.default !== undefined ? ` DEFAULT ${dialect.sqlToQuery(sql`${column.default}`.inlineParams()).sql}` : "";
@@ -1352,6 +1359,406 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(jobData.linkedRecords.quotes[0].depositAmount, 250);
       assert.equal(jobData.linkedRecords.quotes[0].depositPaidAmount, 100);
       assert.ok(jobData.linkedRecords.quotes[0].depositPaidAt);
+    });
+    await t.test("Phase 1: enquiries, customer overview, record timeline, single-match hydration and voice spoken summaries work end-to-end with tenant isolation", async () => {
+      const [companyA] = await db.select({ id: companiesTable.id }).from(companiesTable).where(eq(companiesTable.ownerUserId, "owner-a")).limit(1);
+      const [phase1Enquiry] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a",
+        customerName: "Hannah Bennett",
+        customerEmail: "hannah.bennett@example.test",
+        customerPhone: "07700900555",
+        projectType: "Bespoke Alcove Bookcases",
+        location: "St Albans",
+        description: "Pair of oak alcove bookcases with lower cupboards",
+        budget: "£3,500",
+        timescale: "Next month",
+        status: "survey_required",
+        channel: "whatsapp",
+        aiSummary: "Customer wants two oak alcove bookcases in St Albans, prefers Friday survey.",
+      }).returning();
+      const [phase1Quote] = await db.insert(quotesTable).values({
+        ownerUserId: "owner-a",
+        enquiryId: phase1Enquiry.id,
+        documentType: "quote",
+        customerDetails: "Hannah Bennett\nhannah.bennett@example.test\n07700900555",
+        projectDescription: "Pair of oak alcove bookcases",
+        status: "sent",
+        proposalStatus: "accepted",
+        totalWithVat: "3480.00",
+        depositType: "percentage",
+        depositPercent: "25",
+        depositAmount: "870.00",
+        depositPaidAmount: "870.00",
+        depositPaidAt: new Date("2026-12-20T10:00:00.000Z"),
+        acceptedAt: new Date("2026-12-19T15:00:00.000Z"),
+      }).returning();
+      const [phase1Job] = await db.insert(jobsTable).values({
+        ownerUserId: "owner-a",
+        enquiryId: phase1Enquiry.id,
+        quoteId: phase1Quote.id,
+        customerName: "Hannah Bennett",
+        projectType: "Bespoke Alcove Bookcases",
+        projectDescription: "Pair of oak alcove bookcases",
+        location: "St Albans",
+        status: "Scheduled",
+        siteSurveyDate: "2026-12-28",
+        installationStartDate: "2027-01-12",
+      }).returning();
+      await db.insert(calendarEventsTable).values({
+        companyId: companyA.id,
+        ownerUserId: "owner-a",
+        jobId: phase1Job.id,
+        customerName: "Hannah Bennett",
+        title: "Alcove bookcase site survey",
+        eventType: "site_survey",
+        status: "scheduled",
+        startsAt: new Date("2026-12-28T09:30:00.000Z"),
+        endsAt: new Date("2026-12-28T10:30:00.000Z"),
+        location: "St Albans",
+        idempotencyKey: `test-phase1:${randomUUID()}`,
+        createdByUserId: "owner-a",
+        updatedByUserId: "owner-a",
+      });
+      await db.insert(enquiryMessagesTable).values({
+        enquiryId: phase1Enquiry.id,
+        role: "customer",
+        content: "Hi, can we book a Friday morning survey?",
+        channel: "whatsapp",
+      });
+      await db.insert(aiCallsTable).values({
+        ownerUserId: "owner-a",
+        enquiryId: phase1Enquiry.id,
+        callerName: "Hannah Bennett",
+        callerPhone: "07700900555",
+        callStatus: "completed",
+        followUpRequired: true,
+        followUpNotes: "Confirm Friday morning slot",
+      });
+
+      // 1. Search enquiries by phone, email, channel, and statusGroup:"upcoming"
+      const byPhone = await db.transaction(tx => executeTool(tx, "owner-a", "search_records", {
+        query: "07700900555", recordTypes: ["enquiry"],
+      }));
+      assert.match(byPhone.text, /Hannah Bennett/);
+      assert.equal(byPhone.candidates?.length, 1);
+      assert.equal(byPhone.candidates?.[0].id, phase1Enquiry.id);
+
+      const upcomingEnquiries = await db.transaction(tx => executeTool(tx, "owner-a", "search_records", {
+        recordTypes: ["enquiry"], statusGroup: "upcoming",
+      }));
+      assert.ok(upcomingEnquiries.candidates?.some(c => c.type === "enquiry" && c.id === phase1Enquiry.id));
+
+      // 2. read_enquiry returns rich fields, counts, linked quote/deposit/job/schedule, and sets recordType/recordId
+      const enquiryRead = await db.transaction(tx => executeTool(tx, "owner-a", "read_enquiry", { id: phase1Enquiry.id }));
+      assert.equal(enquiryRead.recordType, "enquiry");
+      assert.equal(enquiryRead.recordId, phase1Enquiry.id);
+      assert.match(enquiryRead.text, /Hannah Bennett/);
+      assert.match(enquiryRead.text, /£3480\.00/);
+      assert.match(enquiryRead.text, /deposit £870\.00 paid/);
+      assert.match(enquiryRead.text, /Alcove bookcase site survey/);
+      const enquiryData = enquiryRead.data as {
+        channel: string;
+        aiSummary: string;
+        linkedRecords: { quotes: unknown[]; jobs: unknown[]; calendarEvents: unknown[]; counts: { messages: number; aiCalls: number } };
+      };
+      assert.equal(enquiryData.channel, "whatsapp");
+      assert.match(enquiryData.aiSummary, /alcove bookcases/);
+      assert.equal(enquiryData.linkedRecords.quotes.length, 1);
+      assert.equal(enquiryData.linkedRecords.jobs.length, 1);
+      assert.equal(enquiryData.linkedRecords.calendarEvents.length, 1);
+      assert.equal(enquiryData.linkedRecords.counts.messages, 1);
+      assert.equal(enquiryData.linkedRecords.counts.aiCalls, 1);
+
+      // 3. Voice mode receives concrete spoken summaries (not stripped JSON stubs) via single-match hydration + overview + timeline
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const voiceSession = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const voiceReqId = randomUUID();
+      await reserveRealtimeCall("owner-a", voiceSession, voiceReqId, { type: "page", page: "/assistant" });
+      await activateRealtimeCall("owner-a", voiceSession, voiceReqId, "phase1-voice-call");
+
+      plannedTurns.push({
+        reply: "Checking your enquiries.",
+        tool: "search_records",
+        input: { query: "Hannah Bennett", recordTypes: ["enquiry"] },
+      });
+      const voiceEnquiryTurn = await processRealtimeTurn("owner-a", voiceSession, {
+        callId: "phase1-voice-call", toolCallId: "p1-enq-1",
+        text: "Tell me about Hannah Bennett's enquiry",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.match(voiceEnquiryTurn.reply, /Hannah Bennett/);
+      assert.match(voiceEnquiryTurn.reply, /£3480\.00/);
+      assert.match(voiceEnquiryTurn.reply, /deposit £870\.00 paid/);
+      assert.match(voiceEnquiryTurn.reply, /Alcove bookcase site survey/);
+      assert.equal(voiceEnquiryTurn.session.selectedRecord?.type, "enquiry");
+      assert.equal(voiceEnquiryTurn.session.selectedRecord?.id, phase1Enquiry.id);
+
+      // Follow-up in same voice conversation: customer overview + record timeline
+      plannedTurns.push({
+        reply: "Looking up Hannah Bennett across WorkRate.",
+        tool: "read_customer_overview",
+        input: { query: "Hannah Bennett" },
+      });
+      const voiceOverviewTurn = await processRealtimeTurn("owner-a", voiceSession, {
+        callId: "phase1-voice-call", toolCallId: "p1-overview-1",
+        text: "Give me the full overview for Hannah Bennett",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.match(voiceOverviewTurn.reply, /1 enquiry/);
+      assert.match(voiceOverviewTurn.reply, /1 quote/);
+      assert.match(voiceOverviewTurn.reply, /1 job/);
+      assert.match(voiceOverviewTurn.reply, /1 calendar event/);
+      assert.match(voiceOverviewTurn.reply, /1 AI receptionist call/);
+
+      plannedTurns.push({
+        reply: "Checking the enquiry timeline.",
+        tool: "read_record_timeline",
+        input: { recordType: "enquiry", id: phase1Enquiry.id, limit: 10 },
+      });
+      const voiceTimelineTurn = await processRealtimeTurn("owner-a", voiceSession, {
+        callId: "phase1-voice-call", toolCallId: "p1-timeline-1",
+        text: "What's the history on that enquiry?",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.match(voiceTimelineTurn.reply, /Timeline for Enquiry E-/);
+      assert.match(voiceTimelineTurn.reply, /Hannah Bennett/);
+
+      await finishRealtimeCall("owner-a", voiceSession, voiceReqId, "phase1-voice-call");
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+
+      // 4. Tenant isolation: owner-b cannot access owner-a's enquiry, customer overview, or timeline
+      await assert.rejects(
+        db.transaction(tx => executeTool(tx, "owner-b", "read_enquiry", { id: phase1Enquiry.id })),
+        /not found/i,
+      );
+      await assert.rejects(
+        db.transaction(tx => executeTool(tx, "owner-b", "read_record_timeline", { recordType: "enquiry", id: phase1Enquiry.id })),
+        /not found/i,
+      );
+      const ownerBOverview = await db.transaction(tx => executeTool(tx, "owner-b", "read_customer_overview", { query: "Hannah Bennett" }));
+      assert.match(ownerBOverview.text, /No authorised records were found/);
+      assert.equal(ownerBOverview.candidates?.length, 0);
+    });
+    await t.test("Phase 1 architectural checks: bounded multi-tool chaining, synthesis, JSON-free text, fallback, write-chain block, customer disambiguation, missing links, and AI receptionist entitlements", async () => {
+      const [companyA] = await db.select({ id: companiesTable.id }).from(companiesTable).where(eq(companiesTable.ownerUserId, "owner-a")).limit(1);
+      // Seed a fresh latest enquiry with linked quote (deposit paid) for multi-tool chaining
+      const [latestEnquiry] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a",
+        customerName: "claire.latest" === "x" ? "X" : "Claire Henderson",
+        customerEmail: "claire.henderson@example.test",
+        customerPhone: "07700900888",
+        projectType: "Fitted Wardrobe",
+        location: "Cambridge",
+        description: "Floor-to-ceiling walnut wardrobe",
+        status: "quote_sent",
+        channel: "widget",
+      }).returning();
+      const [latestQuote] = await db.insert(quotesTable).values({
+        ownerUserId: "owner-a",
+        enquiryId: latestEnquiry.id,
+        documentType: "quote",
+        customerDetails: "Claire Henderson\nclaire.henderson@example.test\n07700900888",
+        projectDescription: "Floor-to-ceiling walnut wardrobe",
+        status: "sent",
+        proposalStatus: "accepted",
+        totalWithVat: "4200.00",
+        depositType: "percentage",
+        depositPercent: "25",
+        depositAmount: "1050.00",
+        depositPaidAmount: "1050.00",
+        depositPaidAt: new Date("2026-12-21T11:30:00.000Z"),
+        acceptedAt: new Date("2026-12-21T09:00:00.000Z"),
+      }).returning();
+
+      // 1. Multi-tool read-only chaining + natural-language synthesis in TEXT mode (zero raw JSON in user-facing text)
+      const chainSession = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const obsBefore = observedContexts.length;
+      plannedTurns.push(
+        {
+          reply: "Checking your latest enquiry.",
+          tool: "search_records",
+          input: { recordTypes: ["enquiry"], sortBy: "createdAt", sortOrder: "desc", limit: 1 },
+        },
+        {
+          reply: "Checking the enquiry links.",
+          tool: "read_enquiry",
+          input: { id: latestEnquiry.id },
+        },
+        {
+          reply: "Checking the linked quote payment status.",
+          tool: "read_quote",
+          input: { id: latestQuote.id },
+        },
+        {
+          reply: `Yes — Claire Henderson from your latest enquiry (E-${latestEnquiry.id}) paid her £1,050.00 deposit on Quote Q-${latestQuote.id} on 21 December 2026.`,
+          tool: null,
+        },
+      );
+      const chainRes = await request(`/sessions/${chainSession}/messages`, "POST", {
+        requestId: randomUUID(),
+        text: "Has the customer from my latest enquiry paid their deposit?",
+        context: { type: "page", page: "/dashboard" },
+      });
+      assert.equal(chainRes.status, 200, JSON.stringify(chainRes.body));
+      const textReply = chainRes.body.messages.at(-1).content as string;
+      assert.match(textReply, /Claire Henderson/);
+      assert.match(textReply, /£1,050\.00 deposit/);
+      assert.ok(!textReply.includes('{"') && !textReply.includes("```"), `User-facing text must not contain raw JSON: ${textReply}`);
+      const chainActions = chainRes.body.actions.slice(-3);
+      assert.deepEqual(chainActions.map((a: { tool: string }) => a.tool), ["search_records", "read_enquiry", "read_quote"]);
+      for (const act of chainActions) {
+        assert.ok(!act.result.text.includes('{"'), `Read-only action.result.text must not contain raw JSON: ${act.result.text}`);
+      }
+      const followUpObs = observedContexts.slice(obsBefore + 1) as Array<{ trace?: unknown[]; options?: { allowWriteTools?: boolean; timeoutMs?: number } }>;
+      assert.equal(followUpObs.length, 3);
+      assert.equal(followUpObs[0].trace?.length, 1);
+      assert.equal(followUpObs[0].options?.allowWriteTools, false);
+      assert.ok((followUpObs[0].options?.timeoutMs ?? 0) > 0 && (followUpObs[0].options?.timeoutMs ?? 999999) <= 25_000);
+      assert.ok((followUpObs[2].options?.timeoutMs ?? 999999) <= (followUpObs[0].options?.timeoutMs ?? 0));
+      assert.equal(followUpObs[2].trace?.length, 3);
+
+      // 2. Shared multi-tool reasoning + synthesis in VOICE mode
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const voiceChainSession = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const voiceChainReq = randomUUID();
+      await reserveRealtimeCall("owner-a", voiceChainSession, voiceChainReq, { type: "page", page: "/assistant" });
+      await activateRealtimeCall("owner-a", voiceChainSession, voiceChainReq, "phase1-chain-voice");
+      plannedTurns.push(
+        { reply: "Checking latest enquiry.", tool: "search_records", input: { recordTypes: ["enquiry"], sortBy: "createdAt", sortOrder: "desc", limit: 1 } },
+        { reply: "Checking quote.", tool: "read_quote", input: { id: latestQuote.id } },
+        { reply: `Yes, Claire Henderson paid her £1,050.00 deposit on Quote Q-${latestQuote.id}.`, tool: null },
+      );
+      const voiceChainRes = await processRealtimeTurn("owner-a", voiceChainSession, {
+        callId: "phase1-chain-voice",
+        toolCallId: "vc-chain-1",
+        text: "Has the customer from my latest enquiry paid their deposit?",
+        context: { type: "page", page: "/assistant" },
+      });
+      assert.match(voiceChainRes.reply, /Claire Henderson paid her £1,050\.00 deposit/);
+      assert.ok(!voiceChainRes.reply.includes('{"'));
+      await finishRealtimeCall("owner-a", voiceChainSession, voiceChainReq, "phase1-chain-voice");
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+
+      // 3. Bounded tool-call cap (max 4) + deterministic fallback when synthesis fails
+      const capSession = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      plannedTurns.push(
+        { reply: "Step 1", tool: "search_records", input: { recordTypes: ["enquiry"], sortBy: "createdAt", sortOrder: "desc", limit: 2 } },
+        { reply: "Step 2", tool: "read_enquiry", input: { id: latestEnquiry.id } },
+        { reply: "Step 3", tool: "read_quote", input: { id: latestQuote.id } },
+        { reply: "Step 4", tool: "business_summary", input: {} },
+        { reply: "Synthesis failure", tool: null, throwError: true },
+      );
+      const capRes = await request(`/sessions/${capSession}/messages`, "POST", {
+        requestId: randomUUID(),
+        text: "Give me a full rundown of the latest enquiry and business totals",
+        context: { type: "page", page: "/dashboard" },
+      });
+      assert.equal(capRes.status, 200, JSON.stringify(capRes.body));
+      assert.equal(capRes.body.actions.length, 4, "Read-only chain must stop at MAX_READ_TOOL_STEPS (4)");
+      const fallbackReply = capRes.body.messages.at(-1).content as string;
+      assert.match(fallbackReply, /Claire Henderson/);
+      assert.match(fallbackReply, /All-time business summary/);
+      assert.ok(!fallbackReply.includes('{"'), "Deterministic fallback must be plain English without raw JSON");
+
+      // 4. Prohibit autonomous chained write operations during read-only reasoning
+      const writeBlockSession = (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      plannedTurns.push(
+        { reply: "Looking up enquiry.", tool: "read_enquiry", input: { id: latestEnquiry.id } },
+        { reply: "Updating enquiry automatically.", tool: "update_enquiry", input: { id: latestEnquiry.id, location: "Injected City" } },
+        { reply: `Enquiry E-${latestEnquiry.id} is for Claire Henderson in Cambridge. No changes were made automatically.`, tool: null },
+      );
+      const writeBlockRes = await request(`/sessions/${writeBlockSession}/messages`, "POST", {
+        requestId: randomUUID(),
+        text: "Check Claire Henderson's enquiry",
+        context: { type: "page", page: "/dashboard" },
+      });
+      assert.equal(writeBlockRes.status, 200, JSON.stringify(writeBlockRes.body));
+      assert.equal(writeBlockRes.body.actions.length, 1, "Chained write tool must never be executed or queued autonomously");
+      assert.equal(writeBlockRes.body.actions[0].tool, "read_enquiry");
+      const [enqAfter] = await db.select({ location: enquiriesTable.location }).from(enquiriesTable).where(eq(enquiriesTable.id, latestEnquiry.id));
+      assert.equal(enqAfter.location, "Cambridge");
+
+      // 5. Ambiguous customer handling: different customers with identical names must NOT be combined
+      const [samNorth] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a",
+        customerName: "Sam Carter",
+        customerEmail: "sam.north@example.test",
+        customerPhone: "07700900111",
+        projectType: "Decking",
+        location: "Leeds",
+        status: "new_enquiry",
+      }).returning();
+      const [samSouth] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a",
+        customerName: "Sam Carter",
+        customerEmail: "sam.south@example.test",
+        customerPhone: "07700900222",
+        projectType: "Fencing",
+        location: "Bristol",
+        status: "reviewing",
+      }).returning();
+      const ambiguousOverview = await db.transaction(tx => executeTool(tx, "owner-a", "read_customer_overview", { query: "Sam Carter" }));
+      assert.equal(ambiguousOverview.recordType, undefined, "Ambiguous customer overview must not auto-select a record");
+      assert.match(ambiguousOverview.text, /2 different customers matching "Sam Carter"/);
+      assert.match(ambiguousOverview.text, /sam\.north@example\.test/);
+      assert.match(ambiguousOverview.text, /sam\.south@example\.test/);
+      const ambData = ambiguousOverview.data as { ambiguous: boolean; distinctCustomers: unknown[]; enquiries: unknown[] };
+      assert.equal(ambData.ambiguous, true);
+      assert.equal(ambData.distinctCustomers.length, 2);
+      assert.equal(ambData.enquiries.length, 0, "Different customers' records must not be combined into one list");
+      // Narrowing by unique email resolves cleanly to the single customer
+      const exactNorth = await db.transaction(tx => executeTool(tx, "owner-a", "read_customer_overview", { query: "sam.north@example.test" }));
+      assert.equal((exactNorth.data as { ambiguous: boolean; enquiries: Array<{ id: number }> }).ambiguous, false);
+      assert.deepEqual((exactNorth.data as { enquiries: Array<{ id: number }> }).enquiries.map(e => e.id), [samNorth.id]);
+      assert.ok(samSouth.id !== samNorth.id);
+
+      // 6. Missing linked records: enquiry with no quote, invoice, or job reports absence cleanly
+      const [unlinkedEnquiry] = await db.insert(enquiriesTable).values({
+        ownerUserId: "owner-a",
+        customerName: "Derek Nolan",
+        customerEmail: "derek.nolan@example.test",
+        projectType: "Loft Hatch",
+        location: "Norwich",
+        status: "new_enquiry",
+      }).returning();
+      const unlinkedRead = await db.transaction(tx => executeTool(tx, "owner-a", "read_enquiry", { id: unlinkedEnquiry.id }));
+      const unlinkedData = unlinkedRead.data as { linkedRecords: { quotes: unknown[]; invoices: unknown[]; jobs: unknown[]; calendarEvents: unknown[] } };
+      assert.equal(unlinkedData.linkedRecords.quotes.length, 0);
+      assert.equal(unlinkedData.linkedRecords.invoices.length, 0);
+      assert.equal(unlinkedData.linkedRecords.jobs.length, 0);
+      assert.equal(unlinkedData.linkedRecords.calendarEvents.length, 0);
+      assert.match(unlinkedRead.text, /Derek Nolan/);
+
+      // 7. AI receptionist entitlement enforcement: tenant without ai_receptionist cannot access AI call info via Assistant
+      await db.insert(companiesTable).values({ ownerUserId: "no-receptionist", name: "Core Only Trade" });
+      const [nrEnquiry] = await db.insert(enquiriesTable).values({
+        ownerUserId: "no-receptionist",
+        customerName: "Owen Price",
+        customerPhone: "07700900444",
+        projectType: "Kitchen Doors",
+        status: "new_enquiry",
+      }).returning();
+      await db.insert(aiCallsTable).values({
+        ownerUserId: "no-receptionist",
+        enquiryId: nrEnquiry.id,
+        callerName: "Owen Price",
+        callerPhone: "07700900444",
+        callStatus: "completed",
+        followUpRequired: true,
+        followUpNotes: "Should be gated",
+      });
+      const nrEnquiryRead = await db.transaction(tx => executeTool(tx, "no-receptionist", "read_enquiry", { id: nrEnquiry.id }));
+      assert.equal((nrEnquiryRead.data as { linkedRecords: { counts: { aiCalls: number } } }).linkedRecords.counts.aiCalls, 0);
+      const nrOverview = await db.transaction(tx => executeTool(tx, "no-receptionist", "read_customer_overview", { query: "Owen Price" }));
+      assert.equal((nrOverview.data as { aiCalls: unknown[] }).aiCalls.length, 0);
+      assert.ok(!/AI receptionist/i.test(nrOverview.text));
+      await assert.rejects(
+        db.transaction(tx => executeTool(tx, "no-receptionist", "read_record_timeline", { recordType: "enquiry", id: nrEnquiry.id, category: "calls" })),
+        /AI Receptionist is not included/i,
+      );
+      const nrTimeline = await db.transaction(tx => executeTool(tx, "no-receptionist", "read_record_timeline", { recordType: "enquiry", id: nrEnquiry.id }));
+      assert.ok(!(nrTimeline.data as { events: Array<{ category: string }> }).events.some(ev => ev.category === "calls"));
+      assert.ok(companyA.id > 0);
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

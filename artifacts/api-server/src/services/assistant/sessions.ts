@@ -1,18 +1,21 @@
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { db, assistantSessionsTable as sessions, assistantActionsTable as audit, companiesTable, quotesTable } from "@workspace/db";
-import { tenantEntitlements } from "../billing/authorization";
-import { AssistantError, mayAutosave, parseTool, writeTools, type SessionState, type Action, type PageContext, type SearchMatchQuality, type VoiceConflictDetails } from "./contracts";
+import { featureAccess, tenantEntitlements } from "../billing/authorization";
+import {
+  AssistantError, MAX_READ_TOOL_STEPS, MAX_REASONING_DURATION_MS, mayAutosave, parseTool, writeTools,
+  type SessionState, type Action, type PageContext, type ReadToolStep, type SearchMatchQuality, type VoiceConflictDetails,
+} from "./contracts";
 import {
   executeTool, targetVersion, ownedQuote, ownedJob, assertEditableDraft,
   previewAssistantAction, type AssistantTx,
 } from "./tools";
-import { planTurn, transcribeChunk, type AssistantPlan } from "./provider";
+import { planTurn, synthesizeTurn, transcribeChunk, type AssistantPlan } from "./provider";
 import { hangupRealtimeCall } from "./realtime";
 
 const scope = (owner: string, id: string) => and(eq(sessions.ownerUserId, owner), eq(sessions.id, id));
-export type AssistantProviders = { plan: typeof planTurn; transcribe: typeof transcribeChunk };
-const providers: AssistantProviders = { plan: planTurn, transcribe: transcribeChunk };
+export type AssistantProviders = { plan: typeof planTurn; synthesize?: typeof synthesizeTurn; transcribe: typeof transcribeChunk };
+const providers: AssistantProviders = { plan: planTurn, synthesize: synthesizeTurn, transcribe: transcribeChunk };
 
 export async function createSession(owner: string, requestId: string) {
   const [company] = await db.select({ id: companiesTable.id }).from(companiesTable).where(eq(companiesTable.ownerUserId, owner)).limit(1);
@@ -90,7 +93,7 @@ function quoteSourceForAction(state: SessionState) {
     action.status === "succeeded" && action.result?.text,
   );
   let start = 0;
-  const previousResult = previous?.result?.text;
+  const previousResult = previous?.result?.text ? cleanUserText(previous.result.text) : undefined;
   if (previousResult) {
     let savedAt = -1;
     for (let index = 0; index < state.messages.length; index++) {
@@ -107,9 +110,42 @@ function quoteSourceForAction(state: SessionState) {
 function formatResult(result: Awaited<ReturnType<typeof executeTool>>) {
   return result.text + (result.data ? `\n\n${JSON.stringify(result.data, null, 2)}` : "");
 }
+function cleanUserText(content: string): string {
+  return content
+    .replace(/\n\s*\n(?:\{|\[)[\s\S]*$/m, "")
+    .replace(/```(?:json)?[\s\S]*?```/gi, "")
+    .trim();
+}
+function buildDeterministicFallback(trace: ReadToolStep[], initialReply?: string): string {
+  const uniqueTexts: string[] = [];
+  const hasFuzzy = trace.some(step => step.candidates?.some(c => c.matchQuality === "fuzzy"));
+  const cleanInitial = initialReply ? cleanUserText(initialReply) : "";
+  if (hasFuzzy && cleanInitial && /\?/.test(cleanInitial)) {
+    uniqueTexts.push(cleanInitial);
+  }
+  for (const step of trace) {
+    const cleaned = cleanUserText(step.text);
+    if (cleaned && !uniqueTexts.includes(cleaned)) uniqueTexts.push(cleaned);
+  }
+  return uniqueTexts.join("\n\n") || "I checked your WorkRate records, but no matching details were returned.";
+}
+function actionDataObject(action: Action | undefined): Record<string, unknown> | null {
+  if (!action?.result) return null;
+  if (action.result.data && typeof action.result.data === "object" && !Array.isArray(action.result.data)) {
+    return action.result.data as Record<string, unknown>;
+  }
+  const start = action.result.text?.search(/\n\s*[\[{]/) ?? -1;
+  if (start >= 0 && action.result.text) {
+    try {
+      const parsed = JSON.parse(action.result.text.slice(start).trim());
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+    } catch { /* fail closed */ }
+  }
+  return null;
+}
 function resolveSearchSelection(state: SessionState, text: string, previousAssistantText: string) {
   const lastAction = state.actions.at(-1);
-  if (!lastAction || !["search_customers", "search_records"].includes(lastAction.tool) || lastAction.status !== "succeeded") return undefined;
+  if (!lastAction || !["search_customers", "search_records", "read_customer_overview"].includes(lastAction.tool) || lastAction.status !== "succeeded") return undefined;
   const candidates = lastAction.candidates ?? [];
   if (!candidates.length) return undefined;
   const lower = text.toLocaleLowerCase("en-GB");
@@ -175,11 +211,7 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
       || Number(lastAction.input.id) !== jobId) {
       throw new AssistantError("I can only correct a cost WorkRate just added in this conversation.");
     }
-    const start = lastAction.result?.text.search(/\n\s*[\[{]/) ?? -1;
-    let result: Record<string, unknown> | null = null;
-    if (start >= 0 && lastAction.result?.text) {
-      try { result = JSON.parse(lastAction.result.text.slice(start).trim()) as Record<string, unknown>; } catch { /* fail closed */ }
-    }
+    const result = actionDataObject(lastAction);
     const items = Array.isArray(result?.items) ? result.items as Array<Record<string, unknown>> : [];
     if (!items.some(item => Number(item.id) === costId && item.kind === action.input.kind && item.hasReceipt === false)) {
       throw new AssistantError("I could not verify that cost as the one just added. Nothing was changed.");
@@ -191,11 +223,7 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
       const lastRead = [...state.actions].reverse().find(item =>
         item.tool === "read_calendar_events" && item.status === "succeeded",
       );
-      let readData: Record<string, unknown> | null = null;
-      const start = lastRead?.result?.text.search(/\n\s*[\[{]/) ?? -1;
-      if (start >= 0 && lastRead?.result?.text) {
-        try { readData = JSON.parse(lastRead.result.text.slice(start).trim()) as Record<string, unknown>; } catch { /* fail closed */ }
-      }
+      const readData = actionDataObject(lastRead);
       const events = Array.isArray(readData?.events) ? readData.events as Array<Record<string, unknown>> : [];
       if (!events.some(event => Number(event.id) === Number(action.input.id))) {
         throw new AssistantError("Read the matching calendar event before changing it. Nothing was changed.");
@@ -255,6 +283,8 @@ export async function processMessage(owner: string, id: string, input: { request
   });
   const reservation = `model:${input.requestId}`;
   await reserveProvider(owner, id, reservation);
+  const entitlement = await tenantEntitlements(owner);
+  const aiReceptionistEntitled = featureAccess(entitlement, "ai_receptionist") === null;
   try {
     const result = await locked(owner, id, async (tx, state) => {
       if (state.requests.includes(input.requestId)) return state;
@@ -264,43 +294,167 @@ export async function processMessage(owner: string, id: string, input: { request
       if (chosen) state.selectedRecord = { ...chosen, selectedAtRequestId: input.requestId };
       const record = await currentRecord(tx, owner, input.context, state);
       if (JSON.stringify(record ?? null).length > 60000) throw new AssistantError("This record is too large for the assistant to review safely. Use its normal WorkRate editor.");
-      const plan: AssistantPlan = await provider.plan({ ...state, messages: state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`) }, input.text, input.context, record);
+      const historyState: SessionState = { ...state, messages: state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`) };
+      const reasoningStartedAt = Date.now();
+      const remainingReasoningMs = () => MAX_REASONING_DURATION_MS - (Date.now() - reasoningStartedAt);
+      const plan: AssistantPlan = await provider.plan(
+        historyState, input.text, input.context, record, [],
+        { timeoutMs: MAX_REASONING_DURATION_MS },
+      );
       const messages = [
         { id: input.requestId, role: "user" as const, content: input.text },
-        { id: randomUUID(), role: "assistant" as const, content: plan.reply },
+        { id: randomUUID(), role: "assistant" as const, content: cleanUserText(plan.reply) },
       ];
       if (plan.tool) {
-        const parsed = parseTool(plan.tool, plan.input ?? {});
-        const sourceText = parsed.tool === "create_draft_quote" || parsed.tool === "update_draft_quote"
-          ? quoteSourceForAction(state) : input.text;
-        const action: Action = { id: randomUUID(), ...parsed, title: plan.title || parsed.tool.replaceAll("_", " "), status: "pending", sourceText };
-        assertActionTarget(state, action, input.text, input.context, record);
-        action.preview = await previewAssistantAction(tx, owner, action.tool, action.input);
-        action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);
-        if (!writeTools.has(action.tool) || mayAutosave(state, action)) {
-          const result = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion, action.id);
-          action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
-          action.candidates = result.candidates;
-          if (action.tool === "search_records" || action.tool === "search_customers") {
-            const candidates = result.candidates ?? [];
-            const match = candidates.length === 1 && candidates[0].matchQuality !== "fuzzy" ? candidates[0] : undefined;
-            state.selectedRecord = match ? {
-              type: match.type as NonNullable<SessionState["selectedRecord"]>["type"],
-              id: match.id, label: match.label ?? `${match.type} ${match.id}`,
-              matchQuality: "exact", confirmed: true, selectedAtRequestId: input.requestId,
-            } : undefined;
-          } else if (result.recordType && result.recordId != null) {
-            state.selectedRecord = {
-              type: result.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
-              id: result.recordId, label: recordLabel(result), matchQuality: "exact",
-              confirmed: true, selectedAtRequestId: input.requestId,
-            };
+        const firstParsed = parseTool(plan.tool, plan.input ?? {});
+        if (writeTools.has(firstParsed.tool)) {
+          const sourceText = firstParsed.tool === "create_draft_quote" || firstParsed.tool === "update_draft_quote"
+            ? quoteSourceForAction(state) : input.text;
+          const action: Action = { id: randomUUID(), ...firstParsed, title: plan.title || firstParsed.tool.replaceAll("_", " "), status: "pending", sourceText };
+          assertActionTarget(state, action, input.text, input.context, record);
+          action.preview = await previewAssistantAction(tx, owner, action.tool, action.input);
+          action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);
+          if (mayAutosave(state, action)) {
+            const toolResult = await executeTool(tx, owner, action.tool, action.input, action.sourceText ?? input.text, action.recordVersion, action.id, { aiReceptionistEntitled });
+            action.status = "succeeded";
+            action.result = { text: formatResult(toolResult), href: toolResult.href, data: toolResult.data };
+            action.candidates = toolResult.candidates;
+            if (toolResult.recordType && toolResult.recordId != null) {
+              state.selectedRecord = {
+                type: toolResult.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
+                id: toolResult.recordId, label: recordLabel(toolResult), matchQuality: "exact",
+                confirmed: true, selectedAtRequestId: input.requestId,
+              };
+            }
+            messages[1].content = cleanUserText(toolResult.text) || cleanUserText(plan.reply);
+            if (toolResult.recordType === "quote") state.activeQuoteId = toolResult.recordId;
+            await logAction(tx, owner, state, action, "capture_opt_in", input.requestId);
           }
-          messages[1].content += `\n\n${formatResult(result)}`;
-          if (mayAutosave(state, action) && result.recordType === "quote") state.activeQuoteId = result.recordId;
-          await logAction(tx, owner, state, action, writeTools.has(action.tool) ? "capture_opt_in" : "read_only", input.requestId);
+          state.actions.push(action);
+        } else {
+          // Bounded read-only reasoning loop + post-retrieval natural-language synthesis (shared by text and voice).
+          const trace: ReadToolStep[] = [];
+          const seenCalls = new Set<string>();
+          let currentPlan: AssistantPlan | null = plan;
+          let synthesizedReply: string | null = null;
+          let blockedAutonomousWrite = false;
+
+          while (currentPlan?.tool && trace.length < MAX_READ_TOOL_STEPS) {
+            let parsed: ReturnType<typeof parseTool>;
+            try {
+              parsed = parseTool(currentPlan.tool, currentPlan.input ?? {});
+            } catch (err) {
+              if (trace.length === 0) throw err;
+              break;
+            }
+            if (writeTools.has(parsed.tool)) {
+              // Prohibit autonomous chained write operations during read-only reasoning.
+              blockedAutonomousWrite = true;
+              break;
+            }
+            const callKey = `${parsed.tool}:${JSON.stringify(parsed.input)}`;
+            if (seenCalls.has(callKey)) break;
+            seenCalls.add(callKey);
+
+            const action: Action = {
+              id: randomUUID(), ...parsed,
+              title: currentPlan.title || parsed.tool.replaceAll("_", " "),
+              status: "pending", sourceText: input.text,
+            };
+            assertActionTarget(state, action, input.text, input.context, record);
+            action.preview = await previewAssistantAction(tx, owner, action.tool, action.input);
+            action.recordVersion = await targetVersion(tx, owner, action.tool, action.input);
+            const toolResult = await executeTool(tx, owner, action.tool, action.input, input.text, action.recordVersion, action.id, { aiReceptionistEntitled });
+            if (action.tool === "search_records") {
+              const candidates = toolResult.candidates ?? [];
+              const match = candidates.length === 1 && candidates[0].matchQuality !== "fuzzy" ? candidates[0] : undefined;
+              if (match && ["enquiry", "job", "quote", "invoice"].includes(match.type)) {
+                const readTool = match.type === "enquiry" ? "read_enquiry" : match.type === "job" ? "read_job" : "read_quote";
+                try {
+                  const hydrated = await executeTool(tx, owner, readTool, { id: match.id }, input.text, undefined, undefined, { aiReceptionistEntitled });
+                  toolResult.text = hydrated.text;
+                  toolResult.href = hydrated.href ?? toolResult.href;
+                  if (toolResult.data && typeof toolResult.data === "object" && !Array.isArray(toolResult.data)) {
+                    (toolResult.data as Record<string, unknown>).hydratedRecord = hydrated.data;
+                  }
+                } catch { /* keep base search result if hydration is unavailable */ }
+              }
+            }
+            action.status = "succeeded";
+            action.result = { text: cleanUserText(toolResult.text), href: toolResult.href, data: toolResult.data };
+            action.candidates = toolResult.candidates;
+            if (action.tool === "search_records" || action.tool === "search_customers") {
+              const candidates = toolResult.candidates ?? [];
+              const match = candidates.length === 1 && candidates[0].matchQuality !== "fuzzy" ? candidates[0] : undefined;
+              state.selectedRecord = match ? {
+                type: match.type as NonNullable<SessionState["selectedRecord"]>["type"],
+                id: match.id, label: match.label ?? `${match.type} ${match.id}`,
+                matchQuality: "exact", confirmed: true, selectedAtRequestId: input.requestId,
+              } : undefined;
+            } else if (toolResult.recordType && toolResult.recordId != null) {
+              state.selectedRecord = {
+                type: toolResult.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
+                id: toolResult.recordId, label: recordLabel(toolResult), matchQuality: "exact",
+                confirmed: true, selectedAtRequestId: input.requestId,
+              };
+            }
+            await logAction(tx, owner, state, action, "read_only", `${input.requestId}:read:${trace.length}`);
+            state.actions.push(action);
+            trace.push({
+              tool: action.tool,
+              input: action.input,
+              text: cleanUserText(toolResult.text),
+              data: toolResult.data,
+              href: toolResult.href,
+              candidates: toolResult.candidates,
+            });
+
+            const remainingForNext = remainingReasoningMs();
+            if (remainingForNext < 1500) break;
+            if (trace.length < MAX_READ_TOOL_STEPS) {
+              try {
+                const nextPlan = await provider.plan(
+                  { ...historyState, selectedRecord: state.selectedRecord },
+                  input.text, input.context, record, [...trace],
+                  { allowTools: true, allowWriteTools: false, timeoutMs: remainingForNext },
+                );
+                if (!nextPlan) {
+                  currentPlan = null;
+                  break;
+                }
+                if (!nextPlan.tool) {
+                  synthesizedReply = cleanUserText(nextPlan.reply);
+                  currentPlan = null;
+                  break;
+                }
+                currentPlan = nextPlan;
+              } catch {
+                currentPlan = null;
+                break;
+              }
+            }
+          }
+
+          const remainingForSynth = remainingReasoningMs();
+          if (!synthesizedReply && trace.length > 0 && remainingForSynth >= 1500) {
+            try {
+              const synth = provider.synthesize
+                ? await provider.synthesize({ ...historyState, selectedRecord: state.selectedRecord }, input.text, input.context, record, [...trace], remainingForSynth)
+                : (await provider.plan(
+                  { ...historyState, selectedRecord: state.selectedRecord },
+                  input.text, input.context, record, [...trace],
+                  { allowTools: false, allowWriteTools: false, timeoutMs: remainingForSynth },
+                ))?.reply;
+              if (synth) synthesizedReply = cleanUserText(synth);
+            } catch { /* fall back deterministically below */ }
+          }
+
+          const fallback = buildDeterministicFallback(trace, plan.reply);
+          messages[1].content = synthesizedReply || fallback;
+          if (blockedAutonomousWrite && !/approval|ask|confirm/i.test(messages[1].content)) {
+            messages[1].content += " No changes were made automatically; ask explicitly if you want me to prepare a change for your approval.";
+          }
         }
-        state.actions.push(action);
       }
       state.messages = state.messages.filter(m => m.id !== input.requestId && m.id !== `audio:${input.requestId}`);
       state.messages.push(...messages); state.requests.push(input.requestId);
@@ -696,11 +850,8 @@ function voiceToolReply(state: SessionState) {
     return { reply: `There are ${pending.length} proposed actions. Ask which one the user means.`, approvalRequired: true };
   }
   const latest = [...state.messages].reverse().find(message => message.role === "assistant");
-  const latestAction = [...state.actions].reverse().find(action =>
-    !!action.result?.text && !!latest?.content.includes(action.result.text),
-  );
   return {
-    reply: safeSpokenText(latestAction?.result?.text ?? latest?.content ?? "I couldn't find a response. Please try again."),
+    reply: safeSpokenText(latest?.content ?? "I couldn't find a response. Please try again."),
     approvalRequired: false,
   };
 }
@@ -790,7 +941,7 @@ export async function decideAction(
     if (next.input.id !== action.input.id) throw new AssistantError("The target record cannot be changed in an approval. Ask for a new action.");
     try {
       const result = await tx.transaction(savepoint => executeTool(savepoint, owner, action.tool, next.input, action.sourceText ?? "", action.recordVersion, action.id));
-      action.input = next.input; action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href };
+      action.input = next.input; action.status = "succeeded"; action.result = { text: formatResult(result), href: result.href, data: result.data };
       if (result.recordType && result.recordId != null) {
         state.selectedRecord = {
           type: result.recordType as NonNullable<SessionState["selectedRecord"]>["type"],
@@ -798,7 +949,7 @@ export async function decideAction(
           confirmed: true, selectedAtRequestId: voiceTurn?.requestId ?? action.id,
         };
       }
-      state.messages.push({ id: randomUUID(), role: "assistant", content: action.result.text });
+      state.messages.push({ id: randomUUID(), role: "assistant", content: cleanUserText(result.text) });
     } catch (error) {
       action.status = "failed";
       action.result = { text: error instanceof AssistantError ? error.message : "The action could not be completed. No changes were saved. Ask again to prepare a new action." };

@@ -25,7 +25,11 @@ try {
         builder.onResolve({ filter: /^\.{1,2}\/.*services\/(customer-comms|invoice-pdf)$/ }, args => ({
           path: args.path.endsWith("customer-comms") ? "email" : "pdf", namespace: "assistant-test",
         }));
-        builder.onResolve({ filter: /^\.\.\/billing\/authorization$/ }, args => args.importer.endsWith("/assistant/sessions.ts") ? { path: "billing", namespace: "assistant-test" } : undefined);
+        builder.onResolve({ filter: /^\.\.\/billing\/authorization$/ }, args => (
+          args.importer.endsWith("/assistant/sessions.ts") || args.importer.endsWith("/assistant/tools.ts")
+            ? { path: "billing", namespace: "assistant-test" }
+            : undefined
+        ));
         builder.onResolve({ filter: /^\.{1,2}\/.*(?:storageUpload|intelligenceExtractor|billing\/authorization)$/ }, args => args.importer.endsWith("/routes/jobs.ts") ? { path: "jobs", namespace: "job-test" } : undefined);
         builder.onLoad({ filter: /.*/, namespace: "job-test" }, () => ({
           contents: `export const requireBillingFeature = () => (_req, _res, next) => next();
@@ -48,7 +52,18 @@ try {
                 ? 'export const sendProposalEmail = async () => { throw new Error("Email provider forbidden in this test"); }; export const sendInvoiceEmail = sendProposalEmail;'
                 : args.path === "pdf"
                   ? 'export const renderQuotePdf = () => { throw new Error("PDF provider forbidden in this test"); }; export const renderInvoicePdf = renderQuotePdf;'
-                  : 'export const tenantEntitlements = async owner => ({access: owner === "unpaid" ? "none" : "legacy"});',
+                  : `export const tenantEntitlements = async owner => (
+                       owner === "unpaid"
+                         ? { access: "none", categories: [], limits: {} }
+                         : owner === "no-receptionist"
+                           ? { access: "subscription", categories: ["core", "assistant"], limits: {} }
+                           : { access: "legacy", categories: ["*"], limits: {} }
+                     );
+                     export const featureAccess = (entitlement, featureKey) => (
+                       entitlement.access === "legacy" || entitlement.categories.includes("*") || entitlement.categories.includes(featureKey)
+                         ? null
+                         : { error: "PAYMENT_REQUIRED", featureKey, message: \`An active subscription with \${featureKey} is required.\` }
+                     );`,
           resolveDir: dir,
         }));
       },

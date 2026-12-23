@@ -1,6 +1,7 @@
-import { and, desc, eq, ilike, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
 import {
-  db, companiesTable, enquiriesTable, jobsTable, quotesTable,
+  db, aiCallsTable, companiesTable, conceptVisualsTable, enquiriesTable,
+  enquiryAttachmentsTable, enquiryMessagesTable, jobsTable, quotesTable,
   calendarEventsTable,
   jobLabourEntriesTable, jobMaterialUsagesTable, jobOtherDirectCostsTable, financeAuditEventsTable,
 } from "@workspace/db";
@@ -9,16 +10,49 @@ import { createManualQuoteDraft, mergeManualQuoteBrandingSnapshot } from "../../
 import { hasBrandingSnapshot, hydrateManualQuote } from "../../lib/manual-quote-storage";
 import { companyBrandingSnapshot } from "../../lib/document-branding";
 import { calculateManualQuoteTotals, calculateManualQuoteDeposit, normalizeManualQuoteLineItems } from "../../lib/manual-quote-financials";
+import {
+  loadManualJobTimelinePageFromDatabase,
+  loadTimelinePageFromDatabase,
+  type TimelineCategory,
+} from "../../lib/timeline";
 import { AssistantError, parseTool, type Measurement, type SearchRecordsInput, type ToolName } from "./contracts";
 import { owner, quoteScope, jobScope } from "./scope";
 import { searchRecords } from "./record-search";
 import { evidenceState, finiteNonNegative } from "../jobCostEvidence";
 import { findComparableJobs, getJobProfitability, getSupplierPriceHistory } from "../cost-intelligence";
 import { createCalendarEvent, getCalendarEvent, listCalendarEvents, updateCalendarEvent } from "../calendar-events";
+import { featureAccess, tenantEntitlements } from "../billing/authorization";
 import { capturedContacts, correctCapturedDimensions, quoteCaptureDescription, quoteMeasurements } from "./quote-capture";
 
 export type AssistantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type ToolExecutionOptions = { aiReceptionistEntitled?: boolean };
 export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: "exact" | "fuzzy" }> };
+
+async function isAiReceptionistEntitled(userId: string, options?: ToolExecutionOptions): Promise<boolean> {
+  if (typeof options?.aiReceptionistEntitled === "boolean") return options.aiReceptionistEntitled;
+  const entitlement = await tenantEntitlements(userId);
+  return featureAccess(entitlement, "ai_receptionist") === null;
+}
+
+function normalizeEmail(value: string | null | undefined): string | null {
+  const cleaned = value?.trim().toLowerCase() ?? "";
+  return cleaned.includes("@") ? cleaned : null;
+}
+function normalizePhone(value: string | null | undefined): string | null {
+  const digits = (value ?? "").replace(/\D+/g, "");
+  if (digits.length < 7) return null;
+  if (digits.startsWith("44") && digits.length >= 11) return `0${digits.slice(2)}`;
+  return digits;
+}
+function extractContactFromDetails(details: string | null | undefined, emailRecipient?: string | null) {
+  const raw = details ?? "";
+  const emailMatch = raw.match(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i);
+  const phoneMatch = raw.match(/(?:\+?44\s?|0)(?:\d[\s-]?){9,10}/);
+  return {
+    email: normalizeEmail(emailRecipient) ?? normalizeEmail(emailMatch?.[0]),
+    phone: normalizePhone(phoneMatch?.[0]),
+  };
+}
 
 export async function ownedQuote(tx: AssistantTx, userId: string, id: number) {
   const [row] = await tx.select({ quote: quotesTable }).from(quotesTable)
@@ -162,6 +196,78 @@ function measurementNotes(notes: string | null | undefined, measurements: Measur
   const clean = (notes ?? "").replace(/\n?\[WorkRate measurements\][\s\S]*?\[\/WorkRate measurements\]/g, "").trim();
   return [clean, measurements.length ? `[WorkRate measurements]\n${measurements.map(m => `${m.label}: ${m.value} ${m.unit}`).join("\n")}\n[/WorkRate measurements]` : ""].filter(Boolean).join("\n\n");
 }
+function gbp(value: number | string | null | undefined) {
+  const amount = value == null ? NaN : Number(value);
+  return Number.isFinite(amount) ? `£${amount.toFixed(2)}` : null;
+}
+function formatLondonDateTime(value: Date | string) {
+  return new Date(value).toLocaleString("en-GB", {
+    timeZone: "Europe/London", weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit",
+  });
+}
+function describeDeposit(quote: {
+  depositType?: string | null;
+  depositAmount?: string | number | null;
+  depositPaidAmount?: string | number | null;
+  depositPaidAt?: Date | string | null;
+}) {
+  const required = quote.depositAmount == null ? 0 : Number(quote.depositAmount);
+  const paid = quote.depositPaidAmount == null ? 0 : Number(quote.depositPaidAmount);
+  if (quote.depositPaidAt || paid > 0) {
+    const datePart = quote.depositPaidAt ? ` on ${new Date(quote.depositPaidAt).toISOString().slice(0, 10)}` : "";
+    return `deposit ${gbp(paid > 0 ? paid : required) ?? ""} paid${datePart}`.trim();
+  }
+  if (quote.depositType && quote.depositType !== "none" && required > 0) {
+    return `deposit ${gbp(required)} unpaid`;
+  }
+  return "no deposit due";
+}
+function safeLinkedQuote(quote: typeof quotesTable.$inferSelect) {
+  return {
+    id: quote.id,
+    documentType: quote.documentType,
+    invoiceNumber: quote.invoiceNumber,
+    customerName: quote.customerDetails?.split("\n")[0]?.trim() || null,
+    status: quote.documentType === "quote" ? quote.proposalStatus || quote.status : quote.status,
+    totalWithVat: quote.totalWithVat == null ? null : Number(quote.totalWithVat),
+    href: quoteHref(quote),
+    depositType: quote.depositType,
+    depositAmount: quote.depositAmount == null ? null : Number(quote.depositAmount),
+    depositPaidAmount: quote.depositPaidAmount == null ? 0 : Number(quote.depositPaidAmount),
+    depositPaidAt: quote.depositPaidAt,
+    remainingBalance: quote.remainingBalance == null ? null : Number(quote.remainingBalance),
+    paidAt: quote.paidAt,
+    dueDate: quote.dueDate,
+  };
+}
+function safeLinkedJob(job: typeof jobsTable.$inferSelect) {
+  return {
+    id: job.id,
+    reference: `J-${job.id}`,
+    customerName: job.customerName,
+    projectType: job.projectType,
+    location: job.location,
+    status: job.status,
+    siteSurveyDate: job.siteSurveyDate,
+    installationStartDate: job.installationStartDate,
+    installationEndDate: job.installationEndDate,
+    completedAt: job.completedAt,
+    href: `/jobs/${job.id}`,
+  };
+}
+function safeLinkedEvent(event: typeof calendarEventsTable.$inferSelect) {
+  return {
+    id: event.id,
+    title: event.title,
+    eventType: event.eventType,
+    status: event.status,
+    startsAt: event.startsAt,
+    endsAt: event.endsAt,
+    location: event.location,
+    jobId: event.jobId,
+    href: event.jobId ? `/jobs/${event.jobId}` : "/schedule",
+  };
+}
 async function resolveLinkedRecords(tx: AssistantTx, userId: string, job: typeof jobsTable.$inferSelect) {
   const links = [eq(quotesTable.jobId, job.id)];
   if (job.quoteId != null) links.push(eq(quotesTable.id, job.quoteId));
@@ -171,30 +277,102 @@ async function resolveLinkedRecords(tx: AssistantTx, userId: string, job: typeof
     .where(and(quoteScope(userId), or(...links)))
     .orderBy(desc(quotesTable.createdAt));
   const unique = [...new Map(rows.map(({ quote }) => [quote.id, quote])).values()];
-  const safe = (quote: typeof quotesTable.$inferSelect) => ({
-    id: quote.id,
-    customerName: quote.customerDetails?.split("\n")[0]?.trim() || null,
-    status: quote.documentType === "quote" ? quote.proposalStatus || quote.status : quote.status,
-    totalWithVat: quote.totalWithVat == null ? null : Number(quote.totalWithVat),
-    href: quoteHref(quote),
-    ...(quote.documentType === "quote" ? {
-      depositType: quote.depositType,
-      depositAmount: quote.depositAmount == null ? null : Number(quote.depositAmount),
-      depositPaidAmount: quote.depositPaidAmount == null ? 0 : Number(quote.depositPaidAmount),
-      depositPaidAt: quote.depositPaidAt,
-    } : {
-      paidAt: quote.paidAt,
-      dueDate: quote.dueDate,
-    }),
-  });
+  const enquiry = job.enquiryId == null ? null : (await tx.select({
+    id: enquiriesTable.id, customerName: enquiriesTable.customerName, projectType: enquiriesTable.projectType,
+    status: enquiriesTable.status, channel: enquiriesTable.channel, createdAt: enquiriesTable.createdAt,
+  }).from(enquiriesTable).where(and(eq(enquiriesTable.id, job.enquiryId), owner(userId))).limit(1))[0] ?? null;
+  const calendarEvents = await tx.select().from(calendarEventsTable)
+    .where(and(eq(calendarEventsTable.ownerUserId, userId), eq(calendarEventsTable.jobId, job.id)))
+    .orderBy(asc(calendarEventsTable.startsAt)).limit(10);
   return {
-    quotes: unique.filter(quote => quote.documentType === "quote").map(safe),
-    invoices: unique.filter(quote => quote.documentType === "invoice").map(safe),
+    enquiry: enquiry ? { ...enquiry, reference: `E-${enquiry.id}`, href: `/enquiries/${enquiry.id}` } : null,
+    quotes: unique.filter(quote => quote.documentType === "quote").map(safeLinkedQuote),
+    invoices: unique.filter(quote => quote.documentType === "invoice").map(safeLinkedQuote),
+    calendarEvents: calendarEvents.map(safeLinkedEvent),
+  };
+}
+async function resolveEnquiryLinks(tx: AssistantTx, userId: string, enquiryId: number, aiReceptionistEntitled: boolean) {
+  const quoteRows = await tx.select({ quote: quotesTable }).from(quotesTable)
+    .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
+    .where(and(quoteScope(userId), eq(quotesTable.enquiryId, enquiryId)))
+    .orderBy(desc(quotesTable.createdAt));
+  const uniqueQuotes = [...new Map(quoteRows.map(({ quote }) => [quote.id, quote])).values()];
+  const quoteIds = uniqueQuotes.map(q => q.id);
+  const jobLinks = [eq(jobsTable.enquiryId, enquiryId)];
+  if (quoteIds.length) jobLinks.push(inArray(jobsTable.quoteId, quoteIds));
+  const jobRows = await tx.select({ job: jobsTable }).from(jobsTable)
+    .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
+    .where(and(jobScope(userId), or(...jobLinks)))
+    .orderBy(desc(jobsTable.createdAt));
+  const uniqueJobs = [...new Map(jobRows.map(({ job }) => [job.id, job])).values()];
+  const jobIds = uniqueJobs.map(j => j.id);
+  const calendarEvents = jobIds.length
+    ? await tx.select().from(calendarEventsTable)
+      .where(and(eq(calendarEventsTable.ownerUserId, userId), inArray(calendarEventsTable.jobId, jobIds)))
+      .orderBy(asc(calendarEventsTable.startsAt)).limit(10)
+    : [];
+  const [[msgCount], [attCount], [visualCount], [callCount]] = await Promise.all([
+    tx.select({ count: sql<number>`count(*)::int` }).from(enquiryMessagesTable).where(eq(enquiryMessagesTable.enquiryId, enquiryId)),
+    tx.select({ count: sql<number>`count(*)::int` }).from(enquiryAttachmentsTable).where(eq(enquiryAttachmentsTable.enquiryId, enquiryId)),
+    tx.select({ count: sql<number>`count(*)::int` }).from(conceptVisualsTable).where(eq(conceptVisualsTable.enquiryId, enquiryId)),
+    aiReceptionistEntitled
+      ? tx.select({ count: sql<number>`count(*)::int` }).from(aiCallsTable).where(and(eq(aiCallsTable.enquiryId, enquiryId), eq(aiCallsTable.ownerUserId, userId)))
+      : Promise.resolve([{ count: 0 }]),
+  ]);
+  return {
+    quotes: uniqueQuotes.filter(q => q.documentType === "quote").map(safeLinkedQuote),
+    invoices: uniqueQuotes.filter(q => q.documentType === "invoice").map(safeLinkedQuote),
+    jobs: uniqueJobs.map(safeLinkedJob),
+    calendarEvents: calendarEvents.map(safeLinkedEvent),
+    counts: {
+      messages: msgCount?.count ?? 0,
+      attachments: attCount?.count ?? 0,
+      conceptVisuals: visualCount?.count ?? 0,
+      aiCalls: aiReceptionistEntitled ? (callCount?.count ?? 0) : 0,
+    },
+  };
+}
+async function resolveQuoteLinks(tx: AssistantTx, userId: string, quote: typeof quotesTable.$inferSelect) {
+  const enquiry = quote.enquiryId == null ? null : (await tx.select({
+    id: enquiriesTable.id, customerName: enquiriesTable.customerName, projectType: enquiriesTable.projectType,
+    status: enquiriesTable.status, channel: enquiriesTable.channel,
+  }).from(enquiriesTable).where(and(eq(enquiriesTable.id, quote.enquiryId), owner(userId))).limit(1))[0] ?? null;
+  const jobLinks = [eq(jobsTable.quoteId, quote.id)];
+  if (quote.jobId != null) jobLinks.push(eq(jobsTable.id, quote.jobId));
+  if (quote.enquiryId != null) jobLinks.push(eq(jobsTable.enquiryId, quote.enquiryId));
+  const jobRows = await tx.select({ job: jobsTable }).from(jobsTable)
+    .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
+    .where(and(jobScope(userId), or(...jobLinks)))
+    .orderBy(desc(jobsTable.createdAt));
+  const uniqueJobs = [...new Map(jobRows.map(({ job }) => [job.id, job])).values()];
+  const jobIds = uniqueJobs.map(j => j.id);
+  const siblingLinks = [];
+  if (quote.jobId != null) siblingLinks.push(eq(quotesTable.jobId, quote.jobId));
+  if (jobIds.length) siblingLinks.push(inArray(quotesTable.jobId, jobIds));
+  if (quote.enquiryId != null) siblingLinks.push(eq(quotesTable.enquiryId, quote.enquiryId));
+  const siblingRows = siblingLinks.length
+    ? await tx.select({ quote: quotesTable }).from(quotesTable)
+      .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
+      .where(and(quoteScope(userId), or(...siblingLinks)))
+      .orderBy(desc(quotesTable.createdAt))
+    : [];
+  const siblings = [...new Map(siblingRows.map(({ quote: q }) => [q.id, q])).values()].filter(q => q.id !== quote.id);
+  const calendarEvents = jobIds.length
+    ? await tx.select().from(calendarEventsTable)
+      .where(and(eq(calendarEventsTable.ownerUserId, userId), inArray(calendarEventsTable.jobId, jobIds)))
+      .orderBy(asc(calendarEventsTable.startsAt)).limit(10)
+    : [];
+  return {
+    enquiry: enquiry ? { ...enquiry, reference: `E-${enquiry.id}`, href: `/enquiries/${enquiry.id}` } : null,
+    jobs: uniqueJobs.map(safeLinkedJob),
+    relatedQuotes: siblings.filter(q => q.documentType === "quote").map(safeLinkedQuote),
+    relatedInvoices: siblings.filter(q => q.documentType === "invoice").map(safeLinkedQuote),
+    calendarEvents: calendarEvents.map(safeLinkedEvent),
   };
 }
 
 /** Only this allow-listed layer can be called by the model; never accepts SQL or arbitrary record fields. */
-export async function executeTool(tx: AssistantTx, userId: string, name: string, raw: unknown, transcript = "", expectedVersion?: string, idempotencyKey?: string): Promise<ToolResult> {
+export async function executeTool(tx: AssistantTx, userId: string, name: string, raw: unknown, transcript = "", expectedVersion?: string, idempotencyKey?: string, options?: ToolExecutionOptions): Promise<ToolResult> {
   const { tool, input: args } = parseTool(name, raw);
   if (tool === "update_calendar_event") {
     await targetVersion(tx, userId, tool, args);
@@ -223,16 +401,33 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       // The current product stores customer snapshots on records, not in a customer master table.
       const pattern = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
       const enquiries = await tx.select({ id: enquiriesTable.id, customerName: enquiriesTable.customerName,
-        customerEmail: enquiriesTable.customerEmail, customerPhone: enquiriesTable.customerPhone, location: enquiriesTable.location })
-        .from(enquiriesTable).where(and(owner(userId), ilike(enquiriesTable.customerName, pattern))).limit(25);
-      const quotes = await tx.select({ id: quotesTable.id, enquiryId: quotesTable.enquiryId, customerDetails: quotesTable.customerDetails })
+        customerEmail: enquiriesTable.customerEmail, customerPhone: enquiriesTable.customerPhone, location: enquiriesTable.location, status: enquiriesTable.status })
+        .from(enquiriesTable).where(and(owner(userId), or(
+          ilike(enquiriesTable.customerName, pattern),
+          ilike(enquiriesTable.customerEmail, pattern),
+          ilike(enquiriesTable.customerPhone, pattern),
+        ))).limit(25);
+      const quotes = await tx.select({ id: quotesTable.id, enquiryId: quotesTable.enquiryId, documentType: quotesTable.documentType, customerDetails: quotesTable.customerDetails, status: quotesTable.status, totalWithVat: quotesTable.totalWithVat })
         .from(quotesTable).leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
-        .where(and(quoteScope(userId), ilike(quotesTable.customerDetails, pattern))).limit(25);
-      const jobs = await tx.select({ id: jobsTable.id, customerName: jobsTable.customerName, location: jobsTable.location })
+        .where(and(quoteScope(userId), or(ilike(quotesTable.customerDetails, pattern), ilike(quotesTable.emailRecipient, pattern)))).limit(25);
+      const jobs = await tx.select({ id: jobsTable.id, customerName: jobsTable.customerName, location: jobsTable.location, status: jobsTable.status })
         .from(jobsTable).leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
         .where(and(jobScope(userId), ilike(jobsTable.customerName, pattern))).limit(25);
-      return { text: "Matching customer records. Choose the exact record if more than one matches.", data: { enquiries, quotes, jobs },
-        candidates: [...enquiries.map(r => ({ type: "enquiry", id: r.id })), ...quotes.map(r => ({ type: "quote", id: r.id })), ...jobs.map(r => ({ type: "job", id: r.id }))] };
+      const total = enquiries.length + quotes.length + jobs.length;
+      const parts = [
+        enquiries.length ? `${enquiries.length} enquir${enquiries.length === 1 ? "y" : "ies"} (${enquiries.slice(0, 3).map(e => `${e.customerName} E-${e.id}`).join(", ")})` : "",
+        quotes.length ? `${quotes.length} quote/invoice record${quotes.length === 1 ? "" : "s"}` : "",
+        jobs.length ? `${jobs.length} job${jobs.length === 1 ? "" : "s"} (${jobs.slice(0, 3).map(j => `${j.customerName} J-${j.id}`).join(", ")})` : "",
+      ].filter(Boolean);
+      return {
+        text: total ? `Found ${parts.join(", ")} matching "${query}". Choose the exact record if more than one matches.` : `No customer records found matching "${query}".`,
+        data: { enquiries, quotes, jobs },
+        candidates: [
+          ...enquiries.map(r => ({ type: "enquiry", id: r.id, label: `${r.customerName} · E-${r.id} · ${r.status}` })),
+          ...quotes.map(r => ({ type: r.documentType === "invoice" ? "invoice" : "quote", id: r.id, label: `${r.customerDetails?.split("\n")[0] ?? "Customer"} · ${r.documentType === "invoice" ? `Invoice #${r.id}` : `Quote Q-${r.id}`}` })),
+          ...jobs.map(r => ({ type: "job", id: r.id, label: `${r.customerName} · J-${r.id} · ${r.status}` })),
+        ],
+      };
     }
     case "search_records":
       return searchRecords(tx, userId, args as SearchRecordsInput);
@@ -243,8 +438,52 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "read_enquiry": {
       const row = await ownedEnquiry(tx, userId, Number(args.id));
-      const { id, customerName, customerEmail, customerPhone, location, projectType, description, budget, timescale, status } = row;
-      return { text: `Enquiry ${id}: ${customerName}.`, href: `/enquiries/${id}`, data: { id, customerName, customerEmail, customerPhone, location, projectType, description, budget, timescale, status } };
+      const aiReceptionistEntitled = await isAiReceptionistEntitled(userId, options);
+      const linkedRecords = await resolveEnquiryLinks(tx, userId, row.id, aiReceptionistEntitled);
+      const {
+        id, customerName, customerEmail, customerPhone, location, projectType,
+        description, budget, timescale, status, channel, aiSummary, isTest,
+        confirmationEmailStatus, confirmationSmsStatus, createdAt, updatedAt,
+      } = row;
+      const summaryParts = [
+        `Enquiry E-${id} for ${customerName}`,
+        projectType ? `${projectType}` : null,
+        location ? `in ${location}` : null,
+        `status ${status.replaceAll("_", " ")}`,
+        channel ? `via ${channel}` : null,
+        budget ? `budget ${budget}` : null,
+        timescale ? `timescale ${timescale}` : null,
+      ].filter(Boolean);
+      const linkParts: string[] = [];
+      if (linkedRecords.quotes.length) {
+        const q = linkedRecords.quotes[0];
+        linkParts.push(`linked Quote Q-${q.id} (${gbp(q.totalWithVat) ?? "unpriced"}, ${q.status}, ${describeDeposit(q)})`);
+      }
+      if (linkedRecords.invoices.length) {
+        const inv = linkedRecords.invoices[0];
+        linkParts.push(`linked Invoice ${inv.invoiceNumber || `#${inv.id}`} (${gbp(inv.totalWithVat) ?? "£0.00"}, ${inv.paidAt || inv.status === "paid" ? "paid" : inv.status})`);
+      }
+      if (linkedRecords.jobs.length) {
+        const j = linkedRecords.jobs[0];
+        linkParts.push(`linked Job ${j.reference} (${j.status}${j.installationStartDate ? `, install ${j.installationStartDate}` : j.siteSurveyDate ? `, survey ${j.siteSurveyDate}` : ""})`);
+      }
+      if (linkedRecords.calendarEvents.length) {
+        const ev = linkedRecords.calendarEvents[0];
+        linkParts.push(`scheduled ${ev.title} on ${formatLondonDateTime(ev.startsAt)}`);
+      }
+      const textSummary = `${summaryParts.join(", ")}.${linkParts.length ? ` ${linkParts.join("; ")}.` : ""}`;
+      return {
+        text: textSummary,
+        href: `/enquiries/${id}`,
+        recordType: "enquiry",
+        recordId: id,
+        data: {
+          id, reference: `E-${id}`, customerName, customerEmail, customerPhone, location, projectType,
+          description, budget, timescale, status, channel, aiSummary, isTest,
+          confirmationEmailStatus, confirmationSmsStatus, createdAt, updatedAt,
+          linkedRecords,
+        },
+      };
     }
     case "update_enquiry": {
       const { id, ...updates } = args;
@@ -273,9 +512,30 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "read_quote": {
       const row = await ownedQuote(tx, userId, Number(args.id));
+      const safe = safeQuote(row);
+      const linkedRecords = await resolveQuoteLinks(tx, userId, row);
+      const label = row.documentType === "invoice"
+        ? `Invoice ${row.invoiceNumber || `#${row.id}`}`
+        : `Quote Q-${row.id}`;
+      const customer = safe.customerName || row.customerDetails?.split("\n")[0]?.trim() || "Unknown customer";
+      const statusLabel = row.documentType === "invoice"
+        ? (row.paidAt || row.status === "paid" ? "paid" : row.status)
+        : (row.proposalStatus || row.status);
+      const summaryParts = [
+        `${label} for ${customer}`,
+        `${gbp(row.totalWithVat) ?? "unpriced"}`,
+        `status ${statusLabel}`,
+        row.documentType === "invoice"
+          ? (row.paidAt || row.status === "paid" ? "fully paid" : `${describeDeposit(row)}${safe.remainingBalance != null ? `, remaining balance ${gbp(safe.remainingBalance)}` : ""}${row.dueDate ? `, due ${row.dueDate}` : ""}`)
+          : describeDeposit(row),
+      ].filter(Boolean);
+      const linkNote = linkedRecords.jobs.length
+        ? ` Linked to Job ${linkedRecords.jobs[0].reference} (${linkedRecords.jobs[0].status}).`
+        : linkedRecords.enquiry ? ` Linked to Enquiry ${linkedRecords.enquiry.reference}.` : "";
       return {
-        text: `${row.documentType === "invoice" ? "Invoice" : "Quote"} ${row.id}.`,
-        href: quoteHref(row), recordType: row.documentType, recordId: row.id, data: safeQuote(row),
+        text: `${summaryParts.join(", ")}.${linkNote}`,
+        href: quoteHref(row), recordType: row.documentType, recordId: row.id,
+        data: { ...safe, linkedRecords },
       };
     }
     case "update_draft_quote": {
@@ -349,12 +609,38 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     case "read_job": {
       const row = await ownedJob(tx, userId, Number(args.id));
       const linkedRecords = await resolveLinkedRecords(tx, userId, row);
-      return { text: `Job ${row.id}: ${row.customerName}.`, href: `/jobs/${row.id}`, recordType: "job", recordId: row.id, data: {
-        id: row.id, customerName: row.customerName, location: row.location, projectDescription: row.projectDescription,
-        status: row.status, notes: row.notes, siteSurveyDate: row.siteSurveyDate,
-        installationStartDate: row.installationStartDate, installationEndDate: row.installationEndDate,
-        linkedRecords,
-      } };
+      const summaryParts = [
+        `Job J-${row.id} for ${row.customerName}`,
+        row.projectType || null,
+        row.location ? `in ${row.location}` : null,
+        `status ${row.status}`,
+        row.siteSurveyDate ? `survey ${row.siteSurveyDate}` : null,
+        row.installationStartDate ? `install ${row.installationStartDate}${row.installationEndDate ? ` to ${row.installationEndDate}` : ""}` : null,
+      ].filter(Boolean);
+      const linkParts: string[] = [];
+      if (linkedRecords.quotes.length) {
+        const q = linkedRecords.quotes[0];
+        linkParts.push(`Quote Q-${q.id} for ${gbp(q.totalWithVat) ?? "unpriced"} (${describeDeposit(q)})`);
+      }
+      if (linkedRecords.invoices.length) {
+        const inv = linkedRecords.invoices[0];
+        linkParts.push(`Invoice ${inv.invoiceNumber || `#${inv.id}`} (${gbp(inv.totalWithVat) ?? "£0.00"}, ${inv.paidAt || inv.status === "paid" ? "paid" : inv.status})`);
+      }
+      if (linkedRecords.calendarEvents.length) {
+        const ev = linkedRecords.calendarEvents[0];
+        linkParts.push(`calendar ${ev.title} on ${formatLondonDateTime(ev.startsAt)}`);
+      }
+      return {
+        text: `${summaryParts.join(", ")}.${linkParts.length ? ` ${linkParts.join("; ")}.` : ""}`,
+        href: `/jobs/${row.id}`, recordType: "job", recordId: row.id, data: {
+          id: row.id, reference: `J-${row.id}`, customerName: row.customerName, projectType: row.projectType,
+          location: row.location, projectDescription: row.projectDescription,
+          status: row.status, notes: row.notes, siteSurveyDate: row.siteSurveyDate,
+          installationStartDate: row.installationStartDate, installationEndDate: row.installationEndDate,
+          completedAt: row.completedAt,
+          linkedRecords,
+        },
+      };
     }
     case "read_job_profitability": {
       const result = await getJobProfitability(tx, userId, Number(args.id));
@@ -508,11 +794,21 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "read_unpaid_invoices": {
       const rows = await tx.select({ id: quotesTable.id, invoiceNumber: quotesTable.invoiceNumber, customerDetails: quotesTable.customerDetails,
-        total: quotesTable.totalWithVat, dueDate: quotesTable.dueDate, status: quotesTable.status }).from(quotesTable)
+        total: quotesTable.totalWithVat, dueDate: quotesTable.dueDate, status: quotesTable.status, remainingBalance: quotesTable.remainingBalance }).from(quotesTable)
         .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
         .where(and(quoteScope(userId), eq(quotesTable.documentType, "invoice"), isNull(quotesTable.paidAt), sql`${quotesTable.status} not in ('draft', 'cancelled', 'paid', 'void')`))
         .orderBy(desc(quotesTable.updatedAt)).limit(50);
-      return { text: `Found ${rows.length} unpaid invoices (up to 50 most recently updated).`, data: rows, href: "/invoices" };
+      const totalOutstanding = rows.reduce((sum, row) => sum + Number(row.remainingBalance ?? row.total ?? 0), 0);
+      const top = rows.slice(0, 5).map(row => {
+        const name = row.customerDetails?.split("\n")[0]?.trim() || "Customer";
+        const ref = row.invoiceNumber || `#${row.id}`;
+        const amt = gbp(row.remainingBalance ?? row.total) ?? "£0.00";
+        return `${ref} for ${name} (${amt}${row.dueDate ? `, due ${row.dueDate}` : ""})`;
+      }).join("; ");
+      const summary = rows.length
+        ? `Found ${rows.length} unpaid invoice${rows.length === 1 ? "" : "s"} totalling ${gbp(totalOutstanding)}: ${top}.${rows.length > 5 ? ` Showing the first 5 of ${rows.length}.` : ""}`
+        : "There are no unpaid issued invoices.";
+      return { text: summary, data: rows, href: "/invoices" };
     }
     case "draft_payment_reminder": {
       const invoice = await ownedQuote(tx, userId, Number(args.id));
@@ -526,7 +822,20 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         siteSurveyDate: jobsTable.siteSurveyDate, installationStartDate: jobsTable.installationStartDate, installationEndDate: jobsTable.installationEndDate, installDate: jobsTable.installDate })
         .from(jobsTable).leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
         .where(jobScope(userId)).orderBy(desc(jobsTable.updatedAt)).limit(50);
-      return { text: "Schedule information for up to 50 recently updated jobs. No dates have been changed.", href: "/schedule", data: rows };
+      const dated = rows.filter(r => r.siteSurveyDate || r.installationStartDate || r.installDate);
+      const top = dated.slice(0, 5).map(r => {
+        const dates = [
+          r.siteSurveyDate ? `survey ${r.siteSurveyDate}` : "",
+          r.installationStartDate ? `install ${r.installationStartDate}` : r.installDate ? `install ${r.installDate}` : "",
+        ].filter(Boolean).join(", ");
+        return `J-${r.id} ${r.customerName} (${dates})`;
+      }).join("; ");
+      return {
+        text: dated.length
+          ? `Found ${dated.length} job${dated.length === 1 ? "" : "s"} with scheduled dates: ${top}. No dates have been changed.`
+          : "No jobs currently have survey or installation dates recorded.",
+        href: "/schedule", data: rows,
+      };
     }
     case "read_calendar_events": {
       const from = new Date(String(args.from));
@@ -536,9 +845,12 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         status: args.status as string | undefined,
         customerName: args.customerName as string | undefined,
       });
+      const top = events.slice(0, 5).map(ev =>
+        `${formatLondonDateTime(ev.startsAt)}: ${ev.customerName} — ${ev.title} (${ev.eventType.replaceAll("_", " ")}, ${ev.status})`,
+      ).join("; ");
       return {
         text: events.length
-          ? `Found ${events.length} calendar ${events.length === 1 ? "event" : "events"} in that date range.`
+          ? `Found ${events.length} calendar ${events.length === 1 ? "event" : "events"}: ${top}.${events.length > 5 ? ` Showing the first 5 of ${events.length}.` : ""}`
           : "Nothing is scheduled in that date range.",
         href: "/schedule",
         data: { events },
@@ -596,7 +908,331 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         .where(and(quoteScope(userId), eq(quotesTable.documentType, "invoice")));
       const [jobs] = await tx.select({ count: sql<number>`count(*)::int` }).from(jobsTable)
         .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId)).where(jobScope(userId));
-      return { text: "Basic all-time invoice totals and job count. Invoice totals are not profit or tax calculations; partial receipts and unconfirmed costs are not included.", href: "/finance", data: { invoices, jobs } };
+      return {
+        text: `All-time business summary: ${jobs?.count ?? 0} jobs and ${invoices?.count ?? 0} invoices (${gbp(invoices?.issuedTotal) ?? "£0.00"} issued, ${gbp(invoices?.paidTotal) ?? "£0.00"} paid). These are basic invoice totals, not profit or tax calculations.`,
+        href: "/finance", data: { invoices, jobs },
+      };
+    }
+    case "read_customer_overview": {
+      const query = String(args.query).trim();
+      const pattern = `%${query.replace(/[%_\\]/g, "\\$&")}%`;
+      const aiReceptionistEntitled = await isAiReceptionistEntitled(userId, options);
+      const enquiries = await tx.select({
+        id: enquiriesTable.id, customerName: enquiriesTable.customerName,
+        customerEmail: enquiriesTable.customerEmail, customerPhone: enquiriesTable.customerPhone,
+        projectType: enquiriesTable.projectType, location: enquiriesTable.location,
+        status: enquiriesTable.status, channel: enquiriesTable.channel, createdAt: enquiriesTable.createdAt,
+      }).from(enquiriesTable).where(and(owner(userId), or(
+        ilike(enquiriesTable.customerName, pattern),
+        ilike(enquiriesTable.customerEmail, pattern),
+        ilike(enquiriesTable.customerPhone, pattern),
+      ))).orderBy(desc(enquiriesTable.createdAt)).limit(10);
+      const docRows = await tx.select({ quote: quotesTable }).from(quotesTable)
+        .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
+        .where(and(quoteScope(userId), or(
+          ilike(quotesTable.customerDetails, pattern),
+          ilike(quotesTable.emailRecipient, pattern),
+        ))).orderBy(desc(quotesTable.createdAt)).limit(15);
+      const docs = [...new Map(docRows.map(({ quote }) => [quote.id, quote])).values()];
+      const quotes = docs.filter(d => d.documentType === "quote").map(safeLinkedQuote);
+      const invoices = docs.filter(d => d.documentType === "invoice").map(safeLinkedQuote);
+      const jobRows = await tx.select({ job: jobsTable }).from(jobsTable)
+        .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
+        .where(and(jobScope(userId), ilike(jobsTable.customerName, pattern)))
+        .orderBy(desc(jobsTable.createdAt)).limit(10);
+      const uniqueJobRows = [...new Map(jobRows.map(({ job }) => [job.id, job])).values()];
+      const jobs = uniqueJobRows.map(safeLinkedJob);
+      const events = await tx.select().from(calendarEventsTable)
+        .where(and(eq(calendarEventsTable.ownerUserId, userId), ilike(calendarEventsTable.customerName, pattern)))
+        .orderBy(asc(calendarEventsTable.startsAt)).limit(10);
+      const calls = aiReceptionistEntitled
+        ? await tx.select({
+          id: aiCallsTable.id, callerName: aiCallsTable.callerName, callerPhone: aiCallsTable.callerPhone,
+          callStatus: aiCallsTable.callStatus, followUpRequired: aiCallsTable.followUpRequired,
+          enquiryId: aiCallsTable.enquiryId, createdAt: aiCallsTable.createdAt,
+        }).from(aiCallsTable).where(and(eq(aiCallsTable.ownerUserId, userId), or(
+          ilike(aiCallsTable.callerName, pattern),
+          ilike(aiCallsTable.callerPhone, pattern),
+        ))).orderBy(desc(aiCallsTable.createdAt)).limit(10)
+        : [];
+
+      const totalFound = enquiries.length + quotes.length + invoices.length + jobs.length + events.length + calls.length;
+      if (totalFound === 0) {
+        return {
+          text: `No authorised records were found for "${query}".`,
+          data: { query, ambiguous: false, enquiries: [], quotes: [], invoices: [], jobs: [], calendarEvents: [], aiCalls: [] },
+          candidates: [],
+        };
+      }
+
+      // Detect distinct customers who happen to share the same name — never combine them automatically.
+      type NodeItem = {
+        key: string;
+        kind: "enquiry" | "quote" | "invoice" | "job" | "event" | "call";
+        id: number;
+        displayName: string;
+        email: string | null;
+        phone: string | null;
+        location: string | null;
+        linkKeys: string[];
+      };
+      const nodes: NodeItem[] = [
+        ...enquiries.map(e => ({
+          key: `e:${e.id}`, kind: "enquiry" as const, id: e.id,
+          displayName: e.customerName,
+          email: normalizeEmail(e.customerEmail),
+          phone: normalizePhone(e.customerPhone),
+          location: e.location?.trim() || null,
+          linkKeys: [`enq:${e.id}`],
+        })),
+        ...docs.map(d => {
+          const contact = extractContactFromDetails(d.customerDetails, d.emailRecipient);
+          const linkKeys = [`doc:${d.id}`];
+          if (d.enquiryId != null) linkKeys.push(`enq:${d.enquiryId}`);
+          if (d.jobId != null) linkKeys.push(`job:${d.jobId}`);
+          return {
+            key: `d:${d.id}`, kind: (d.documentType === "invoice" ? "invoice" : "quote") as "quote" | "invoice", id: d.id,
+            displayName: d.customerDetails?.split("\n")[0]?.trim() || query,
+            email: contact.email, phone: contact.phone, location: null,
+            linkKeys,
+          };
+        }),
+        ...uniqueJobRows.map(j => {
+          const linkKeys = [`job:${j.id}`];
+          if (j.enquiryId != null) linkKeys.push(`enq:${j.enquiryId}`);
+          if (j.quoteId != null) linkKeys.push(`doc:${j.quoteId}`);
+          return {
+            key: `j:${j.id}`, kind: "job" as const, id: j.id,
+            displayName: j.customerName,
+            email: null, phone: null, location: j.location?.trim() || null,
+            linkKeys,
+          };
+        }),
+        ...events.map(ev => {
+          const linkKeys = [`ev:${ev.id}`];
+          if (ev.jobId != null) linkKeys.push(`job:${ev.jobId}`);
+          return {
+            key: `ev:${ev.id}`, kind: "event" as const, id: ev.id,
+            displayName: ev.customerName,
+            email: null, phone: null, location: ev.location?.trim() || null,
+            linkKeys,
+          };
+        }),
+        ...calls.map(c => {
+          const linkKeys = [`call:${c.id}`];
+          if (c.enquiryId != null) linkKeys.push(`enq:${c.enquiryId}`);
+          return {
+            key: `c:${c.id}`, kind: "call" as const, id: c.id,
+            displayName: c.callerName?.trim() || query,
+            email: null, phone: normalizePhone(c.callerPhone), location: null,
+            linkKeys,
+          };
+        }),
+      ];
+
+      const parent = new Map<string, string>(nodes.map(n => [n.key, n.key]));
+      const find = (k: string): string => {
+        const p = parent.get(k)!;
+        if (p === k) return k;
+        const root = find(p);
+        parent.set(k, root);
+        return root;
+      };
+      const union = (a: string, b: string) => {
+        const ra = find(a), rb = find(b);
+        if (ra !== rb) parent.set(ra, rb);
+      };
+      const byLink = new Map<string, string>();
+      const byEmail = new Map<string, string>();
+      const byPhone = new Map<string, string>();
+      for (const node of nodes) {
+        for (const lk of node.linkKeys) {
+          const existing = byLink.get(lk);
+          if (existing) union(node.key, existing);
+          else byLink.set(lk, node.key);
+        }
+        if (node.email) {
+          const existing = byEmail.get(node.email);
+          if (existing) union(node.key, existing);
+          else byEmail.set(node.email, node.key);
+        }
+        if (node.phone) {
+          const existing = byPhone.get(node.phone);
+          if (existing) union(node.key, existing);
+          else byPhone.set(node.phone, node.key);
+        }
+      }
+
+      const rawGroups = new Map<string, NodeItem[]>();
+      for (const node of nodes) {
+        const root = find(node.key);
+        const list = rawGroups.get(root) ?? [];
+        list.push(node);
+        rawGroups.set(root, list);
+      }
+      const clusterSummaries = [...rawGroups.values()].map(group => {
+        const emails = [...new Set(group.map(n => n.email).filter((v): v is string => !!v))];
+        const phones = [...new Set(group.map(n => n.phone).filter((v): v is string => !!v))];
+        const locations = [...new Set(group.map(n => n.location).filter((v): v is string => !!v))];
+        const names = [...new Set(group.map(n => n.displayName.trim()).filter(Boolean))];
+        return {
+          displayName: names[0] ?? query,
+          email: emails[0] ?? null,
+          phone: phones[0] ?? null,
+          location: locations[0] ?? null,
+          emails, phones, locations,
+          enquiryIds: group.filter(n => n.kind === "enquiry").map(n => n.id),
+          quoteIds: group.filter(n => n.kind === "quote").map(n => n.id),
+          invoiceIds: group.filter(n => n.kind === "invoice").map(n => n.id),
+          jobIds: group.filter(n => n.kind === "job").map(n => n.id),
+          eventIds: group.filter(n => n.kind === "event").map(n => n.id),
+          callIds: group.filter(n => n.kind === "call").map(n => n.id),
+        };
+      });
+
+      const identifiedClusters = clusterSummaries.filter(c => c.emails.length > 0 || c.phones.length > 0);
+      const distinctLocations = new Set(clusterSummaries.flatMap(c => c.locations.map(l => l.toLowerCase())));
+      const distinctNames = new Set(clusterSummaries.map(c => c.displayName.toLowerCase()));
+      const hasMultipleCustomers = identifiedClusters.length >= 2
+        || (clusterSummaries.length >= 2 && (distinctLocations.size >= 2 || distinctNames.size >= 2));
+
+      if (hasMultipleCustomers) {
+        const distinctCustomers = clusterSummaries.map((c, idx) => {
+          const hints = [c.email, c.phone, c.location].filter(Boolean).join(", ");
+          const counts = [
+            c.enquiryIds.length ? `${c.enquiryIds.length} enquir${c.enquiryIds.length === 1 ? "y" : "ies"}` : "",
+            c.quoteIds.length ? `${c.quoteIds.length} quote${c.quoteIds.length === 1 ? "" : "s"}` : "",
+            c.invoiceIds.length ? `${c.invoiceIds.length} invoice${c.invoiceIds.length === 1 ? "" : "s"}` : "",
+            c.jobIds.length ? `${c.jobIds.length} job${c.jobIds.length === 1 ? "" : "s"}` : "",
+          ].filter(Boolean).join(", ");
+          return {
+            index: idx + 1,
+            displayName: c.displayName,
+            email: c.email,
+            phone: c.phone,
+            location: c.location,
+            enquiryIds: c.enquiryIds,
+            quoteIds: c.quoteIds,
+            invoiceIds: c.invoiceIds,
+            jobIds: c.jobIds,
+            summary: `${idx + 1}) ${c.displayName}${hints ? ` (${hints})` : ""}${counts ? ` — ${counts}` : ""}`,
+          };
+        });
+        const disambiguationCandidates = distinctCustomers.flatMap(c => {
+          const hint = [c.email, c.phone, c.location].filter(Boolean).join(" · ");
+          if (c.enquiryIds[0] != null) return [{ type: "enquiry", id: c.enquiryIds[0], label: `${c.displayName}${hint ? ` · ${hint}` : ""} · E-${c.enquiryIds[0]}` }];
+          if (c.jobIds[0] != null) return [{ type: "job", id: c.jobIds[0], label: `${c.displayName}${hint ? ` · ${hint}` : ""} · J-${c.jobIds[0]}` }];
+          if (c.quoteIds[0] != null) return [{ type: "quote", id: c.quoteIds[0], label: `${c.displayName}${hint ? ` · ${hint}` : ""} · Quote Q-${c.quoteIds[0]}` }];
+          if (c.invoiceIds[0] != null) return [{ type: "invoice", id: c.invoiceIds[0], label: `${c.displayName}${hint ? ` · ${hint}` : ""} · Invoice #${c.invoiceIds[0]}` }];
+          return [];
+        });
+        return {
+          text: `I found ${distinctCustomers.length} different customers matching "${query}" and will not combine them automatically: ${distinctCustomers.map(c => c.summary).join("; ")}. Which customer do you mean?`,
+          data: {
+            query,
+            ambiguous: true,
+            distinctCustomers,
+            enquiries: [], quotes: [], invoices: [], jobs: [], calendarEvents: [], aiCalls: [],
+          },
+          candidates: disambiguationCandidates,
+        };
+      }
+
+      const sections: string[] = [];
+      if (enquiries.length) {
+        sections.push(`${enquiries.length} enquir${enquiries.length === 1 ? "y" : "ies"} (latest E-${enquiries[0].id}: ${enquiries[0].projectType || "general"}, ${enquiries[0].status.replaceAll("_", " ")})`);
+      }
+      if (quotes.length) {
+        sections.push(`${quotes.length} quote${quotes.length === 1 ? "" : "s"} (latest Q-${quotes[0].id}: ${gbp(quotes[0].totalWithVat) ?? "unpriced"}, ${quotes[0].status}, ${describeDeposit(quotes[0])})`);
+      }
+      if (invoices.length) {
+        sections.push(`${invoices.length} invoice${invoices.length === 1 ? "" : "s"} (latest ${invoices[0].invoiceNumber || `#${invoices[0].id}`}: ${gbp(invoices[0].totalWithVat) ?? "£0.00"}, ${invoices[0].paidAt || invoices[0].status === "paid" ? "paid" : invoices[0].status})`);
+      }
+      if (jobs.length) {
+        sections.push(`${jobs.length} job${jobs.length === 1 ? "" : "s"} (latest ${jobs[0].reference}: ${jobs[0].status})`);
+      }
+      if (events.length) {
+        sections.push(`${events.length} calendar event${events.length === 1 ? "" : "s"} (next: ${events[0].title} on ${formatLondonDateTime(events[0].startsAt)})`);
+      }
+      if (calls.length) {
+        sections.push(`${calls.length} AI receptionist call${calls.length === 1 ? "" : "s"}`);
+      }
+      const primaryRecord = jobs[0] ? { recordType: "job", recordId: jobs[0].id, href: jobs[0].href }
+        : enquiries[0] ? { recordType: "enquiry", recordId: enquiries[0].id, href: `/enquiries/${enquiries[0].id}` }
+          : quotes[0] ? { recordType: "quote", recordId: quotes[0].id, href: quotes[0].href }
+            : invoices[0] ? { recordType: "invoice", recordId: invoices[0].id, href: invoices[0].href }
+              : { href: "/dashboard" };
+      const candidates = [
+        ...enquiries.map(e => ({ type: "enquiry", id: e.id, label: `${e.customerName} · E-${e.id} · ${e.status}` })),
+        ...quotes.map(q => ({ type: "quote", id: q.id, label: `${q.customerName ?? query} · Quote Q-${q.id} · ${q.status}` })),
+        ...invoices.map(i => ({ type: "invoice", id: i.id, label: `${i.customerName ?? query} · ${i.invoiceNumber || `Invoice #${i.id}`} · ${i.status}` })),
+        ...jobs.map(j => ({ type: "job", id: j.id, label: `${j.customerName} · ${j.reference} · ${j.status}` })),
+      ];
+      return {
+        text: `Customer overview for ${query}: ${sections.join("; ")}.`,
+        ...primaryRecord,
+        data: {
+          query,
+          ambiguous: false,
+          enquiries: enquiries.map(e => ({ ...e, reference: `E-${e.id}`, href: `/enquiries/${e.id}` })),
+          quotes, invoices, jobs,
+          calendarEvents: events.map(safeLinkedEvent),
+          aiCalls: calls,
+        },
+        candidates,
+      };
+    }
+    case "read_record_timeline": {
+      const recordType = String(args.recordType) as "enquiry" | "job";
+      const recordId = Number(args.id);
+      const limit = args.limit == null ? 10 : Number(args.limit);
+      const category = args.category as TimelineCategory | undefined;
+      const aiReceptionistEntitled = await isAiReceptionistEntitled(userId, options);
+      if (category === "calls" && !aiReceptionistEntitled) {
+        throw new AssistantError("AI Receptionist is not included in your current subscription plan.", 402);
+      }
+      let page: { events: Array<{ occurredAt: string; title: string; detail: string | null; amount: number | null; status: string | null; category: string }>; hasMore: boolean; nextOffset: number | null } | null = null;
+      let label = "";
+      let href = "";
+      if (recordType === "enquiry") {
+        const enquiry = await ownedEnquiry(tx, userId, recordId);
+        const [linkedJob] = await tx.select({ id: jobsTable.id }).from(jobsTable)
+          .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
+          .where(and(jobScope(userId), eq(jobsTable.enquiryId, enquiry.id))).limit(1);
+        page = await loadTimelinePageFromDatabase({
+          enquiryId: enquiry.id, jobId: linkedJob?.id ?? null, userId,
+          limit, offset: 0, order: "newest", category,
+        });
+        label = `Enquiry E-${enquiry.id} (${enquiry.customerName})`;
+        href = `/enquiries/${enquiry.id}`;
+      } else {
+        const job = await ownedJob(tx, userId, recordId);
+        page = job.enquiryId != null
+          ? await loadTimelinePageFromDatabase({
+            enquiryId: job.enquiryId, jobId: job.id, userId,
+            limit, offset: 0, order: "newest", category,
+          })
+          : await loadManualJobTimelinePageFromDatabase({
+            jobId: job.id, userId, limit, offset: 0, order: "newest", category,
+          });
+        label = `Job J-${job.id} (${job.customerName})`;
+        href = `/jobs/${job.id}`;
+      }
+      const events = (page?.events ?? []).filter(ev => aiReceptionistEntitled || ev.category !== "calls");
+      const top = events.slice(0, 5).map(ev => {
+        const date = ev.occurredAt.slice(0, 10);
+        const amt = ev.amount != null ? ` (${gbp(ev.amount)})` : "";
+        return `${date}: ${ev.title}${amt}`;
+      }).join("; ");
+      return {
+        text: events.length
+          ? `Timeline for ${label} (${events.length} recent event${events.length === 1 ? "" : "s"}): ${top}.`
+          : `No timeline events recorded for ${label}.`,
+        href,
+        recordType,
+        recordId,
+        data: { recordType, id: recordId, events, hasMore: page?.hasMore ?? false },
+      };
     }
   }
 }

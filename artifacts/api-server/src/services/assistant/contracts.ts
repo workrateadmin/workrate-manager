@@ -161,6 +161,13 @@ export const toolSchemas = {
   draft_payment_reminder: z.object({ id }).strict(),
   read_schedule: z.object({}).strict(),
   business_summary: z.object({}).strict(),
+  read_customer_overview: z.object({ query: z.string().trim().min(1).max(200) }).strict(),
+  read_record_timeline: z.object({
+    recordType: z.enum(["enquiry", "job"]),
+    id,
+    category: z.enum(["messages", "calls", "quotes", "jobs", "invoices_payments"]).optional(),
+    limit: z.number().int().min(1).max(20).optional(),
+  }).strict(),
 } as const;
 export type ToolName = keyof typeof toolSchemas;
 export type SearchRecordsInput = z.infer<typeof toolSchemas.search_records>;
@@ -171,10 +178,22 @@ export const writeTools = new Set<ToolName>([
   "create_calendar_event", "update_calendar_event",
 ]);
 export const captureTools = new Set<ToolName>(["create_draft_quote", "update_draft_quote"]);
+export const MAX_READ_TOOL_STEPS = 4;
+export const MAX_REASONING_DURATION_MS = 25_000;
+export const MAX_TOOL_RESULT_PROMPT_CHARS = 12_000;
+export const MAX_TOTAL_TRACE_PROMPT_CHARS = 30_000;
+export type ReadToolStep = {
+  tool: ToolName;
+  input: Record<string, unknown>;
+  text: string;
+  data?: unknown;
+  href?: string;
+  candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: SearchMatchQuality }>;
+};
 export type Action = {
   id: string; tool: ToolName; title: string; input: Record<string, unknown>;
   status: "pending" | "approved" | "cancelled" | "succeeded" | "failed";
-  result?: { text: string; href?: string };
+  result?: { text: string; href?: string; data?: unknown };
   preview?: string;
   recordVersion?: string;
   sourceText?: string;

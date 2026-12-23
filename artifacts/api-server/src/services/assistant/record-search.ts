@@ -223,6 +223,7 @@ function groupFilter(type: SearchRecordType, group?: SearchRecordsInput["statusG
   }
   if (type === "enquiry") {
     if (group === "completed") return inArray(enquiriesTable.status, ["won", "lost"]);
+    if (group === "upcoming") return inArray(enquiriesTable.status, ["new_enquiry", "reviewing", "survey_required"]);
     if (group === "active" || group === "outstanding") return not(inArray(enquiriesTable.status, ["won", "lost"]));
   }
   if (type === "invoice") {
@@ -354,9 +355,11 @@ function searchCondition(type: SearchRecordType, terms: string[], jobReference?:
   }
   if (type === "enquiry") {
     const matching = matchTerms([
-      enquiriesTable.customerName, enquiriesTable.projectType, enquiriesTable.location,
-      enquiriesTable.description, enquiriesTable.status,
-    ], terms);
+      enquiriesTable.customerName, enquiriesTable.customerEmail, enquiriesTable.customerPhone,
+      enquiriesTable.projectType, enquiriesTable.location, enquiriesTable.description,
+      enquiriesTable.aiSummary, enquiriesTable.budget, enquiriesTable.timescale,
+      enquiriesTable.channel, enquiriesTable.status,
+    ], terms, enquiriesTable.isTest);
     return matching;
   }
   if (type === "quote" || type === "invoice") {
@@ -622,8 +625,13 @@ export async function searchRecords(tx: SearchTx, userId: string, rawInput: Sear
       }
     } else if (type === "enquiry") {
       const selectEnquiries = () => tx.select({
-        id: enquiriesTable.id, customerName: enquiriesTable.customerName, projectType: enquiriesTable.projectType,
-        description: enquiriesTable.description, location: enquiriesTable.location, status: enquiriesTable.status,
+        id: enquiriesTable.id, customerName: enquiriesTable.customerName,
+        customerEmail: enquiriesTable.customerEmail, customerPhone: enquiriesTable.customerPhone,
+        projectType: enquiriesTable.projectType, description: enquiriesTable.description,
+        aiSummary: enquiriesTable.aiSummary, budget: enquiriesTable.budget,
+        timescale: enquiriesTable.timescale, channel: enquiriesTable.channel,
+        location: enquiriesTable.location, status: enquiriesTable.status,
+        isTest: enquiriesTable.isTest,
         createdAt: enquiriesTable.createdAt, updatedAt: enquiriesTable.updatedAt,
       }).from(enquiriesTable);
       const exactRows = await selectEnquiries().where(where).orderBy(...enquiryOrder(input, terms)).limit(rowLimit);
@@ -634,12 +642,23 @@ export async function searchRecords(tx: SearchTx, userId: string, rawInput: Sear
       for (const row of rows) {
         const base = {
           type, id: row.id, customerName: row.customerName, project: row.projectType,
-          description: row.description?.slice(0, 300) || null, location: row.location, status: row.status, reference: `E-${row.id}`,
+          description: row.description?.slice(0, 300) || null, location: row.location, status: row.status,
+          testRecord: !!row.isTest, reference: `E-${row.id}`,
           createdAt: valueDate(row.createdAt), updatedAt: valueDate(row.updatedAt),
           scheduledAt: null, completedAt: null, href: `/enquiries/${row.id}`,
         } satisfies Omit<SearchRecord, "label" | "searchable" | "score" | "matchQuality">;
         const partial = { ...base, label: "" };
-        const searchable = [...searchValues(partial), { value: row.description, weight: 6 }];
+        const searchable = [
+          ...searchValues(partial),
+          { value: row.customerEmail, weight: 8 },
+          { value: row.customerPhone, weight: 8 },
+          { value: row.description, weight: 6 },
+          { value: row.aiSummary, weight: 5 },
+          { value: row.budget, weight: 4 },
+          { value: row.timescale, weight: 4 },
+          { value: row.channel, weight: 4 },
+          ...(row.isTest ? [{ value: "test", weight: 7 }] : []),
+        ];
         const scored = scoreRecord(searchable, terms, fuzzyRows);
         if (scored) results.push({ ...partial, label: buildLabel(partial), searchable, ...scored });
       }
@@ -724,10 +743,12 @@ export async function searchRecords(tx: SearchTx, userId: string, rawInput: Sear
   }));
   const sortBy = effectiveSortBy(input, terms);
   const fuzzyCount = visible.filter(record => record.matchQuality === "fuzzy").length;
+  const preview = visible.slice(0, 5).map((record, index) => `${index + 1}. ${record.label}`).join("; ");
+  const summaryText = visible.length
+    ? `${fuzzyCount ? "No exact match was found. " : ""}Found ${visible.length} matching record${visible.length === 1 ? "" : "s"}, ordered by ${sortBy}: ${preview}.${visible.length > 5 ? ` Showing the first 5 of ${visible.length}.` : ""}${visible.length > 1 || fuzzyCount ? " Ask one clear question if more than one could be the intended record." : ""}`
+    : "No matching records were found in your business.";
   return {
-    text: visible.length
-      ? `${fuzzyCount ? "No exact match was found. " : ""}Found ${visible.length} matching record${visible.length === 1 ? "" : "s"}, ordered by ${sortBy}. Ask one clear question if more than one could be the intended record.`
-      : "No matching records were found in your business.",
+    text: summaryText,
     data: { results: visible },
     candidates,
   };
