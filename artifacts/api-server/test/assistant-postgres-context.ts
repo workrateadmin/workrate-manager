@@ -1,5 +1,5 @@
 export * from "./manual-quote-postgres-context";
-export const plannedTurns: Array<{ reply: string; tool: string | null; input?: Record<string, unknown>; title?: string; throwError?: boolean }> = [];
+export const plannedTurns: Array<{ reply: string; tool: string | null; input?: Record<string, unknown> | ((state: any) => Record<string, unknown>); title?: string; throwError?: boolean }> = [];
 export const observedContexts: unknown[] = [];
 export const calls = { plan: 0, synthesize: 0, audio: 0 };
 export let transcribedText = "Change width to 2460 mm";
@@ -21,7 +21,8 @@ export async function planTurn(_state: unknown, _text: string, context: unknown,
     if (Array.isArray(trace) && trace.length > 0) return undefined as never;
     return { reply: "Which record would you like to use?", tool: null };
   }
-  return next;
+  // A function input lets a test use only what the server actually hands the model.
+  return { ...next, input: typeof next.input === "function" ? next.input(structuredClone(_state)) : next.input };
 }
 export async function synthesizeTurn(_state: unknown, _text: string, context: unknown, record: unknown, trace?: unknown[]) {
   calls.synthesize++;

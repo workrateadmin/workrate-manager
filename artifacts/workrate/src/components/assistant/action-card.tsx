@@ -37,6 +37,9 @@ export function ActionCard({ action, history = [], busy, onDecide, onOpen }: {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-3 p-4 pt-0">
+        {(pending || action.status === "failed") && action.preview && (
+          <p className="break-words text-sm font-semibold" data-testid={`text-action-target-${action.id}`}>{action.preview}</p>
+        )}
         {view.customer && <div><p className="font-semibold">{view.customer}</p>{view.summary && <p className="text-sm text-muted-foreground">{view.summary}</p>}</div>}
         {editing ? (
           <div className="space-y-3">

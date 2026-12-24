@@ -25,6 +25,8 @@ import {
 import { AssistantError, mergeMeasurements, mayAutosave, parseTool, type SessionState, type Action } from "../src/services/assistant/contracts";
 import { executeTool } from "../src/services/assistant/tools";
 import { relativeDateRange } from "../src/services/assistant/record-search";
+import { asksForChange, resolveSelection, type RecordOption } from "../src/services/assistant/memory";
+import { planTurn as realPlanTurn } from "../src/services/assistant/provider";
 import {
   assertActionTarget, reserveRealtimeCall, activateRealtimeCall, processRealtimeTurn, finishRealtimeCall,
   markRealtimeCallEnding, heartbeatRealtimeCall, recoverRealtimeCall, failRealtimeCallStart,
@@ -93,6 +95,41 @@ test("capture permission is narrow and ambiguous context never authorizes a writ
   conflicting.selectedRecord!.selectedAtRequestId = "current-turn";
   assert.doesNotThrow(() => assertActionTarget(conflicting, { ...action, input: { id: 8, note: "Explicit choice" } },
     "Use the second Job", { type: "job", id: 7 }, { id: 7 }));
+});
+test("Phase 1.1: natural selection phrases resolve the intended record or offer named choices", () => {
+  const now = new Date("2026-12-24T10:00:00Z");
+  const list: RecordOption[] = [
+    { type: "enquiry", id: 11, customerName: "Ollie Reed", project: "Fitted Wardrobe", location: "Leeds", createdAt: "2026-12-23T09:00:00Z", quoted: true, label: "Ollie Reed · E-11 · Fitted Wardrobe" },
+    { type: "enquiry", id: 12, customerName: "Ollie Reed", project: "Garden Gates", location: "York", createdAt: "2026-12-10T09:00:00Z", quoted: false, label: "Ollie Reed · E-12 · Garden Gates" },
+    { type: "enquiry", id: 13, customerName: "Ollie Reed", project: "Alcove Shelves", location: "Hull", createdAt: "2026-11-01T09:00:00Z", quoted: false, label: "Ollie Reed · E-13 · Alcove Shelves" },
+  ];
+  const pick = (text: string, options = list) => {
+    const result = resolveSelection(text, options, "", now);
+    return result?.kind === "one" ? result.option.id : result?.kind === "many" ? result.options.map(o => o.id) : undefined;
+  };
+  assert.equal(pick("The latest one"), 11);
+  assert.equal(pick("The oldest one"), 13);
+  assert.equal(pick("The second one"), 12);
+  assert.equal(pick("The first one please"), 11);
+  assert.deepEqual(pick("The last one"), [13, 11], "Ask when bottom of list and most recent differ");
+  assert.equal(pick("The wardrobe job"), 11);
+  assert.equal(pick("The wardrobe one"), 11);
+  assert.equal(pick("Add a note to the gates job saying bring the hinges"), 12);
+  assert.equal(pick("The one in York"), 12);
+  assert.equal(pick("The one from yesterday"), 11);
+  assert.equal(pick("The one we've already quoted for"), 11);
+  assert.deepEqual(pick("The one we haven't quoted"), [12, 13]);
+  assert.equal(pick("The kitchen one"), undefined, "Unlisted project is a new request");
+  assert.equal(pick("Show me the latest enquiry"), undefined, "A new search is not a selection");
+  assert.equal(pick("Has the customer from my latest enquiry paid their deposit?"), undefined);
+  assert.equal(pick("Latest invoices"), undefined);
+  assert.equal(pick("Add £20 for gates"), undefined, "A command is not a choice");
+  assert.equal(pick("Add a note: order the second one"), undefined, "Dictated words are not a choice");
+  assert.equal(pick("Yes", [{ ...list[0], matchQuality: "fuzzy" }]), undefined, "A bare yes needs a confirmation question");
+  assert.equal(asksForChange("Find Ollie's job and add a note"), true);
+  assert.equal(asksForChange("Has Ollie paid?"), false);
+  assert.equal(asksForChange("What's the latest update on Ollie?"), false);
+  assert.equal(asksForChange("Check Claire Henderson's enquiry"), false);
 });
 test("Realtime voice keeps provider credentials server-side and exposes one controlled action bridge", async () => {
   const update = buildRealtimeSessionUpdate() as any;
@@ -1759,6 +1796,174 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const nrTimeline = await db.transaction(tx => executeTool(tx, "no-receptionist", "read_record_timeline", { recordType: "enquiry", id: nrEnquiry.id }));
       assert.ok(!(nrTimeline.data as { events: Array<{ category: string }> }).events.some(ev => ev.category === "calls"));
       assert.ok(companyA.id > 0);
+    });
+    await t.test("Phase 1.1: follow-ups, choices, named approvals and voice approval work from server memory alone", async () => {
+      // Earlier tests use much of the synthetic daily allowance.
+      await pool.query("delete from assistant_actions where action='provider_request'");
+      const newSession = async () => (await request("/sessions", "POST", { requestId: randomUUID() })).body.id as string;
+      const say = async (sid: string, text: string, context: Record<string, unknown> = { type: "page", page: "/dashboard" }) => {
+        const res = await request(`/sessions/${sid}/messages`, "POST", { requestId: randomUUID(), text, context });
+        assert.equal(res.status, 200, JSON.stringify(res.body));
+        return res.body;
+      };
+      const reply = (body: any) => body.messages.at(-1).content as string;
+      const decide = async (sid: string, actionId: string) =>
+        (await request(`/sessions/${sid}/actions/${actionId}`, "POST", { decision: "approve" })).body;
+      const [wardrobe] = await db.insert(jobsTable).values({ ownerUserId: "owner-a", customerName: "Priya Nair", projectType: "Wardrobe", location: "Derby" }).returning();
+      const [stairs] = await db.insert(jobsTable).values({ ownerUserId: "owner-a", customerName: "Priya Nair", projectType: "Staircase", location: "Derby" }).returning();
+      const notes = async (id: number) => (await pool!.query("select notes from jobs where id=$1", [id])).rows[0].notes;
+
+      // Several matches, then "the wardrobe one" resumes the original instruction.
+      const sid = await newSession();
+      plannedTurns.push(
+        { reply: "Looking.", tool: "search_records", input: { query: "Priya Nair", recordTypes: ["job"] } },
+        { reply: "Is it the wardrobe or the staircase?", tool: null },
+      );
+      const asked = await say(sid, "Add a note to Priya Nair's job: bring the oak samples");
+      assert.equal(asked.actions.filter((a: any) => a.status === "pending").length, 0);
+      plannedTurns.push({ reply: "Done!", tool: "add_job_note", input: state => ({ id: state.memory.focus.job.id, note: "bring the oak samples" }) });
+      const chosen = await say(sid, "The wardrobe one");
+      const proposal = chosen.actions.at(-1);
+      assert.equal(proposal.status, "pending");
+      assert.equal(proposal.input.id, wardrobe.id);
+      assert.match(proposal.preview, /Priya Nair's Wardrobe job/);
+      assert.match(reply(chosen), /Nothing has changed yet/);
+      assert.ok(!/Done!/.test(reply(chosen)), "The model cannot word a pending change as complete");
+      assert.equal(await notes(wardrobe.id), null);
+
+      // Find-and-change in one turn: a single search hit leads straight to a proposal.
+      const oneTurn = await newSession();
+      plannedTurns.push(
+        { reply: "Looking.", tool: "search_records", input: { query: "Priya Staircase", recordTypes: ["job"] } },
+        { reply: "Preparing.", tool: "add_job_note", input: state => ({ id: state.memory.focus.job.id, note: "Check the newel post" }) },
+      );
+      const direct = await say(oneTurn, "Find Priya's staircase job and add a note: check the newel post");
+      assert.equal(direct.actions.at(-1).status, "pending");
+      assert.equal(direct.actions.at(-1).input.id, stairs.id);
+      assert.equal(await notes(stairs.id), null, "A chained write is only ever a proposal");
+
+      // A change with an unclear target offers named choices, never an internal number.
+      const unclear = await newSession();
+      plannedTurns.push(
+        { reply: "Looking.", tool: "search_records", input: { query: "Priya Nair", recordTypes: ["job"] } },
+        { reply: "Preparing.", tool: "add_job_note", input: { id: wardrobe.id, note: "Guessed" } },
+      );
+      const offered = await say(unclear, "Add a note to Priya's job");
+      assert.equal(offered.actions.filter((a: any) => a.status === "pending").length, 0);
+      assert.match(reply(offered), /Priya Nair, (Wardrobe|Staircase)/);
+      assert.ok(!/job number/i.test(reply(offered)) && !reply(offered).includes('{"'));
+
+      // Cost correction: the cost ID comes from server memory, not from the test.
+      const jobPage = { type: "job", id: wardrobe.id, page: `/jobs/${wardrobe.id}` };
+      const costSession = await newSession();
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_cost", input: { id: wardrobe.id, items: [{ kind: "materials", description: "Oak", amount: 340 }] } });
+      const cost = await say(costSession, "Add £340 for oak", jobPage);
+      await decide(costSession, cost.actions.at(-1).id);
+      plannedTurns.push({ reply: "Prepared.", tool: "update_job_cost", input: state => {
+        const item = state.memory.recent.find((entry: any) => entry.kind === "job_cost");
+        return { id: item.jobId, costId: item.id, kind: item.costKind, amount: 360 };
+      } });
+      const correction = await say(costSession, "Actually make that £360", jobPage);
+      assert.match(correction.actions.at(-1).preview, /Change Oak on Priya Nair's job \(J-\d+\) to £360\.00/);
+      await decide(costSession, correction.actions.at(-1).id);
+      assert.equal((await pool!.query("select actual_cost from job_material_usages where job_id=$1 and name='Oak'", [wardrobe.id])).rows[0].actual_cost, "360.00");
+
+      // A second correction away from any job page still targets the cost just added.
+      const away = await newSession();
+      plannedTurns.push(
+        { reply: "Looking.", tool: "search_records", input: { query: "Priya Staircase", recordTypes: ["job"] } },
+        { reply: "Preparing.", tool: "add_job_cost", input: state => ({ id: state.memory.focus.job.id, items: [{ kind: "materials", description: "Newel", amount: 80 }] }) },
+      );
+      const newel = await say(away, "Find Priya's staircase job and add £80 for a newel");
+      await decide(away, newel.actions.at(-1).id);
+      plannedTurns.push({ reply: "Prepared.", tool: "update_job_cost", input: state => {
+        const item = state.memory.recent.find((entry: any) => entry.kind === "job_cost");
+        return { id: item.jobId, costId: item.id, kind: item.costKind, amount: 85 };
+      } });
+      const fixed = await say(away, "Actually make that £85");
+      assert.match(fixed.actions.at(-1).preview, /Priya Nair's job/);
+      assert.equal(fixed.memory.focus.job.customerName, "Priya Nair", "Approval keeps the record's name");
+
+      // Appointment change after a calendar read, away from any record page.
+      const [companyA] = await db.select({ id: companiesTable.id }).from(companiesTable).where(eq(companiesTable.ownerUserId, "owner-a")).limit(1);
+      const [event] = await db.insert(calendarEventsTable).values({
+        companyId: companyA.id, ownerUserId: "owner-a", customerName: "Priya Nair", title: "Fitting visit", eventType: "fitting",
+        status: "scheduled", startsAt: new Date("2027-02-03T10:00:00Z"), endsAt: new Date("2027-02-03T11:00:00Z"),
+        idempotencyKey: `test-11:${randomUUID()}`, createdByUserId: "owner-a", updatedByUserId: "owner-a",
+      }).returning();
+      const calendarSession = await newSession();
+      plannedTurns.push(
+        { reply: "Checking.", tool: "read_calendar_events", input: { from: "2027-02-03T00:00:00Z", to: "2027-02-04T00:00:00Z" } },
+        { reply: "One fitting visit at 10.", tool: null },
+      );
+      await say(calendarSession, "What's on the 3rd of February?");
+      plannedTurns.push({ reply: "Prepared.", tool: "update_calendar_event", input: state => ({
+        id: state.memory.recent.find((entry: any) => entry.kind === "calendar_event").id,
+        startsAt: "2027-02-03T15:00:00Z", endsAt: "2027-02-03T16:00:00Z",
+      }) });
+      const moved = await say(calendarSession, "Move that appointment to 3pm");
+      assert.equal(moved.actions.at(-1).input.id, event.id);
+      assert.match(moved.actions.at(-1).preview, /Fitting visit for Priya Nair/);
+
+      // The real provider puts those IDs in front of the model.
+      const hadKey = process.env.OPENAI_API_KEY;
+      process.env.OPENAI_API_KEY ??= "synthetic-test-key";
+      try {
+        setGeneratedQuoteData({ reply: "ok", tool: null } as never);
+        await realPlanTurn(moved, "Make it 4pm", { type: "page" }, null);
+        const system = (globalThis as any).__lastOpenAIRequest.messages[0].content as string;
+        // Stored JSON reorders keys, so read the memory block rather than matching a string.
+        const memory = JSON.parse(system.match(/Conversation memory \([^)]*\): (\{.*\})\./)![1]);
+        assert.ok(memory.recentItems.some((item: any) => item.kind === "calendar_event" && item.id === event.id), "Event ID must reach the model");
+      } finally { if (hadKey === undefined) delete process.env.OPENAI_API_KEY; }
+
+      // A record chosen on another record's page stays chosen until the user navigates.
+      const pageSession = await newSession();
+      plannedTurns.push(
+        { reply: "Looking.", tool: "search_records", input: { query: "Priya Staircase", recordTypes: ["job"] } },
+        { reply: "Found the staircase job.", tool: null },
+      );
+      await say(pageSession, "Find Priya's staircase job", jobPage);
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_note", input: { id: stairs.id, note: "Second turn" } });
+      assert.equal((await say(pageSession, "Add a note saying second turn", jobPage)).actions.at(-1).input.id, stairs.id);
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_note", input: { id: stairs.id, note: "Wrong page" } });
+      const elsewhere = await say(pageSession, "Add a note to this job", jobPage);
+      assert.ok(!elsewhere.actions.some((a: any) => a.input.note === "Wrong page" && a.status === "pending"), "'This job' means the page");
+      assert.match(reply(elsewhere), /1\) Priya Nair, Wardrobe.*2\) Priya Nair, Staircase/);
+
+      // Voice: natural approval phrases, ordinal approval, and no stale page after navigating.
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const voice = await newSession();
+      const voiceRequest = randomUUID();
+      await reserveRealtimeCall("owner-a", voice, voiceRequest, jobPage as never);
+      await activateRealtimeCall("owner-a", voice, voiceRequest, "phase11-call");
+      let step = 0;
+      const speak = (text: string, context: Record<string, unknown> = jobPage) => processRealtimeTurn("owner-a", voice, {
+        callId: "phase11-call", toolCallId: `p11-${step++}`, text, context: context as never,
+      });
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_note", input: { id: wardrobe.id, note: "Voice one" } });
+      const first = await speak("Add a note saying voice one");
+      assert.match(first.reply, /Priya Nair's Wardrobe job/);
+      await speak("Yes, go ahead");
+      assert.match(await notes(wardrobe.id), /Voice one/);
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_note", input: { id: wardrobe.id, note: "Voice two" } });
+      await speak("Add a note saying voice two");
+      plannedTurns.push({ reply: "Prepared.", tool: "add_job_note", input: { id: wardrobe.id, note: "Voice three" } });
+      const two = await speak("Add a note saying voice three");
+      assert.match(two.reply, /1\) Add the note "Voice two".*2\) Add the note "Voice three"/);
+      await speak("Approve the second one");
+      assert.match(await notes(wardrobe.id), /Voice three/);
+      assert.ok(!(await notes(wardrobe.id)).includes("Voice two"));
+      // The job changed after "Voice two" was drafted, so approving it now is refused.
+      const stale = await speak("Yes please");
+      assert.equal(stale.session.actions.find(action => action.input.note === "Voice two")?.status, "failed");
+      assert.ok(!(await notes(wardrobe.id)).includes("Voice two"));
+      const before = observedContexts.length;
+      plannedTurns.push({ reply: "Which record?", tool: null });
+      await speak("How are things looking", { type: "page", page: "/dashboard" });
+      assert.equal((observedContexts[before] as any).context.type, "page", "Navigating away releases the starting job");
+      await finishRealtimeCall("owner-a", voice, voiceRequest, "phase11-call");
+      await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
     });
     await t.test("provider attempts fail closed for unpaid users and the atomic daily safety limit", async () => {
       const unpaid = await request("/sessions", "POST", { requestId: randomUUID() }, "unpaid");

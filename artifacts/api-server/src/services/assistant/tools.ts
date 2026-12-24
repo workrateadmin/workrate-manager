@@ -104,6 +104,36 @@ export async function previewAssistantAction(
   tool: ToolName,
   input: Record<string, unknown>,
 ) {
+  const brief = (value: unknown) => {
+    const text = String(value ?? "").replace(/\s+/g, " ").trim();
+    return text.length > 160 ? `${text.slice(0, 157)}...` : text;
+  };
+  const jobName = async (id: unknown) => {
+    const job = await ownedJob(tx, userId, Number(id));
+    return `${job.customerName}'s${job.projectType ? ` ${job.projectType}` : ""} job (J-${job.id})`;
+  };
+  const labels: Record<string, string> = {
+    customerName: "customer name", customerEmail: "email", customerPhone: "phone", location: "location", description: "description",
+    projectType: "project", projectDescription: "description of work", lineItems: "line items", vatRate: "VAT", notes: "notes",
+    assumptions: "assumptions", termsAndConditions: "terms", depositType: "deposit", depositPercent: "deposit percentage",
+    depositFixed: "deposit amount", measurements: "measurements",
+  };
+  const changed = () => Object.keys(input).filter(key => labels[key]).map(key => labels[key]).join(", ") || "details";
+  if (tool === "create_enquiry") {
+    return `Create a new enquiry for ${brief(input.customerName)}${input.projectType ? ` (${brief(input.projectType)})` : ""}?`;
+  }
+  if (tool === "update_enquiry") {
+    const enquiry = await ownedEnquiry(tx, userId, Number(input.id));
+    const changes = Object.entries(input).filter(([key]) => labels[key]).map(([key, value]) => `${labels[key]} to "${brief(value)}"`).join(", ");
+    return `Change ${changes} on ${enquiry.customerName}'s${enquiry.projectType ? ` ${enquiry.projectType}` : ""} enquiry (E-${enquiry.id})?`;
+  }
+  if (tool === "add_job_note") return `Add the note "${brief(input.note)}" to ${await jobName(input.id)}?`;
+  if (tool === "create_draft_quote") return `Create a draft quote for ${brief(input.customerName)}${input.projectType ? ` (${brief(input.projectType)})` : ""}?`;
+  if (tool === "update_draft_quote") {
+    const quote = await ownedQuote(tx, userId, Number(input.id));
+    const customer = quote.customerDetails?.split("\n")[0]?.trim() || "this customer";
+    return `Update the ${changed()} on ${customer}'s draft quote (Q-${quote.id})?`;
+  }
   if (tool === "create_calendar_event") {
     const start = new Date(String(input.startsAt)).toLocaleString("en-GB", { timeZone: "Europe/London" });
     return `Book ${String(input.customerName)} for ${String(input.title)} on ${start}?`;
@@ -124,7 +154,7 @@ export async function previewAssistantAction(
       ? input.items as Array<Record<string, unknown>>
       : [{ description: input.description, amount: input.amount }];
     const detail = items.map(item => `${String(item.description)} £${Number(item.amount).toFixed(2)}`).join(", ");
-    return `Add ${detail} to this Job?`;
+    return `Add ${detail} to ${await jobName(input.id)}?`;
   }
   if (tool === "update_job_cost") {
     const job = await ownedJob(tx, userId, Number(input.id));
@@ -143,7 +173,7 @@ export async function previewAssistantAction(
       : (cost as typeof jobOtherDirectCostsTable.$inferSelect).description;
     const nextDescription = input.description == null ? description : String(input.description);
     const nextAmount = input.amount == null ? Number(cost.actualCost ?? 0) : Number(input.amount);
-    return `Change ${description} on ${job.customerName}'s Job to ${nextDescription} for £${nextAmount.toFixed(2)}?`;
+    return `Change ${description} on ${job.customerName}'s job (J-${job.id}) to ${nextDescription === description ? "" : `${nextDescription} for `}£${nextAmount.toFixed(2)}?`;
   }
   return undefined;
 }

@@ -44,8 +44,9 @@ try {
             ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'
             : args.path === "openai"
               ? `import { generatedQuoteData } from ${JSON.stringify(context)};
-                 export default class OpenAI {
-                   chat = { completions: { create: async () => ({ choices: [{ message: { content: JSON.stringify(generatedQuoteData) } }] }) } };
+                 export const toFile = async value => value;
+                  export default class OpenAI {
+                   chat = { completions: { create: async request => (globalThis.__lastOpenAIRequest = request, { choices: [{ message: { content: JSON.stringify(generatedQuoteData) } }] }) } };
                    constructor() {}
                  }`
               : args.path === "email"

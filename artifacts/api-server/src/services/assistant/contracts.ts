@@ -1,3 +1,4 @@
+import type { ConversationMemory, RecordOption } from "./memory";
 import { z } from "zod/v4";
 
 const text = z.string().trim().min(1).max(12000);
@@ -197,7 +198,7 @@ export type Action = {
   preview?: string;
   recordVersion?: string;
   sourceText?: string;
-  candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: SearchMatchQuality }>;
+  candidates?: RecordOption[];
 };
 export type SessionState = {
   id: string; messages: Array<{ id: string; role: "user" | "assistant"; content: string }>;
@@ -211,6 +212,7 @@ export type SessionState = {
     selectedAtRequestId?: string;
   };
   requests: string[]; transcriptions: Record<string, string>;
+  memory?: ConversationMemory;
   voiceCall?: {
     status: "starting" | "active" | "ending";
     requestId: string;

@@ -570,6 +570,28 @@ function calendarOrder(input: SearchRecordsInput, terms: string[]) {
   return [orderColumn(calendarEventsTable.updatedAt, sortBy === "relevance" ? "desc" : order), desc(calendarEventsTable.id)];
 }
 
+/** Which of the listed enquiries and jobs already have a quote, for "the one we've quoted". */
+async function quotedRecords(tx: SearchTx, userId: string, records: Array<{ type: SearchRecordType; id: number }>) {
+  const found = new Set<string>();
+  const enquiryIds = records.filter(record => record.type === "enquiry").map(record => record.id);
+  const jobIds = records.filter(record => record.type === "job").map(record => record.id);
+  const jobs = jobIds.length
+    ? await tx.select({ id: jobsTable.id, enquiryId: jobsTable.enquiryId, quoteId: jobsTable.quoteId }).from(jobsTable)
+      .leftJoin(enquiriesTable, eq(enquiriesTable.id, jobsTable.enquiryId))
+      .where(and(jobScope(userId), inArray(jobsTable.id, jobIds)))
+    : [];
+  const lookup = [...new Set([...enquiryIds, ...jobs.flatMap(job => job.enquiryId == null ? [] : [job.enquiryId])])];
+  const quotes = lookup.length
+    ? await tx.select({ enquiryId: quotesTable.enquiryId }).from(quotesTable)
+      .leftJoin(enquiriesTable, eq(enquiriesTable.id, quotesTable.enquiryId))
+      .where(and(quoteScope(userId), eq(quotesTable.documentType, "quote"), inArray(quotesTable.enquiryId, lookup)))
+    : [];
+  const withQuote = new Set(quotes.map(quote => quote.enquiryId));
+  for (const id of enquiryIds) if (withQuote.has(id)) found.add(`enquiry:${id}`);
+  for (const job of jobs) if (job.quoteId != null || (job.enquiryId != null && withQuote.has(job.enquiryId))) found.add(`job:${job.id}`);
+  return found;
+}
+
 export async function searchRecords(tx: SearchTx, userId: string, rawInput: SearchRecordsInput) {
   const input = resolveRelativeDateWindow(rawInput);
   const reference = explicitJobReference(input.query);
@@ -738,8 +760,12 @@ export async function searchRecords(tx: SearchTx, userId: string, rawInput: Sear
   results.sort((a, b) => compareRecords(a, b, input, terms));
   const limit = input.limit ?? 10;
   const visible = results.slice(0, limit).map(({ searchable: _searchable, score: _score, ...record }) => record);
+  const quoted = await quotedRecords(tx, userId, visible);
   const candidates = visible.map(record => ({
     type: record.type, id: record.id, label: record.label, matchQuality: record.matchQuality,
+    customerName: record.customerName, project: record.project, description: record.description,
+    location: record.location, status: record.status, createdAt: record.createdAt,
+    ...(record.type === "enquiry" || record.type === "job" ? { quoted: quoted.has(`${record.type}:${record.id}`) } : {}),
   }));
   const sortBy = effectiveSortBy(input, terms);
   const fuzzyCount = visible.filter(record => record.matchQuality === "fuzzy").length;
