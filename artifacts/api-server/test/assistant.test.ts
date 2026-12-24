@@ -354,6 +354,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await t.test("a draft enquiry is a proposal until approved and retry creates only one", async () => {
       const res = await turn("Create an enquiry for Synthetic Customer", "create_enquiry", { customerName: "Synthetic Customer", location: "Test Town", description: "Wardrobes" });
       assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.match(res.body.actions.at(-1).preview, /Synthetic Customer: Wardrobes, in Test Town/);
       assert.equal(Number((await pool.query("select count(*) from enquiries")).rows[0].count), 0);
       const action = res.body.actions.at(-1);
       const results = await Promise.all([approve(action.id), approve(action.id)]);
@@ -365,6 +366,10 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await t.test("manual quote uses existing columns, requires approval and reopens in editor format", async () => {
       const res = await turn("Create a quote for Synthetic Customer", "create_draft_quote", quoteInput);
       const action = res.body.actions.at(-1);
+      assert.match(action.preview, /Synthetic Customer/);
+      assert.match(action.preview, /Wardrobes/);
+      assert.match(action.preview, /£900\.00/);
+      assert.match(action.preview, /VAT 20%/);
       assert.equal(Number((await pool.query("select count(*) from quotes")).rows[0].count), 0);
       const approved = await approve(action.id);
       assert.equal(approved.status, 200, JSON.stringify(approved.body));
@@ -402,6 +407,8 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await t.test("current quote context supplies persisted data and edited items require approval", async () => {
       const res = await turn("Change the wardrobes price to 1000", "update_draft_quote", { id: quoteId, lineItems: [{ description: "Wardrobes", quantity: 1, unit: "item", unitPrice: 1000 }] }, { type: "quote", id: quoteId, page: `/quotes/manual/${quoteId}` });
       assert.equal(res.status, 200, JSON.stringify(res.body));
+      assert.match(res.body.actions.at(-1).preview, /Synthetic Customer's draft quote/);
+      assert.match(res.body.actions.at(-1).preview, /Wardrobes: 1 item × £1000\.00/);
       assert.equal((observedContexts.at(-1) as any).record.id, quoteId);
       assert.equal((await pool.query("select total_with_vat from quotes where id=$1", [quoteId])).rows[0].total_with_vat, "1080.00");
       await approve(res.body.actions.at(-1).id);

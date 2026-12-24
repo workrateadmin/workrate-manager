@@ -118,9 +118,37 @@ export async function previewAssistantAction(
     assumptions: "assumptions", termsAndConditions: "terms", depositType: "deposit", depositPercent: "deposit percentage",
     depositFixed: "deposit amount", measurements: "measurements",
   };
-  const changed = () => Object.keys(input).filter(key => labels[key]).map(key => labels[key]).join(", ") || "details";
+  const valueSummary = (key: string, value: unknown) => {
+    if (key === "lineItems" && Array.isArray(value)) {
+      return value.slice(0, 3).map(raw => {
+        const item = raw as Record<string, unknown>;
+        return `${brief(item.description)}: ${Number(item.quantity)} ${brief(item.unit)} × £${Number(item.unitPrice).toFixed(2)}`;
+      }).join("; ") + (value.length > 3 ? `; and ${value.length - 3} more items` : "");
+    }
+    if (key === "measurements" && Array.isArray(value)) {
+      return value.slice(0, 4).map(raw => {
+        const item = raw as Record<string, unknown>;
+        return `${brief(item.label)} ${brief(item.value)} ${brief(item.unit)}`;
+      }).join("; ") + (value.length > 4 ? `; and ${value.length - 4} more measurements` : "");
+    }
+    if (key === "depositType" && value === "none") return "no deposit";
+    if (key === "depositType" && value === "percentage") return "percentage deposit";
+    if (key === "depositType" && value === "fixed") return "fixed deposit";
+    return `"${brief(value)}"`;
+  };
+  const changed = () => Object.entries(input).filter(([key]) => labels[key])
+    .map(([key, value]) => `${labels[key]} to ${valueSummary(key, value)}`).join("; ") || "details";
+  const newQuoteSummary = () => {
+    const items = Array.isArray(input.lineItems) ? valueSummary("lineItems", input.lineItems) : "";
+    const scope = brief(input.projectDescription);
+    const detail = [scope, items, input.vatRate != null ? `VAT ${brief(input.vatRate)}%` : "",
+      input.depositType != null ? valueSummary("depositType", input.depositType) : ""].filter(Boolean).join("; ");
+    return detail ? `: ${detail}` : "";
+  };
   if (tool === "create_enquiry") {
-    return `Create a new enquiry for ${brief(input.customerName)}${input.projectType ? ` (${brief(input.projectType)})` : ""}?`;
+    const detail = [input.projectType ? brief(input.projectType) : "", input.description ? brief(input.description) : "",
+      input.location ? `in ${brief(input.location)}` : ""].filter(Boolean).join(", ");
+    return `Create a new enquiry for ${brief(input.customerName)}${detail ? `: ${detail}` : ""}?`;
   }
   if (tool === "update_enquiry") {
     const enquiry = await ownedEnquiry(tx, userId, Number(input.id));
@@ -128,11 +156,11 @@ export async function previewAssistantAction(
     return `Change ${changes} on ${enquiry.customerName}'s${enquiry.projectType ? ` ${enquiry.projectType}` : ""} enquiry (E-${enquiry.id})?`;
   }
   if (tool === "add_job_note") return `Add the note "${brief(input.note)}" to ${await jobName(input.id)}?`;
-  if (tool === "create_draft_quote") return `Create a draft quote for ${brief(input.customerName)}${input.projectType ? ` (${brief(input.projectType)})` : ""}?`;
+  if (tool === "create_draft_quote") return `Create a draft quote for ${brief(input.customerName)}${input.projectType ? ` (${brief(input.projectType)})` : ""}${newQuoteSummary()}?`;
   if (tool === "update_draft_quote") {
     const quote = await ownedQuote(tx, userId, Number(input.id));
     const customer = quote.customerDetails?.split("\n")[0]?.trim() || "this customer";
-    return `Update the ${changed()} on ${customer}'s draft quote (Q-${quote.id})?`;
+    return `Update ${changed()} on ${customer}'s draft quote (Q-${quote.id})?`;
   }
   if (tool === "create_calendar_event") {
     const start = new Date(String(input.startsAt)).toLocaleString("en-GB", { timeZone: "Europe/London" });
