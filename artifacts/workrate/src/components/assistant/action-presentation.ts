@@ -4,7 +4,7 @@ import { safeInternalHref } from "./assistant-state";
 export const FIELD_LABELS: Record<string, string> = {
   customerName: "Customer", customerEmail: "Email", customerPhone: "Phone", location: "Location",
   projectType: "Project", projectDescription: "Description of work", description: "Description",
-  notes: "Notes", note: "Note", assumptions: "Pricing and assumptions", termsAndConditions: "Terms",
+  notes: "Notes", note: "Note", category: "Category", assumptions: "Pricing and assumptions", termsAndConditions: "Terms",
   vatRate: "VAT (%)", depositType: "Deposit", depositPercent: "Deposit (%)", depositFixed: "Deposit (£)",
   budget: "Budget", timescale: "Timescale", amount: "Amount (£)", kind: "Cost type", workDate: "Work date",
   invoiceNumber: "Invoice reference", dueDate: "Due date", totalWithVat: "Total (£)",
@@ -47,12 +47,15 @@ export function actionPresentation(action: AssistantAction, history: AssistantAc
   const description = [fields.projectDescription, fields.notes, confirmed ? "" : source].filter(v => typeof v === "string").join("\n");
   const kind = action.tool.includes("invoice") ? "Invoice" : action.tool.includes("enquiry") ? "Enquiry"
     : action.tool.includes("quote") ? "Quote" : action.tool.includes("job") ? "Job" : "Information";
+  const jobCostAction = action.tool === "add_job_cost" || action.tool === "update_job_cost";
   const draft = kind === "Quote" && quoteAction(action);
-  const title = action.status === "pending" ? `Review ${kind.toLowerCase()}`
-    : action.status === "failed" ? "Not saved"
-    : action.status === "cancelled" ? "Dismissed"
-    : action.status === "approved" ? "Saving"
+  const title = action.status === "pending" ? jobCostAction ? "Review job cost" : `Review ${kind.toLowerCase()}`
+    : action.status === "failed" ? jobCostAction ? "Job cost not updated" : "Not saved"
+    : action.status === "cancelled" ? jobCostAction ? "Job cost change cancelled" : "Dismissed"
+    : action.status === "approved" ? jobCostAction ? "I’m updating the job cost" : "Saving"
     : draft ? confirmed ? "Draft quote saved" : action.status === "succeeded" ? "Quote not confirmed" : "Quote details"
+    : jobCostAction && action.status === "succeeded"
+      ? action.tool === "add_job_cost" ? "I’ve added the job cost" : "I’ve updated the job cost"
     : action.tool.startsWith("create_") || action.tool.startsWith("update_") || action.tool.startsWith("add_") ? `${kind} saved`
     : action.tool === "draft_payment_reminder" ? "Reminder ready to review" : `${kind} details`;
   const items = Array.isArray(fields.lineItems) ? fields.lineItems as Array<Record<string, unknown>> : [];

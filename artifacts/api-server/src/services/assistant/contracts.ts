@@ -93,6 +93,7 @@ export const toolSchemas = {
   }).strict(),
   read_quote: z.object({ id }).strict(),
   read_job: z.object({ id }).strict(),
+  read_job_costs: z.object({ id }).strict(),
   read_job_profitability: z.object({ id }).strict(),
   read_business_insights: z.object({
     projectType: z.string().trim().max(200).optional(),
@@ -120,12 +121,16 @@ export const toolSchemas = {
   update_job_cost: z.object({
     id,
     costId: id,
-    kind: z.enum(["materials", "direct"]),
+    kind: z.enum(["labour", "materials", "direct"]),
     amount: money.optional(),
     description: text.optional(),
+    category: z.string().trim().max(100).nullable().optional(),
   }).strict().refine(
-    value => value.amount !== undefined || value.description !== undefined,
-    { message: "Provide a corrected amount or description." },
+    value => value.amount !== undefined || value.description !== undefined || value.category !== undefined,
+    { message: "Provide a corrected amount, description, or category." },
+  ).refine(
+    value => value.kind === "direct" || value.category === undefined,
+    { path: ["category"], message: "Categories can only be changed for direct costs." },
   ),
   read_calendar_events: z.object({
     from: z.string().datetime({ offset: true }),

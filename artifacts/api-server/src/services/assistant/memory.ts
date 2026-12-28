@@ -225,7 +225,7 @@ const STOP = new Set(("a an and the that this these those one ones option result
   + "latest newest most recent last oldest earliest first second third fourth fifth from for in at on of to with we weve i ive already quoted yesterday today week "
   + "please yes yeah no not sorry mean meant use choose pick open show me it is was and").split(" "));
 const stem = (word: string) => word.length > 3 && word.endsWith("s") ? word.slice(0, -1) : word;
-const words = (value: string) => value.toLowerCase().replace(/[’']s\b/g, "").replace(/[’']/g, "").match(/[a-z0-9]+/g) ?? [];
+const words = (value: string): string[] => value.toLowerCase().replace(/[’']s\b/g, "").replace(/[’']/g, "").match(/[a-z0-9]+/g) ?? [];
 const londonDay = (date: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/London", year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
 
 export type Selection = { kind: "one"; option: RecordOption } | { kind: "many"; options: RecordOption[]; pure: boolean };

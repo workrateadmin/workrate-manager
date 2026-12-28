@@ -41,6 +41,27 @@ describe("customer-facing confirmations", () => {
   it("uses friendly error wording without changing the action status", () => {
     expect(actionPresentation({ ...quote, status: "failed" }).title).toBe("Not saved");
   });
+  it("distinguishes proposed, saving, completed, and failed Job cost changes", () => {
+    const update = {
+      ...quote,
+      tool: "update_job_cost",
+      input: { id: 1047, costId: 42, kind: "direct", description: "Parking", amount: 42.5, category: "Travel" },
+      preview: "Change cost #42 on James Clark's Job J-1047: Delivery to Parking; amount £35.00 to £42.50; category Transport to Travel?",
+    } as AssistantAction;
+    expect(actionPresentation({ ...update, status: "pending" }).title).toBe("Review job cost");
+    expect(html({ ...update, status: "pending" })).toContain("Change cost #42");
+    expect(html({ ...update, status: "pending" })).toContain("Job J-1047");
+    expect(actionPresentation({ ...update, status: "approved" }).title).toBe("I’m updating the job cost");
+    const completed = {
+      ...update,
+      status: "succeeded",
+      result: { text: "I've updated cost #42 on James Clark's Job J-1047: Delivery is now Parking at £42.50, category Travel." },
+    } as AssistantAction;
+    expect(actionPresentation(completed).title).toBe("I’ve updated the job cost");
+    expect(html(completed)).toContain("I&#x27;ve updated cost #42");
+    expect(html(completed)).toContain("Job J-1047");
+    expect(actionPresentation({ ...update, status: "failed" }).title).toBe("Job cost not updated");
+  });
   it("does not claim saved measurements when they exist only in the proposal", () => {
     const withoutDimensions = { ...quote, result: { text: `Saved.\n\n${JSON.stringify({ id: 123, customerName: "James Clark", projectType: "Gates", location: "Watford", projectDescription: "Pair of garage gates.", notes: "", lineItems: [] })}`, href: "/quotes/manual/123" } };
     const output = html(withoutDimensions);

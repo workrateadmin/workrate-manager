@@ -27,6 +27,12 @@ import { capturedContacts, correctCapturedDimensions, quoteCaptureDescription, q
 export type AssistantTx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type ToolExecutionOptions = { aiReceptionistEntitled?: boolean };
 export type ToolResult = { text: string; href?: string; data?: unknown; recordType?: string; recordId?: number; candidates?: Array<{ type: string; id: number; label?: string; matchQuality?: "exact" | "fuzzy" }> };
+type EditableJobCostKind = "labour" | "materials" | "direct";
+
+function jobCostTable(kind: EditableJobCostKind) {
+  return kind === "labour" ? jobLabourEntriesTable
+    : kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+}
 
 async function isAiReceptionistEntitled(userId: string, options?: ToolExecutionOptions): Promise<boolean> {
   if (typeof options?.aiReceptionistEntitled === "boolean") return options.aiReceptionistEntitled;
@@ -84,7 +90,7 @@ export async function targetVersion(tx: AssistantTx, userId: string, tool: ToolN
     return event.updatedAt.toISOString();
   }
   if (tool === "update_job_cost") {
-    const table = input.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    const table = jobCostTable(input.kind as EditableJobCostKind);
     const [cost] = await tx.select({ updatedAt: table.updatedAt }).from(table).where(and(
       eq(table.id, Number(input.costId)),
       eq(table.jobId, id),
@@ -186,22 +192,35 @@ export async function previewAssistantAction(
   }
   if (tool === "update_job_cost") {
     const job = await ownedJob(tx, userId, Number(input.id));
-    const table = input.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    const kind = input.kind as EditableJobCostKind;
+    const table = jobCostTable(kind);
     const [cost] = await tx.select().from(table).where(and(
       eq(table.id, Number(input.costId)),
       eq(table.jobId, job.id),
       eq(table.ownerUserId, userId),
     )).limit(1);
     if (!cost) throw new AssistantError("The cost entry was not found on this Job.", 404);
-    if (cost.sourceReceiptId != null || cost.sourceExpenseId != null) {
-      throw new AssistantError("Receipt-linked costs cannot be corrected by voice. Review the evidence in Job Costs.");
+    if (cost.sourceReceiptId != null || cost.sourceExpenseId != null || cost.confirmationState !== "confirmed") {
+      throw new AssistantError("This cost is unconfirmed or linked to financial evidence and cannot be changed through the Assistant.");
     }
-    const description = input.kind === "materials"
-      ? (cost as typeof jobMaterialUsagesTable.$inferSelect).name
-      : (cost as typeof jobOtherDirectCostsTable.$inferSelect).description;
+    const description = kind === "labour"
+      ? (cost as typeof jobLabourEntriesTable.$inferSelect).entryType
+        || (cost as typeof jobLabourEntriesTable.$inferSelect).notes
+        || (cost as typeof jobLabourEntriesTable.$inferSelect).personName
+        || "Labour"
+      : kind === "materials"
+        ? (cost as typeof jobMaterialUsagesTable.$inferSelect).name
+        : (cost as typeof jobOtherDirectCostsTable.$inferSelect).description;
     const nextDescription = input.description == null ? description : String(input.description);
-    const nextAmount = input.amount == null ? Number(cost.actualCost ?? 0) : Number(input.amount);
-    return `Change ${description} on ${job.customerName}'s job (J-${job.id}) to ${nextDescription === description ? "" : `${nextDescription} for `}£${nextAmount.toFixed(2)}?`;
+    const amount = cost.actualCost == null ? null : Number(cost.actualCost);
+    const nextAmount = input.amount === undefined ? amount : Number(input.amount);
+    const category = kind === "direct" ? (cost as typeof jobOtherDirectCostsTable.$inferSelect).category : null;
+    const nextCategory = input.category === undefined ? category : input.category as string | null;
+    const amountChange = nextAmount == null ? "amount not recorded"
+      : `${gbp(amount) ?? "no recorded amount"} to ${gbp(nextAmount)}`;
+    const categoryChange = kind === "direct" && nextCategory !== category
+      ? `; category ${category || "uncategorised"} to ${nextCategory || "uncategorised"}` : "";
+    return `Change cost #${Number(input.costId)} on ${job.customerName}'s Job J-${job.id}: ${description} to ${nextDescription}; amount ${amountChange}${categoryChange}?`;
   }
   return undefined;
 }
@@ -437,7 +456,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     await tx.select({ id: calendarEventsTable.id }).from(calendarEventsTable)
       .where(and(eq(calendarEventsTable.id, Number(args.id)), eq(calendarEventsTable.ownerUserId, userId))).for("update");
   } else if (tool === "update_job_cost") {
-    const table = args.kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+    const table = jobCostTable(args.kind as EditableJobCostKind);
     await targetVersion(tx, userId, tool, args);
     await tx.select({ id: table.id }).from(table).where(and(
       eq(table.id, Number(args.costId)), eq(table.jobId, Number(args.id)), eq(table.ownerUserId, userId),
@@ -700,6 +719,52 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         },
       };
     }
+    case "read_job_costs": {
+      const job = await ownedJob(tx, userId, Number(args.id));
+      const [labour, materials, direct] = await Promise.all([
+        tx.select().from(jobLabourEntriesTable)
+          .where(and(eq(jobLabourEntriesTable.jobId, job.id), eq(jobLabourEntriesTable.ownerUserId, userId)))
+          .orderBy(desc(jobLabourEntriesTable.createdAt)).limit(100),
+        tx.select().from(jobMaterialUsagesTable)
+          .where(and(eq(jobMaterialUsagesTable.jobId, job.id), eq(jobMaterialUsagesTable.ownerUserId, userId)))
+          .orderBy(desc(jobMaterialUsagesTable.createdAt)).limit(100),
+        tx.select().from(jobOtherDirectCostsTable)
+          .where(and(eq(jobOtherDirectCostsTable.jobId, job.id), eq(jobOtherDirectCostsTable.ownerUserId, userId)))
+          .orderBy(desc(jobOtherDirectCostsTable.createdAt)).limit(100),
+      ]);
+      const items = [
+        ...labour.map(row => ({
+          id: row.id, kind: "labour" as const,
+          description: row.entryType || row.notes || row.personName || "Labour",
+          amount: row.actualCost == null ? null : Number(row.actualCost),
+          workDate: row.workDate, sourceType: row.sourceType, confirmationState: row.confirmationState,
+          hasReceipt: row.sourceReceiptId != null, hasExpense: row.sourceExpenseId != null,
+          editable: row.confirmationState === "confirmed" && row.sourceReceiptId == null && row.sourceExpenseId == null,
+        })),
+        ...materials.map(row => ({
+          id: row.id, kind: "materials" as const, description: row.name,
+          amount: row.actualCost == null ? null : Number(row.actualCost),
+          workDate: row.createdAt.toISOString().slice(0, 10), sourceType: row.sourceType, confirmationState: row.confirmationState,
+          hasReceipt: row.sourceReceiptId != null, hasExpense: row.sourceExpenseId != null,
+          editable: row.confirmationState === "confirmed" && row.sourceReceiptId == null && row.sourceExpenseId == null,
+        })),
+        ...direct.map(row => ({
+          id: row.id, kind: "direct" as const, description: row.description,
+          amount: row.actualCost == null ? null : Number(row.actualCost), category: row.category,
+          workDate: row.createdAt.toISOString().slice(0, 10), sourceType: row.sourceType, confirmationState: row.confirmationState,
+          hasReceipt: row.sourceReceiptId != null, hasExpense: row.sourceExpenseId != null,
+          editable: row.confirmationState === "confirmed" && row.sourceReceiptId == null && row.sourceExpenseId == null,
+        })),
+      ];
+      const details = items.length
+        ? items.map(item => `Cost #${item.id} (${item.kind}): ${item.description}, ${gbp(item.amount) ?? "amount not recorded"}${"category" in item && item.category ? `, category ${item.category}` : ""}${item.workDate ? `, ${item.workDate}` : ""}${item.editable ? "" : ", not editable through Assistant because it is unconfirmed or linked to financial evidence"}`).join("; ")
+        : "No labour, material, or direct costs are recorded.";
+      return {
+        text: `Recorded costs for ${job.customerName}'s Job J-${job.id}: ${details}`,
+        href: `/jobs/${job.id}?tab=costs`, recordType: "job", recordId: job.id,
+        data: { jobId: job.id, customerName: job.customerName, projectType: job.projectType, items },
+      };
+    }
     case "read_job_profitability": {
       const result = await getJobProfitability(tx, userId, Number(args.id));
       if (!result) throw new AssistantError("Job not found in your business.", 404);
@@ -753,7 +818,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       if (!company) throw new AssistantError("Set up your business profile before recording costs.");
       const items = Array.isArray(args.items) ? args.items as Array<Record<string, unknown>>
         : [{ kind: args.kind, description: args.description, amount: args.amount, workDate: args.workDate }];
-      const created: Array<{ id: number; kind: string; description: string; amount: number; hasReceipt: false }> = [];
+      const created: Array<{ id: number; kind: string; description: string; amount: number; hasReceipt: false; hasExpense: false; editable: true }> = [];
       for (const item of items) {
         const invalidCost = finiteNonNegative(item.amount, "actualCost", true);
         if (invalidCost) throw new AssistantError(invalidCost);
@@ -784,70 +849,109 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         });
         created.push({
           id: evidence.id, kind: String(item.kind), description: String(item.description),
-          amount: Number(item.amount), hasReceipt: false,
+          amount: Number(item.amount), hasReceipt: false, hasExpense: false, editable: true,
         });
       }
       const total = created.reduce((sum, item) => sum + item.amount, 0);
       return {
         text: created.length === 1
-          ? `Recorded £${created[0].amount.toFixed(2)} ${created[0].description} cost on Job J-${job.id}.`
-          : `Recorded ${created.length} costs totalling £${total.toFixed(2)} on Job J-${job.id}.`,
+          ? `I've added £${created[0].amount.toFixed(2)} for ${created[0].description} to ${job.customerName}'s Job J-${job.id}.`
+          : `I've added ${created.length} costs totalling £${total.toFixed(2)} to ${job.customerName}'s Job J-${job.id}.`,
         href: `/jobs/${job.id}`, recordType: "job", recordId: job.id,
         data: { jobId: job.id, items: created, total: Math.round(total * 100) / 100 },
       };
     }
     case "update_job_cost": {
       const job = await ownedJob(tx, userId, Number(args.id));
-      const kind = args.kind as "materials" | "direct";
-      const table = kind === "materials" ? jobMaterialUsagesTable : jobOtherDirectCostsTable;
+      const kind = args.kind as EditableJobCostKind;
+      const table = jobCostTable(kind);
       const [existing] = await tx.select().from(table).where(and(
         eq(table.id, Number(args.costId)),
         eq(table.jobId, job.id),
         eq(table.ownerUserId, userId),
       )).limit(1);
       if (!existing) throw new AssistantError("The cost entry was not found on this Job.", 404);
-      if (existing.sourceReceiptId != null || existing.sourceExpenseId != null) {
-        throw new AssistantError("Receipt-linked costs cannot be corrected by voice. Review the evidence in Job Costs.");
+      if (existing.sourceReceiptId != null || existing.sourceExpenseId != null || existing.confirmationState !== "confirmed") {
+        throw new AssistantError("This cost is unconfirmed or linked to financial evidence and cannot be changed through the Assistant.");
       }
-      const previousDescription = kind === "materials"
-        ? (existing as typeof jobMaterialUsagesTable.$inferSelect).name
-        : (existing as typeof jobOtherDirectCostsTable.$inferSelect).description;
+      const previousDescription = kind === "labour"
+        ? (existing as typeof jobLabourEntriesTable.$inferSelect).entryType
+          || (existing as typeof jobLabourEntriesTable.$inferSelect).notes
+          || (existing as typeof jobLabourEntriesTable.$inferSelect).personName
+          || "Labour"
+        : kind === "materials"
+          ? (existing as typeof jobMaterialUsagesTable.$inferSelect).name
+          : (existing as typeof jobOtherDirectCostsTable.$inferSelect).description;
       const nextDescription = args.description == null ? previousDescription : String(args.description);
-      const nextAmount = args.amount == null ? Number(existing.actualCost ?? 0) : Number(args.amount);
-      const invalidCost = finiteNonNegative(nextAmount, "actualCost", true);
-      if (invalidCost) throw new AssistantError(invalidCost);
-      if (kind === "materials") {
-        await tx.update(jobMaterialUsagesTable).set({
-          name: nextDescription, actualCost: nextAmount.toFixed(2), updatedByUserId: userId, updatedAt: new Date(),
-        }).where(and(
-          eq(jobMaterialUsagesTable.id, Number(args.costId)),
-          eq(jobMaterialUsagesTable.jobId, job.id),
-          eq(jobMaterialUsagesTable.ownerUserId, userId),
-        ));
+      const previousAmount = existing.actualCost == null ? null : Number(existing.actualCost);
+      const nextAmount = args.amount === undefined ? previousAmount : Number(args.amount);
+      if (nextAmount != null) {
+        const invalidCost = finiteNonNegative(nextAmount, "actualCost", true);
+        if (invalidCost) throw new AssistantError(invalidCost);
+      }
+      const previousCategory = kind === "direct"
+        ? (existing as typeof jobOtherDirectCostsTable.$inferSelect).category : null;
+      const nextCategory = args.category === undefined ? previousCategory : args.category as string | null;
+      const scope = and(eq(table.id, Number(args.costId)), eq(table.jobId, job.id), eq(table.ownerUserId, userId));
+      let savedDescription: string | null | undefined;
+      let savedAmount: string | null | undefined;
+      let savedCategory: string | null | undefined;
+      if (kind === "labour") {
+        const [saved] = await tx.update(jobLabourEntriesTable).set({
+          entryType: nextDescription,
+          ...(nextAmount == null ? {} : { actualCost: nextAmount.toFixed(2) }),
+          updatedByUserId: userId, updatedAt: new Date(),
+        }).where(scope).returning({ description: jobLabourEntriesTable.entryType, amount: jobLabourEntriesTable.actualCost });
+        savedDescription = saved?.description;
+        savedAmount = saved?.amount;
+      } else if (kind === "materials") {
+        const [saved] = await tx.update(jobMaterialUsagesTable).set({
+          name: nextDescription,
+          ...(nextAmount == null ? {} : { actualCost: nextAmount.toFixed(2) }),
+          updatedByUserId: userId, updatedAt: new Date(),
+        }).where(scope).returning({ description: jobMaterialUsagesTable.name, amount: jobMaterialUsagesTable.actualCost });
+        savedDescription = saved?.description;
+        savedAmount = saved?.amount;
       } else {
-        await tx.update(jobOtherDirectCostsTable).set({
-          description: nextDescription, actualCost: nextAmount.toFixed(2), updatedByUserId: userId, updatedAt: new Date(),
-        }).where(and(
-          eq(jobOtherDirectCostsTable.id, Number(args.costId)),
-          eq(jobOtherDirectCostsTable.jobId, job.id),
-          eq(jobOtherDirectCostsTable.ownerUserId, userId),
-        ));
+        const [saved] = await tx.update(jobOtherDirectCostsTable).set({
+          description: nextDescription,
+          ...(nextAmount == null ? {} : { actualCost: nextAmount.toFixed(2) }),
+          ...(args.category === undefined ? {} : { category: nextCategory }),
+          updatedByUserId: userId, updatedAt: new Date(),
+        }).where(scope).returning({
+          description: jobOtherDirectCostsTable.description,
+          amount: jobOtherDirectCostsTable.actualCost,
+          category: jobOtherDirectCostsTable.category,
+        });
+        savedDescription = saved?.description;
+        savedAmount = saved?.amount;
+        savedCategory = saved?.category;
+      }
+      const persistedAmount = savedAmount == null ? null : Number(savedAmount);
+      const persistedCategory = savedCategory ?? null;
+      if (savedDescription !== nextDescription || persistedAmount !== nextAmount
+        || (kind === "direct" && persistedCategory !== nextCategory)) {
+        throw new AssistantError("WorkRate could not verify the saved Job cost. Check the record before trying again.", 409);
       }
       const [company] = await tx.select({ id: companiesTable.id }).from(companiesTable)
         .where(eq(companiesTable.ownerUserId, userId)).limit(1);
       if (company) {
         await tx.insert(financeAuditEventsTable).values({
           companyId: company.id, ownerUserId: userId, actorUserId: userId,
-          entityType: kind === "materials" ? "materials" : "other-costs", entityId: Number(args.costId),
+          entityType: kind === "labour" ? "labour" : kind === "materials" ? "materials" : "other-costs",
+          entityId: Number(args.costId),
           action: "corrected_confirmed",
-          beforeData: { description: previousDescription, actualCost: existing.actualCost },
-          afterData: { description: nextDescription, actualCost: nextAmount.toFixed(2), assistantApproved: true },
+          beforeData: { description: previousDescription, actualCost: existing.actualCost,
+            ...(kind === "direct" ? { category: previousCategory } : {}) },
+          afterData: { description: nextDescription, actualCost: savedAmount,
+            ...(kind === "direct" ? { category: persistedCategory } : {}), assistantApproved: true },
         });
       }
       return {
-        text: `Updated ${previousDescription} on Job J-${job.id} to £${nextAmount.toFixed(2)}.`,
+        text: `I've updated cost #${Number(args.costId)} on ${job.customerName}'s Job J-${job.id}: ${previousDescription} is now ${nextDescription}${persistedAmount == null ? "" : ` at £${persistedAmount.toFixed(2)}`}${kind === "direct" && persistedCategory !== previousCategory ? `, category ${persistedCategory || "uncategorised"}` : ""}.`,
         href: `/jobs/${job.id}?tab=costs`, recordType: "job", recordId: job.id,
-        data: { jobId: job.id, costId: Number(args.costId), kind, description: nextDescription, amount: nextAmount },
+        data: { jobId: job.id, costId: Number(args.costId), kind, description: nextDescription,
+          amount: persistedAmount, ...(kind === "direct" ? { category: persistedCategory } : {}) },
       };
     }
     case "read_unpaid_invoices": {

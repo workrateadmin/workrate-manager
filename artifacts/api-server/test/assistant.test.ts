@@ -49,6 +49,8 @@ test("tool schemas deny unrestricted/risky operations and invalid prices/fields"
     assert.throws(() => parseTool(name, {}), /not supported/);
   }
   assert.throws(() => parseTool("add_job_cost", { id: 1, kind: "materials", description: "Boards", amount: -1 }));
+  assert.throws(() => parseTool("update_job_cost", { id: 1, costId: 2, kind: "materials", category: "Travel" }), /Categories can only be changed for direct costs/);
+  assert.doesNotThrow(() => parseTool("update_job_cost", { id: 1, costId: 2, kind: "direct", category: "Travel" }));
   assert.throws(() => parseTool("update_draft_quote", { id: 1, status: "sent" }));
   assert.throws(() => parseTool("create_draft_quote", { customerName: "", lineItems: [] }));
   assert.throws(() => parseTool("update_draft_quote", { id: 1, lineItems: [{ description: "", quantity: 1, unitPrice: 5 }] }));
@@ -95,6 +97,24 @@ test("capture permission is narrow and ambiguous context never authorizes a writ
   conflicting.selectedRecord!.selectedAtRequestId = "current-turn";
   assert.doesNotThrow(() => assertActionTarget(conflicting, { ...action, input: { id: 8, note: "Explicit choice" } },
     "Use the second Job", { type: "job", id: 7 }, { id: 7 }));
+
+  const costAction: Action = {
+    id: "cost-edit", tool: "update_job_cost", title: "Correct cost",
+    input: { id: 7, costId: 42, kind: "direct", amount: 45 }, status: "pending",
+  };
+  const costRead: Action = {
+    id: "cost-read", tool: "read_job_costs", title: "Read Job costs",
+    input: { id: 7 }, status: "succeeded",
+    result: { text: "Synthetic cost list", data: { jobId: 7, items: [{ id: 42, kind: "direct", editable: true }] } },
+  };
+  assert.throws(() => assertActionTarget(state, costAction, "Change the delivery cost", { type: "page" }, null),
+    /Read this Job's recorded costs/);
+  assert.doesNotThrow(() => assertActionTarget({ ...state, actions: [costRead] }, costAction,
+    "Change the delivery cost", { type: "page" }, null));
+  assert.throws(() => assertActionTarget({
+    ...state,
+    actions: [{ ...costRead, result: { text: "Protected cost", data: { jobId: 7, items: [{ id: 42, kind: "direct", editable: false }] } } }],
+  }, costAction, "Change the delivery cost", { type: "page" }, null), /not editable here/);
 });
 test("Phase 1.1: natural selection phrases resolve the intended record or offer named choices", () => {
   const now = new Date("2026-12-24T10:00:00Z");
@@ -503,6 +523,107 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const corrected = await pool.query("select actual_cost from job_material_usages where job_id=$1", [jobId]);
       assert.equal(corrected.rows.length, 1);
       assert.equal(corrected.rows[0].actual_cost, "360.00");
+
+      const [companyA] = await db.select({ id: companiesTable.id }).from(companiesTable)
+        .where(eq(companiesTable.ownerUserId, "owner-a")).limit(1);
+      const [costEditingJob] = await db.insert(jobsTable).values({
+        ownerUserId: "owner-a", customerName: "Synthetic Cost Editor", projectType: "Kitchen",
+      }).returning();
+      const [firstManualDirect, secondManualDirect] = await db.insert(jobOtherDirectCostsTable).values([
+        {
+          jobId: costEditingJob.id, companyId: companyA.id, ownerUserId: "owner-a", description: "Delivery", category: "Transport",
+          actualCost: "20.00", sourceType: "manual", confirmationState: "confirmed",
+          confirmedByUserId: "owner-a", createdByUserId: "owner-a", updatedByUserId: "owner-a",
+        },
+        {
+          jobId: costEditingJob.id, companyId: companyA.id, ownerUserId: "owner-a", description: "Delivery", category: "Transport",
+          actualCost: "35.00", sourceType: "manual", confirmationState: "confirmed",
+          confirmedByUserId: "owner-a", createdByUserId: "owner-a", updatedByUserId: "owner-a",
+        },
+      ]).returning();
+      const costList = await db.transaction(tx => executeTool(tx, "owner-a", "read_job_costs", { id: costEditingJob.id }));
+      const listedCosts = (costList.data as { items: Array<{ id: number; kind: string; editable: boolean }> }).items;
+      assert.ok(listedCosts.some(item => item.id === secondManualDirect.id && item.kind === "direct" && item.editable));
+      assert.match(costList.text, new RegExp(`Cost #${secondManualDirect.id} \\(direct\\): Delivery, £35\\.00`));
+      plannedTurns.push(
+        { reply: "Reading the recorded costs.", tool: "read_job_costs", input: { id: costEditingJob.id } },
+        { reply: "Preparing the correction.", tool: "update_job_cost", input: {
+          id: costEditingJob.id, costId: secondManualDirect.id, kind: "direct",
+          description: "Parking", amount: 42.5, category: "Travel",
+        } },
+      );
+      const directProposal = await request(`/sessions/${id}/messages`, "POST", {
+        requestId: randomUUID(), text: "Change the £35 Delivery cost to Parking for £42.50 and category Travel",
+        context: { type: "job", id: costEditingJob.id, page: `/jobs/${costEditingJob.id}` },
+      });
+      assert.equal(directProposal.status, 200, JSON.stringify(directProposal.body));
+      const proposedDirect = directProposal.body.actions.at(-1);
+      assert.equal(proposedDirect.status, "pending");
+      assert.match(proposedDirect.preview, new RegExp(`Synthetic Cost Editor's Job J-${costEditingJob.id}`));
+      assert.match(proposedDirect.preview, new RegExp(`cost #${secondManualDirect.id}`));
+      assert.match(proposedDirect.preview, /Delivery to Parking; amount £35\.00 to £42\.50; category Transport to Travel/);
+      assert.equal((await pool.query("select actual_cost, description, category from job_other_direct_costs where id=$1", [secondManualDirect.id])).rows[0].actual_cost, "35.00",
+        "a proposed correction does not edit the cost before approval");
+      const directApproved = await approve(proposedDirect.id);
+      assert.equal(directApproved.body.actions.at(-1).status, "succeeded");
+      assert.match(directApproved.body.actions.at(-1).result.text, /I've updated cost #\d+ on Synthetic Cost Editor's Job J-\d+/);
+      const [updatedDirect] = (await pool.query(
+        "select description, actual_cost, category from job_other_direct_costs where id=$1", [secondManualDirect.id],
+      )).rows;
+      assert.deepEqual(updatedDirect, { description: "Parking", actual_cost: "42.50", category: "Travel" });
+      assert.equal((await pool.query("select actual_cost, category from job_other_direct_costs where id=$1", [firstManualDirect.id])).rows[0].actual_cost, "20.00",
+        "the similarly named first cost remains unchanged");
+      const [directAudit] = (await pool.query(
+        "select before_data, after_data from finance_audit_events where entity_id=$1 and action='corrected_confirmed'", [secondManualDirect.id],
+      )).rows;
+      assert.equal(directAudit.before_data.category, "Transport");
+      assert.equal(directAudit.after_data.category, "Travel");
+      assert.equal(directAudit.before_data.actualCost, "35.00");
+      assert.equal(directAudit.after_data.actualCost, "42.50");
+
+      const [manualLabour] = await db.insert(jobLabourEntriesTable).values({
+        jobId: costEditingJob.id, companyId: companyA.id, ownerUserId: "owner-a", entryType: "Fitting labour",
+        actualCost: "250.00", actualHours: "10.00", hourlyCost: "25.0000", sourceType: "manual",
+        confirmationState: "confirmed", confirmedByUserId: "owner-a",
+        createdByUserId: "owner-a", updatedByUserId: "owner-a",
+      }).returning();
+      plannedTurns.push(
+        { reply: "Reading the recorded costs.", tool: "read_job_costs", input: { id: costEditingJob.id } },
+        { reply: "Preparing the correction.", tool: "update_job_cost", input: {
+          id: costEditingJob.id, costId: manualLabour.id, kind: "labour", description: "Installation labour", amount: 275,
+        } },
+      );
+      const labourProposal = await request(`/sessions/${id}/messages`, "POST", {
+        requestId: randomUUID(), text: "Correct the existing Fitting labour cost to Installation labour at £275",
+        context: { type: "job", id: costEditingJob.id, page: `/jobs/${costEditingJob.id}` },
+      });
+      assert.equal(labourProposal.body.actions.at(-1).status, "pending");
+      assert.match(labourProposal.body.actions.at(-1).preview, new RegExp(`cost #${manualLabour.id}`));
+      const labourApproved = await approve(labourProposal.body.actions.at(-1).id);
+      assert.equal(labourApproved.body.actions.at(-1).status, "succeeded");
+      assert.match(labourApproved.body.actions.at(-1).result.text, /I've updated cost #\d+/);
+      const [updatedLabour] = (await pool.query(
+        "select entry_type, actual_cost from job_labour_entries where id=$1", [manualLabour.id],
+      )).rows;
+      assert.deepEqual(updatedLabour, { entry_type: "Installation labour", actual_cost: "275.00" });
+
+      const [evidenceLinkedCost] = await db.insert(jobOtherDirectCostsTable).values({
+        jobId: costEditingJob.id, companyId: companyA.id, ownerUserId: "owner-a", description: "Receipt-backed timber",
+        category: "Materials", actualCost: "90.00", sourceType: "receipt", sourceReceiptId: 999,
+        confirmationState: "confirmed", confirmedByUserId: "owner-a",
+        createdByUserId: "owner-a", updatedByUserId: "owner-a",
+      }).returning();
+      const protectedCostList = await db.transaction(tx => executeTool(tx, "owner-a", "read_job_costs", { id: costEditingJob.id }));
+      const protectedItem = (protectedCostList.data as { items: Array<{ id: number; editable: boolean; hasReceipt: boolean }> }).items
+        .find(item => item.id === evidenceLinkedCost.id);
+      assert.ok(protectedItem);
+      assert.equal(protectedItem.editable, false);
+      assert.equal(protectedItem.hasReceipt, true);
+      await assert.rejects(db.transaction(tx => executeTool(tx, "owner-a", "update_job_cost", {
+        id: costEditingJob.id, costId: evidenceLinkedCost.id, kind: "direct", amount: 100,
+      })), /linked to financial evidence/);
+      assert.equal((await pool.query("select actual_cost from job_other_direct_costs where id=$1", [evidenceLinkedCost.id])).rows[0].actual_cost, "90.00");
+
       await assert.rejects(db.transaction(tx => executeTool(tx, "owner-b", "update_job_cost", {
         id: jobId, costId: costResult.items[0].id, kind: "materials", amount: 500,
       })), /not found/);
@@ -591,7 +712,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         context: { type: "page", page: "/assistant" },
       });
       assert.equal(followUp.approvalRequired, true);
-      assert.match(followUp.reply, /Approval required/);
+      assert.match(followUp.reply, /prepared this change for your approval.*Nothing has changed yet/i);
       const duplicateProposal = await processRealtimeTurn("owner-a", voiceSessionId, {
         callId: "synthetic-call-id", toolCallId: "add-hinges-1",
         text: "Add another £35 for hinges.",
@@ -604,7 +725,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         context: { type: "page", page: "/assistant" },
       });
       assert.equal(approved.approvalRequired, false);
-      assert.match(approved.reply, /Recorded £35\.00 Hinges cost/);
+      assert.match(approved.reply, /I've added £35\.00 for Hinges to Synthetic Customer's Job J-\d+/);
       const retriedApproval = await processRealtimeTurn("owner-a", voiceSessionId, {
         callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
         text: "Yeah.",
@@ -1871,7 +1992,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         return { id: item.jobId, costId: item.id, kind: item.costKind, amount: 360 };
       } });
       const correction = await say(costSession, "Actually make that £360", jobPage);
-      assert.match(correction.actions.at(-1).preview, /Change Oak on Priya Nair's job \(J-\d+\) to £360\.00/);
+      assert.match(correction.actions.at(-1).preview, /Change cost #\d+ on Priya Nair's Job J-\d+: Oak to Oak; amount £340\.00 to £360\.00/);
       await decide(costSession, correction.actions.at(-1).id);
       assert.equal((await pool!.query("select actual_cost from job_material_usages where job_id=$1 and name='Oak'", [wardrobe.id])).rows[0].actual_cost, "360.00");
 
@@ -1888,7 +2009,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         return { id: item.jobId, costId: item.id, kind: item.costKind, amount: 85 };
       } });
       const fixed = await say(away, "Actually make that £85");
-      assert.match(fixed.actions.at(-1).preview, /Priya Nair's job/);
+      assert.match(fixed.actions.at(-1).preview, /Priya Nair's Job J-\d+/);
       assert.equal(fixed.memory.focus.job.customerName, "Priya Nair", "Approval keeps the record's name");
 
       // Appointment change after a calendar read, away from any record page.
@@ -1965,6 +2086,49 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const stale = await speak("Yes please");
       assert.equal(stale.session.actions.find(action => action.input.note === "Voice two")?.status, "failed");
       assert.ok(!(await notes(wardrobe.id)).includes("Voice two"));
+
+      const [firstVoiceCost, secondVoiceCost] = await db.insert(jobOtherDirectCostsTable).values([
+        {
+          jobId: wardrobe.id, companyId: companyA.id, ownerUserId: "owner-a", description: "Parking",
+          category: "Travel", actualCost: "20.00", sourceType: "manual", confirmationState: "confirmed",
+          confirmedByUserId: "owner-a", createdByUserId: "owner-a", updatedByUserId: "owner-a",
+        },
+        {
+          jobId: wardrobe.id, companyId: companyA.id, ownerUserId: "owner-a", description: "Delivery",
+          category: "Transport", actualCost: "15.00", sourceType: "manual", confirmationState: "confirmed",
+          confirmedByUserId: "owner-a", createdByUserId: "owner-a", updatedByUserId: "owner-a",
+        },
+      ]).returning();
+      plannedTurns.push(
+        { reply: "Reading Job costs.", tool: "read_job_costs", input: { id: wardrobe.id } },
+        { reply: "Preparing the Parking correction.", tool: "update_job_cost", input: {
+          id: wardrobe.id, costId: firstVoiceCost.id, kind: "direct", amount: 22,
+        } },
+      );
+      const firstCostProposal = await speak("Change Parking to £22", jobPage);
+      assert.match(firstCostProposal.reply, /Priya Nair's Job J-\d+.*Parking.*£20\.00 to £22\.00/);
+      plannedTurns.push(
+        { reply: "Reading Job costs.", tool: "read_job_costs", input: { id: wardrobe.id } },
+        { reply: "Preparing the Delivery correction.", tool: "update_job_cost", input: {
+          id: wardrobe.id, costId: secondVoiceCost.id, kind: "direct", description: "Courier delivery", amount: 18,
+        } },
+      );
+      const secondCostProposal = await speak("Change Delivery to Courier delivery for £18", jobPage);
+      assert.match(secondCostProposal.reply, /First:|1\)/);
+      assert.equal((await pool!.query("select actual_cost from job_other_direct_costs where id=$1", [firstVoiceCost.id])).rows[0].actual_cost, "20.00");
+      assert.equal((await pool!.query("select actual_cost from job_other_direct_costs where id=$1", [secondVoiceCost.id])).rows[0].actual_cost, "15.00");
+      const voiceCostApproval = await speak("Approve the second one", jobPage);
+      assert.equal(voiceCostApproval.session.actions.find(action => action.id === secondCostProposal.session.actions.at(-1).id)?.status, "succeeded");
+      assert.match(voiceCostApproval.reply, /I've updated cost #\d+ on Priya Nair's Job J-\d+/);
+      assert.equal((await pool!.query("select actual_cost from job_other_direct_costs where id=$1", [firstVoiceCost.id])).rows[0].actual_cost, "20.00");
+      assert.deepEqual(
+        (await pool!.query("select description, actual_cost from job_other_direct_costs where id=$1", [secondVoiceCost.id])).rows[0],
+        { description: "Courier delivery", actual_cost: "18.00" },
+      );
+      const invalidVoiceOrdinal = await speak("Approve the second one", jobPage);
+      assert.match(invalidVoiceOrdinal.reply, /nothing was changed/i);
+      assert.equal(invalidVoiceOrdinal.session.actions.find(action => action.id === firstCostProposal.session.actions.at(-1).id)?.status, "pending");
+      assert.equal((await pool!.query("select actual_cost from job_other_direct_costs where id=$1", [firstVoiceCost.id])).rows[0].actual_cost, "20.00");
       const before = observedContexts.length;
       plannedTurns.push({ reply: "Which record?", tool: null });
       await speak("How are things looking", { type: "page", page: "/dashboard" });

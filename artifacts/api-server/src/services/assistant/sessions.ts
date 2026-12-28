@@ -183,19 +183,26 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
     const jobId = Number(action.input.id);
     const costId = Number(action.input.costId);
     const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
-    const lastAction = [...state.actions].reverse().find(item => writeTools.has(item.tool));
-    // Another job's page wins. Elsewhere, the cost just added in this conversation identifies the job.
+    // Another Job's page wins. Cost identifiers must come from a successful, tenant-authorized read.
     if (context.type === "job" && (context.id !== jobId || Number(record.id) !== jobId)) {
       throw new AssistantError("Open the Job whose cost you want to correct. WorkRate will not guess the Job.");
     }
-    if (!lastAction || lastAction.tool !== "add_job_cost" || lastAction.status !== "succeeded"
-      || Number(lastAction.input.id) !== jobId) {
-      throw new AssistantError("I can only correct a cost WorkRate just added in this conversation.");
-    }
-    const result = actionDataObject(lastAction);
-    const items = Array.isArray(result?.items) ? result.items as Array<Record<string, unknown>> : [];
-    if (!items.some(item => Number(item.id) === costId && item.kind === action.input.kind && item.hasReceipt === false)) {
-      throw new AssistantError("I could not verify that cost as the one just added. Nothing was changed.");
+    const lastRead = [...state.actions].reverse().find(item =>
+      item.tool === "read_job_costs" && item.status === "succeeded" && Number(item.input.id) === jobId,
+    );
+    const readData = actionDataObject(lastRead);
+    const readItems = Array.isArray(readData?.items) ? readData.items as Array<Record<string, unknown>> : [];
+    const lastAdd = [...state.actions].reverse().find(item =>
+      item.tool === "add_job_cost" && item.status === "succeeded" && Number(item.input.id) === jobId,
+    );
+    const addData = actionDataObject(lastAdd);
+    const addedItems = Array.isArray(addData?.items) ? addData.items as Array<Record<string, unknown>> : [];
+    const fromRead = readItems.find(item => Number(item.id) === costId && item.kind === action.input.kind);
+    const fromRecentAdd = addedItems.find(item => Number(item.id) === costId && item.kind === action.input.kind);
+    const selected = fromRead ?? fromRecentAdd;
+    if (!selected) throw new AssistantError("Read this Job's recorded costs before selecting one to correct. Nothing was changed.");
+    if (selected.editable !== true && !(fromRecentAdd === selected && selected.hasReceipt === false && selected.hasExpense !== true)) {
+      throw new AssistantError("This cost is not editable here because it is unconfirmed or linked to financial evidence. Nothing was changed.");
     }
     return;
   }
@@ -917,24 +924,28 @@ function pendingList(pending: Action[]) {
     `${index + 1}) ${action.preview ?? action.title}`).join("; ")}.`;
 }
 /** "Approve the second one" when several changes are waiting. */
-function voiceOrdinalDecision(text: string, pending: Action[]) {
+function voiceOrdinalDecision(text: string) {
   const match = text.trim().toLowerCase().replace(/[.!?,]+/g, "")
-    .match(/^(?:yes |yeah |ok |okay )?(?:please )?(approve|confirm|do|cancel) (?:the )?(first|second|third|fourth|last)(?: one)?(?: please)?$/);
+    .match(/^(?:(?:yes|yeah|ok|okay) )?(?:please )?(approve|confirm|do|cancel) (?:the )?(first|1st|second|2nd|third|3rd|fourth|4th|last)(?: one| change| action| proposal| cost)?(?: please)?$/);
   if (!match) return undefined;
-  const action = match[2] === "last" ? pending.at(-1) : pending[["first", "second", "third", "fourth"].indexOf(match[2])];
-  return action ? { action, decision: match[1] === "cancel" ? "cancel" as const : "approve" as const } : undefined;
+  const ordinal = match[2];
+  const index = ordinal === "last" ? null
+    : ordinal === "first" || ordinal === "1st" ? 0
+      : ordinal === "second" || ordinal === "2nd" ? 1
+        : ordinal === "third" || ordinal === "3rd" ? 2 : 3;
+  return { index, decision: match[1] === "cancel" ? "cancel" as const : "approve" as const };
 }
 function voiceToolReply(state: SessionState) {
   const pending = state.actions.filter(action => action.status === "pending");
   if (pending.length === 1) {
     const action = pending[0];
     return {
-      reply: `Approval required. ${action.preview ?? `WorkRate prepared ${action.title}.`} Ask whether to proceed. Do not say it is done.`,
+      reply: `I've prepared this change for your approval: ${action.preview ?? action.title}. Nothing has changed yet. Approve it if you want me to continue.`,
       approvalRequired: true,
     };
   }
   if (pending.length > 1) {
-    return { reply: `${pendingList(pending)} Ask which one the user means. Nothing has changed.`, approvalRequired: true };
+    return { reply: `I have ${pending.length} proposed changes waiting for approval. ${pendingList(pending)} Which one should I apply? Nothing has changed yet.`, approvalRequired: true };
   }
   const latest = [...state.messages].reverse().find(message => message.role === "assistant");
   return {
@@ -970,11 +981,30 @@ export async function processRealtimeTurn(
     const updated = await decideAction(owner, id, pending[0].id, "cancel", undefined, { requestId, text: input.text });
     return { session: updated, ...voiceToolReply(updated) };
   }
-  const ordinal = pending.length > 1 ? voiceOrdinalDecision(input.text, pending) : undefined;
+  const ordinal = voiceOrdinalDecision(input.text);
   if (ordinal) {
-    const updated = await decideAction(owner, id, ordinal.action.id, ordinal.decision, undefined, { requestId, text: input.text });
-    const decided = updated.actions.find(action => action.id === ordinal.action.id);
-    const outcome = decided?.status === "cancelled" ? "Cancelled. Nothing was changed for that one." : safeSpokenText(decided?.result?.text ?? "");
+    const selected = ordinal.index == null ? pending.at(-1) : pending[ordinal.index];
+    if (!selected) {
+      const reply = pending.length
+        ? `I can't identify that pending change. There are ${pending.length} change${pending.length === 1 ? "" : "s"} waiting for approval, and nothing was changed. ${pendingList(pending)}`
+        : "I can't identify that pending change. There are no changes waiting for approval, and nothing was changed.";
+      const updated = await locked(owner, id, async (_tx, current) => {
+        if (!current.requests.includes(requestId)) {
+          current.messages.push(
+            { id: requestId, role: "user", content: input.text },
+            { id: `voice-reply:${requestId}`, role: "assistant", content: reply },
+          );
+          current.requests.push(requestId);
+        }
+        return current;
+      });
+      return { session: updated, reply, approvalRequired: pending.length > 0 };
+    }
+    const updated = await decideAction(owner, id, selected.id, ordinal.decision, undefined, { requestId, text: input.text });
+    const decided = updated.actions.find(action => action.id === selected.id);
+    const outcome = decided?.status === "cancelled"
+      ? "I've cancelled that proposed change. Nothing was changed."
+      : safeSpokenText(decided?.result?.text ?? "I couldn't confirm that change completed. Check the Job before trying again.");
     return { session: updated, reply: outcome, approvalRequired: updated.actions.some(action => action.status === "pending") };
   }
   if (pending.length > 1 && (isVoiceConfirmation(input.text, "approve") || isVoiceConfirmation(input.text, "cancel"))) {
