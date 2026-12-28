@@ -330,8 +330,8 @@ export async function processMessage(owner: string, id: string, input: { request
         { id: randomUUID(), role: "assistant" as const, content: cleanUserText(plan.reply) },
       ];
       const pendingReply = (action: Action) => action.preview
-        ? `${action.preview} Nothing has changed yet. Approve it to continue.`
-        : "I have prepared that change. Nothing has changed yet. Approve it to continue.";
+        ? `I've prepared this change for your approval: ${action.preview} Nothing has changed yet. Approve it if you want me to continue.`
+        : `I've prepared this change for your approval: ${action.title}. Nothing has changed yet. Approve it if you want me to continue.`;
       /** Check the target and describe it. Returns false after asking which record was meant. */
       const prepareWrite = async (action: Action, reply: { content: string }) => {
         try {

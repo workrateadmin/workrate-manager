@@ -559,6 +559,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(directProposal.status, 200, JSON.stringify(directProposal.body));
       const proposedDirect = directProposal.body.actions.at(-1);
       assert.equal(proposedDirect.status, "pending");
+      assert.match(directProposal.body.messages.at(-1).content, /I've prepared this change for your approval:.*Nothing has changed yet/);
       assert.match(proposedDirect.preview, new RegExp(`Synthetic Cost Editor's Job J-${costEditingJob.id}`));
       assert.match(proposedDirect.preview, new RegExp(`cost #${secondManualDirect.id}`));
       assert.match(proposedDirect.preview, /Delivery to Parking; amount £35\.00 to £42\.50; category Transport to Travel/);
