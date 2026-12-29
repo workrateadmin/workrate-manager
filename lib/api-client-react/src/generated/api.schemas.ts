@@ -130,6 +130,36 @@ export interface AssistantVoicePreferenceInput {
   voiceRepliesEnabled: boolean;
 }
 
+export type AssistantRealtimeAudioSettingsVoiceInputMode = typeof AssistantRealtimeAudioSettingsVoiceInputMode[keyof typeof AssistantRealtimeAudioSettingsVoiceInputMode];
+
+
+export const AssistantRealtimeAudioSettingsVoiceInputMode = {
+  hands_free: 'hands_free',
+  push_to_talk: 'push_to_talk',
+} as const;
+
+export type AssistantRealtimeAudioSettingsMicrophonePlacement = typeof AssistantRealtimeAudioSettingsMicrophonePlacement[keyof typeof AssistantRealtimeAudioSettingsMicrophonePlacement];
+
+
+export const AssistantRealtimeAudioSettingsMicrophonePlacement = {
+  near_field: 'near_field',
+  far_field: 'far_field',
+} as const;
+
+export type AssistantRealtimeAudioSettingsRealtimeVoice = typeof AssistantRealtimeAudioSettingsRealtimeVoice[keyof typeof AssistantRealtimeAudioSettingsRealtimeVoice];
+
+
+export const AssistantRealtimeAudioSettingsRealtimeVoice = {
+  marin: 'marin',
+  cedar: 'cedar',
+} as const;
+
+export interface AssistantRealtimeAudioSettings {
+  voiceInputMode: AssistantRealtimeAudioSettingsVoiceInputMode;
+  microphonePlacement: AssistantRealtimeAudioSettingsMicrophonePlacement;
+  realtimeVoice: AssistantRealtimeAudioSettingsRealtimeVoice;
+}
+
 export interface AssistantRealtimeCallInput {
   /**
      * @minLength 36
@@ -143,6 +173,7 @@ export interface AssistantRealtimeCallInput {
      */
   offerSdp: string;
   context: AssistantPageContext;
+  audioSettings?: AssistantRealtimeAudioSettings;
 }
 
 export type AssistantRealtimeCallSessionUpdate = { [key: string]: unknown };

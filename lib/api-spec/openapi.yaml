@@ -3053,6 +3053,13 @@ components:
       required: [voiceRepliesEnabled]
       properties:
         voiceRepliesEnabled: { type: boolean }
+    AssistantRealtimeAudioSettings:
+      type: object
+      required: [voiceInputMode, microphonePlacement, realtimeVoice]
+      properties:
+        voiceInputMode: { type: string, enum: [hands_free, push_to_talk] }
+        microphonePlacement: { type: string, enum: [near_field, far_field] }
+        realtimeVoice: { type: string, enum: [marin, cedar] }
     AssistantRealtimeCallInput:
       type: object
       required: [requestId, offerSdp, context]
@@ -3060,6 +3067,7 @@ components:
         requestId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
         offerSdp: { type: string, minLength: 1, maxLength: 200000 }
         context: { $ref: "#/components/schemas/AssistantPageContext" }
+        audioSettings: { $ref: "#/components/schemas/AssistantRealtimeAudioSettings" }
     AssistantRealtimeCall:
       type: object
       required: [answerSdp, callId, sessionUpdate]

@@ -223,6 +223,7 @@ export type SessionState = {
     requestId: string;
     providerCallId?: string;
     context: PageContext;
+    inputMode?: "hands_free" | "push_to_talk";
     startedAt: string;
     lastHeartbeatAt?: string;
     recoveryToken?: string;

@@ -44,10 +44,27 @@ describe("assistant request contract", () => {
       .mockResolvedValueOnce(new Response(JSON.stringify({ voiceRepliesEnabled: true }), { headers: { "content-type": "application/json" } }));
     vi.stubGlobal("fetch", fetch);
     expect(await assistantApi.voicePreference()).toEqual({ voiceRepliesEnabled: false });
-    expect(await assistantApi.setVoicePreference(true)).toEqual({ voiceRepliesEnabled: true });
+    expect(await assistantApi.setVoicePreference({ voiceRepliesEnabled: true })).toEqual({ voiceRepliesEnabled: true });
     expect(String(fetch.mock.calls[0][0])).toContain("/api/assistant/preferences/voice");
     expect(fetch.mock.calls[1][1].method).toBe("PATCH");
     expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ voiceRepliesEnabled: true });
+  });
+  it("sends selected audio settings only when starting the authenticated voice session", async () => {
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      callId: "call-id",
+      answerSdp: "v=0",
+      sessionUpdate: {},
+    }), { headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", fetch);
+    const input = {
+      requestId: "request-id",
+      offerSdp: "v=0",
+      context: assistantPageContext("/assistant"),
+      audioSettings: { voiceInputMode: "push_to_talk", microphonePlacement: "far_field", realtimeVoice: "cedar" },
+    };
+    await assistantApi.startRealtime("session", input);
+    expect(String(fetch.mock.calls[0][0])).toContain("/api/assistant/sessions/session/realtime");
+    expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual(input);
   });
   it("sends generation-scoped heartbeat, recovery, and end requests for realtime voice", async () => {
     const fetch = vi.fn()

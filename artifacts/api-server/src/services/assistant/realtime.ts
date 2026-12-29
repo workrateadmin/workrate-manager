@@ -2,17 +2,40 @@ import { AssistantError } from "./contracts";
 
 export const WORKRATE_REALTIME_MODEL = "gpt-realtime-2.1";
 
+export type RealtimeAudioSettings = {
+  voiceInputMode: "hands_free" | "push_to_talk";
+  microphonePlacement: "near_field" | "far_field";
+  realtimeVoice: "marin" | "cedar";
+};
+
+export const DEFAULT_REALTIME_AUDIO_SETTINGS: RealtimeAudioSettings = {
+  voiceInputMode: "hands_free",
+  microphonePlacement: "near_field",
+  realtimeVoice: "marin",
+};
+
 const instructions = [
-  "You are the spoken interface to WorkRate Assistant, a personal assistant for a UK sole trader.",
-  "For every user utterance, call submit_workrate_turn exactly once with the user's words.",
+  "You are WorkRate Assistant, an AI office manager who directly operates the WorkRate application for a UK trade business.",
+  "Speak in a warm, natural, contemporary southern English accent. Be professional but approachable, like an experienced British personal assistant. Speak clearly at a conversational pace, with natural pauses and intonation. Avoid exaggerated accents, robotic phrasing and unnecessary repetition.",
+  "For each clear, user-directed WorkRate request, call submit_workrate_turn once with the user's words. Do not call it for silence, filler, incidental noise, indistinct speech, or speech that is not clearly directed to you.",
+  "Silently discard empty, noise-only, and meaningless audio. Do not acknowledge it, warn about it, ask a business question, or produce speech for it. Ask the user to repeat only when meaningful, user-directed speech is genuinely unclear.",
+  "Never infer an approval or cancellation from ambiguous hands-free audio.",
   "Do not answer from memory or invent business data. WorkRate's existing Assistant action layer is authoritative.",
-  "After the tool returns, speak its reply briefly and naturally. Never say an action is done unless the tool says it succeeded.",
-  "If the tool says approval is required, explain the exact action and ask whether to proceed. A spoken yes is routed through WorkRate's existing approval flow; on-screen approve and cancel controls remain available.",
+  "After the tool returns, speak its reply briefly and naturally in first person. Never say an action is done unless the tool says it succeeded.",
+  "If the tool says approval is required, identify the exact change and say nothing has changed yet. Hands-free voice cannot approve or cancel; direct the user to the matching on-screen Approve or Cancel control, or to push-to-talk for spoken approval.",
   "If the tool asks a question or reports ambiguity, ask that one concise clarification and wait.",
   "Keep names, dates, times and amounts exact. Do not read long records aloud.",
 ].join(" ");
 
-export function buildRealtimeSessionConfig() {
+export function buildRealtimeSessionConfig(settings: RealtimeAudioSettings = DEFAULT_REALTIME_AUDIO_SETTINGS) {
+  const turnDetection = settings.voiceInputMode === "push_to_talk"
+    ? null
+    : {
+        type: "semantic_vad",
+        eagerness: "low",
+        create_response: true,
+        interrupt_response: false,
+      };
   return {
     type: "realtime",
     model: WORKRATE_REALTIME_MODEL,
@@ -20,18 +43,11 @@ export function buildRealtimeSessionConfig() {
     output_modalities: ["audio"],
     audio: {
       input: {
-        noise_reduction: { type: "near_field" },
+        noise_reduction: { type: settings.microphonePlacement },
         transcription: { model: "gpt-4o-mini-transcribe", language: "en" },
-        turn_detection: {
-          type: "server_vad",
-          create_response: true,
-          interrupt_response: true,
-          prefix_padding_ms: 300,
-          silence_duration_ms: 650,
-          threshold: 0.5,
-        },
+        turn_detection: turnDetection,
       },
-      output: { voice: "marin" },
+      output: { voice: settings.realtimeVoice },
     },
     tools: [{
       type: "function",
@@ -44,15 +60,15 @@ export function buildRealtimeSessionConfig() {
         additionalProperties: false,
       },
     }],
-    tool_choice: "required",
+    tool_choice: "auto",
     parallel_tool_calls: false,
     max_output_tokens: 700,
     tracing: null,
   };
 }
 
-export function buildRealtimeSessionUpdate() {
-  return { type: "session.update", session: buildRealtimeSessionConfig() };
+export function buildRealtimeSessionUpdate(settings: RealtimeAudioSettings = DEFAULT_REALTIME_AUDIO_SETTINGS) {
+  return { type: "session.update", session: buildRealtimeSessionConfig(settings) };
 }
 
 export type RealtimeCallResult = { callId: string; answerSdp: string };
@@ -111,12 +127,13 @@ export async function createRealtimeCall(
   offerSdp: unknown,
   fetcher: Fetcher = fetch,
   apiKey = process.env.OPENAI_API_KEY,
+  settings: RealtimeAudioSettings = DEFAULT_REALTIME_AUDIO_SETTINGS,
 ): Promise<RealtimeCallResult> {
   const sdpOffer = parseRealtimeSdpOffer(offerSdp);
   if (!apiKey) throw new AssistantError("OpenAI Realtime is not configured on the WorkRate server.", 503);
   const form = new FormData();
   form.set("sdp", sdpOffer);
-  form.set("session", JSON.stringify(buildRealtimeSessionConfig()));
+  form.set("session", JSON.stringify(buildRealtimeSessionConfig(settings)));
   const response = await fetcher("https://api.openai.com/v1/realtime/calls", {
     method: "POST",
     headers: {

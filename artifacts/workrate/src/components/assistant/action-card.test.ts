@@ -19,6 +19,8 @@ describe("assistant approval card", () => {
     const html = render(action("pending"));
     expect(html).toContain("Priya Nair");
     expect(html).toContain("(J-7)");
+    expect(html).toContain('aria-label="Approve Add the note &quot;Bring samples&quot; to Priya Nair&#x27;s Wardrobe job (J-7)?"');
+    expect(html).toContain('aria-label="Cancel Add the note &quot;Bring samples&quot; to Priya Nair&#x27;s Wardrobe job (J-7)?"');
   });
   it("drops the approval question once the change is saved", () => {
     expect(render(action("succeeded"))).not.toContain("text-action-target-a1");

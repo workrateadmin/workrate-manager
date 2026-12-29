@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AssistantPageContext } from './assistantPageContext';
+import type { AssistantRealtimeAudioSettings } from './assistantRealtimeAudioSettings';
 
 export interface AssistantRealtimeCallInput {
   /**
@@ -20,4 +21,5 @@ export interface AssistantRealtimeCallInput {
      */
   offerSdp: string;
   context: AssistantPageContext;
+  audioSettings?: AssistantRealtimeAudioSettings;
 }

@@ -304,7 +304,12 @@ export const StartAssistantRealtimeCallBody = zod.object({
   "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),
   "id": zod.number().optional(),
   "page": zod.string().optional()
-})
+}),
+  "audioSettings": zod.object({
+  "voiceInputMode": zod.enum(['hands_free', 'push_to_talk']),
+  "microphonePlacement": zod.enum(['near_field', 'far_field']),
+  "realtimeVoice": zod.enum(['marin', 'cedar'])
+}).optional()
 })
 
 export const StartAssistantRealtimeCallResponse = zod.object({

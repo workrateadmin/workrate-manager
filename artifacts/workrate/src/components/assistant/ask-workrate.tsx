@@ -12,7 +12,7 @@ import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
 import { Switch } from "@workspace/memphis-bold/components/ui/switch";
 import { Badge } from "@workspace/memphis-bold/components/ui/badge";
 import { cn } from "@workspace/memphis-bold/lib/utils";
-import { assistantApi, assistantPageContext, type AssistantContext, type AssistantSession } from "@/lib/assistant-api";
+import { assistantApi, assistantPageContext, type AssistantContext, type AssistantSession, type AssistantVoicePreference, type AssistantVoiceAudioPreferences } from "@/lib/assistant-api";
 import { createEpoch, isAssistantRoute, transcriptRoute, describeAssistantError, newRequestId, pendingActions, requiresTemporaryQuoteCapture, type FriendlyError } from "./assistant-state";
 import { useVoiceRecorder } from "./use-voice-recorder";
 import { ActionCard } from "./action-card";
@@ -22,8 +22,17 @@ import { publicReply } from "./action-presentation";
 import { OPEN_ASSISTANT_EVENT, type OpenAssistantDetail } from "@/lib/assistant-events";
 import { RealtimeVoicePanel } from "./realtime-voice-panel";
 import { useRealtimeVoice } from "./use-realtime-voice";
+import { RealtimeVoiceSettings } from "./realtime-voice-settings";
+import {
+  assistantVoiceAudioPreferenceStorageKey,
+  DEFAULT_ASSISTANT_VOICE_AUDIO_PREFERENCES,
+  parseAssistantVoiceAudioPreferences,
+} from "./voice-audio";
 
 type SessionSummary = { id: string; title: string; updatedAt: string };
+const DEFAULT_VOICE_PREFERENCE: AssistantVoicePreference = {
+  voiceRepliesEnabled: false,
+};
 type Op =
   | { kind: "list" }
   | { kind: "load"; id: string }
@@ -55,10 +64,12 @@ export function AskWorkRate() {
   const [mode, setMode] = useState<CaptureMode>("quotes");
   const [transcriptOpen, setTranscriptOpen] = useState(true);
   const [actionsOpen, setActionsOpen] = useState(false);
-  const [voiceRepliesEnabled, setVoiceRepliesEnabled] = useState(false);
+  const [voicePreference, setVoicePreference] = useState<AssistantVoicePreference>(DEFAULT_VOICE_PREFERENCE);
   const [voicePreferenceReady, setVoicePreferenceReady] = useState(false);
   const [voicePreferenceSaving, setVoicePreferenceSaving] = useState(false);
   const [voicePreferenceError, setVoicePreferenceError] = useState<string | null>(null);
+  const [voiceAudioSettings, setVoiceAudioSettings] = useState<AssistantVoiceAudioPreferences>(DEFAULT_ASSISTANT_VOICE_AUDIO_PREFERENCES);
+  const voiceRepliesEnabled = voicePreference.voiceRepliesEnabled;
 
   const epochRef = useRef(createEpoch());
   const createReqRef = useRef<string | null>(null);
@@ -94,7 +105,8 @@ export function AskWorkRate() {
     void voice.end().catch(() => undefined);
     busyRef.current = false;
     setSession(null); setSessions(null); setComposer(""); setError(null); setBusy(null); setView("chat");
-    setVoiceRepliesEnabled(false); setVoicePreferenceReady(false); setVoicePreferenceError(null);
+    setVoicePreference(DEFAULT_VOICE_PREFERENCE); setVoiceAudioSettings(DEFAULT_ASSISTANT_VOICE_AUDIO_PREFERENCES);
+    setVoicePreferenceReady(false); setVoicePreferenceError(null);
     createReqRef.current = null; messageReqRef.current = null;
   }, [userId]);
 
@@ -223,11 +235,21 @@ export function AskWorkRate() {
   useEffect(() => {
     if (!open || !userId) return;
     let active = true;
+    let audioSettingsUnavailable = false;
+    try {
+      const stored = localStorage.getItem(assistantVoiceAudioPreferenceStorageKey(userId));
+      setVoiceAudioSettings(parseAssistantVoiceAudioPreferences(stored ? JSON.parse(stored) : null));
+    } catch {
+      audioSettingsUnavailable = true;
+      setVoiceAudioSettings(DEFAULT_ASSISTANT_VOICE_AUDIO_PREFERENCES);
+    }
     void assistantApi.voicePreference().then(preference => {
       if (!active) return;
-      setVoiceRepliesEnabled(preference.voiceRepliesEnabled);
+      setVoicePreference(preference);
       setVoicePreferenceReady(true);
-      setVoicePreferenceError(null);
+      setVoicePreferenceError(audioSettingsUnavailable
+        ? "Saved audio settings could not be read from this browser. Defaults are in use."
+        : null);
     }).catch(() => {
       if (active) {
         setVoicePreferenceReady(true);
@@ -286,8 +308,8 @@ export function AskWorkRate() {
     setVoicePreferenceSaving(true);
     setVoicePreferenceError(null);
     try {
-      const preference = await assistantApi.setVoicePreference(enabled);
-      setVoiceRepliesEnabled(preference.voiceRepliesEnabled);
+      const preference = await assistantApi.setVoicePreference({ voiceRepliesEnabled: enabled });
+      setVoicePreference(preference);
       setVoicePreferenceReady(true);
       if (!enabled && voice.state !== "idle") {
         try {
@@ -303,6 +325,18 @@ export function AskWorkRate() {
     }
   };
 
+  const updateVoiceAudioSettings = (changes: Partial<AssistantVoiceAudioPreferences>) => {
+    if (!userId) return;
+    const next = parseAssistantVoiceAudioPreferences({ ...voiceAudioSettings, ...changes });
+    try {
+      localStorage.setItem(assistantVoiceAudioPreferenceStorageKey(userId), JSON.stringify(next));
+      setVoiceAudioSettings(next);
+      setVoicePreferenceError(null);
+    } catch {
+      setVoicePreferenceError("Audio settings could not be saved in this browser.");
+    }
+  };
+
   const startVoiceConversation = async () => {
     if (!voiceRepliesEnabled || busy !== null || recorder.state !== "idle") return;
     const epoch = epochRef.current.get();
@@ -311,7 +345,7 @@ export function AskWorkRate() {
       if (!current || !epochRef.current.isCurrent(epoch)) return;
       setVoicePreferenceError(null);
       setView("voice");
-      await voice.start(current.id, contextRef.current);
+      await voice.start(current.id, contextRef.current, voiceAudioSettings);
     } catch (error) {
       setVoicePreferenceError(describeAssistantError(error).detail);
     }
@@ -444,6 +478,8 @@ export function AskWorkRate() {
                   <div className="space-y-4" data-testid="view-assistant-voice">
                     <RealtimeVoicePanel
                       state={voice.state}
+                      voiceInputMode={voiceAudioSettings.voiceInputMode}
+                      pushToTalkActive={voice.pushToTalkActive}
                       transcriptLines={voice.transcriptLines}
                       typedText={voice.typedText}
                       microphoneActive={voice.microphoneActive}
@@ -456,6 +492,8 @@ export function AskWorkRate() {
                       onTypedTextChange={voice.setTypedText}
                       onSendText={text => { if (session) void voice.sendText(text, session.id); }}
                       onToggleMicrophone={() => void voice.toggleMicrophone()}
+                      onPushToTalk={voice.setPushToTalk}
+                      onInterruptAssistant={voice.interruptAssistant}
                       onEndConversation={() => void endVoiceConversation()}
                       onRecoverPrevious={() => void voice.recoverPrevious()}
                     />
@@ -489,7 +527,7 @@ export function AskWorkRate() {
                           variant="outline"
                           className="rounded-full"
                           onClick={() => void startVoiceConversation()}
-                          disabled={busy !== null || recorder.state !== "idle" || !voicePreferenceReady}
+                          disabled={busy !== null || recorder.state !== "idle" || !voicePreferenceReady || voicePreferenceSaving}
                           data-testid="button-start-voice-conversation"
                         >
                           <PhoneCall className="mr-2 h-4 w-4" />
@@ -518,6 +556,11 @@ export function AskWorkRate() {
                         {!voiceRepliesEnabled && voicePreferenceReady && <Badge variant="secondary" data-testid="status-voice-replies-off">Off</Badge>}
                       </CardContent>
                     </Card>
+                    <RealtimeVoiceSettings
+                      settings={voiceAudioSettings}
+                      disabled={!voicePreferenceReady || voicePreferenceSaving}
+                      onChange={updateVoiceAudioSettings}
+                    />
 
                     <Collapsible open={transcriptOpen} onOpenChange={setTranscriptOpen}>
                       <div className="flex items-center justify-between">

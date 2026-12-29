@@ -11,7 +11,7 @@ import {
   heartbeatRealtimeCall, recoverRealtimeCall,
 } from "../services/assistant/sessions";
 import { getVoiceReplyPreference, setVoiceReplyPreference } from "../services/assistant/preferences";
-import { buildRealtimeSessionUpdate, createRealtimeCall, hangupRealtimeCall, parseRealtimeSdpOffer } from "../services/assistant/realtime";
+import { buildRealtimeSessionUpdate, createRealtimeCall, DEFAULT_REALTIME_AUDIO_SETTINGS, hangupRealtimeCall, parseRealtimeSdpOffer } from "../services/assistant/realtime";
 
 const router: IRouter = Router();
 const uuid = z.string().uuid();
@@ -26,6 +26,11 @@ const realtimeCallSchema = z.object({
   // because the exact browser offer is sent as the multipart sdp value.
   offerSdp: z.unknown().transform(parseRealtimeSdpOffer),
   context: pageContextSchema,
+  audioSettings: z.object({
+    voiceInputMode: z.enum(["hands_free", "push_to_talk"]),
+    microphonePlacement: z.enum(["near_field", "far_field"]),
+    realtimeVoice: z.enum(["marin", "cedar"]),
+  }).strict().optional(),
 }).strict();
 const realtimeTurnSchema = z.object({
   callId: z.string().trim().min(1).max(200),
@@ -121,16 +126,18 @@ router.patch("/preferences/voice", safe(async (req, res, owner) => {
 router.post("/sessions/:id/realtime", safe(async (req, res, owner) => {
   const id = sessionId.parse(req.params.id);
   const body = realtimeCallSchema.parse(req.body);
-  if (!(await getVoiceReplyPreference(owner)).voiceRepliesEnabled) {
+  const preference = await getVoiceReplyPreference(owner);
+  if (!preference.voiceRepliesEnabled) {
     throw new AssistantError("Turn on Voice replies before starting a voice conversation.", 409);
   }
-  await reserveRealtimeCall(owner, id, body.requestId, body.context);
+  const audioSettings = body.audioSettings ?? DEFAULT_REALTIME_AUDIO_SETTINGS;
+  await reserveRealtimeCall(owner, id, body.requestId, body.context, { inputMode: audioSettings.voiceInputMode });
   let providerCallId: string | undefined;
   try {
-    const call = await createRealtimeCall(body.offerSdp);
+    const call = await createRealtimeCall(body.offerSdp, fetch, undefined, audioSettings);
     providerCallId = call.callId;
     await activateRealtimeCall(owner, id, body.requestId, call.callId);
-    res.json({ ...call, sessionUpdate: buildRealtimeSessionUpdate() });
+    res.json({ ...call, sessionUpdate: buildRealtimeSessionUpdate(audioSettings) });
   } catch (error) {
     if (providerCallId) await hangupRealtimeCall(providerCallId).catch(() => undefined);
     await failRealtimeCallStart(owner, id, body.requestId).catch(() => undefined);

@@ -156,9 +156,24 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   const sessionConfig = buildRealtimeSessionConfig() as any;
   assert.equal(sessionConfig.type, "realtime");
   assert.equal(sessionConfig.model, "gpt-realtime-2.1");
-  assert.equal(update.session.tool_choice, "required");
+  assert.equal(update.session.tool_choice, "auto");
   assert.deepEqual(update.session.output_modalities, ["audio"]);
-  assert.equal(update.session.audio.input.turn_detection.type, "server_vad");
+  assert.equal(update.session.audio.input.turn_detection.type, "semantic_vad");
+  assert.equal(update.session.audio.input.turn_detection.eagerness, "low");
+  assert.equal(update.session.audio.input.turn_detection.interrupt_response, false);
+  assert.deepEqual(update.session.audio.input.noise_reduction, { type: "near_field" });
+  assert.equal(update.session.audio.output.voice, "marin");
+  const pushToTalkConfig = buildRealtimeSessionConfig({
+    voiceInputMode: "push_to_talk",
+    microphonePlacement: "far_field",
+    realtimeVoice: "cedar",
+  }) as any;
+  assert.deepEqual(pushToTalkConfig.audio.input.noise_reduction, { type: "far_field" });
+  assert.equal(pushToTalkConfig.audio.input.turn_detection, null);
+  assert.equal(pushToTalkConfig.audio.output.voice, "cedar");
+  assert.match(sessionConfig.instructions, /southern English accent/);
+  assert.match(sessionConfig.instructions, /Silently discard empty, noise-only, and meaningless audio/i);
+  assert.match(sessionConfig.instructions, /ambiguous hands-free audio/);
   assert.equal(update.session.tools.length, 1);
   assert.equal(update.session.tools[0].name, "submit_workrate_turn");
   assert.equal(Object.hasOwn(update.session.tools[0], "strict"), false);
@@ -358,10 +373,13 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const initial = await request("/preferences/voice");
       assert.equal(initial.status, 200);
       assert.equal(initial.body.voiceRepliesEnabled, false);
-      const enabled = await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
+      const enabled = await request("/preferences/voice", "PATCH", {
+        voiceRepliesEnabled: true,
+      });
       assert.equal(enabled.body.voiceRepliesEnabled, true);
-      assert.equal((await request("/preferences/voice")).body.voiceRepliesEnabled, true);
-      assert.equal((await request("/preferences/voice", "GET", undefined, "owner-b")).body.voiceRepliesEnabled, false);
+      assert.deepEqual((await request("/preferences/voice")).body, enabled.body);
+      const otherOwnerPreference = await request("/preferences/voice", "GET", undefined, "owner-b");
+      assert.equal(otherOwnerPreference.body.voiceRepliesEnabled, false);
       const disabled = await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
       assert.equal(disabled.body.voiceRepliesEnabled, false);
     });
@@ -694,7 +712,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const voiceSessionId = createdVoiceSession.body.id as string;
       const context = { type: "job" as const, id: jobId, page: `/jobs/${jobId}` };
       const requestId = randomUUID();
-      await reserveRealtimeCall("owner-a", voiceSessionId, requestId, context);
+      await reserveRealtimeCall("owner-a", voiceSessionId, requestId, context, { inputMode: "push_to_talk" });
       await activateRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
       plannedTurns.push({ reply: "The Garage Gates job has £360 recorded costs.", tool: null });
       const firstTurn = await processRealtimeTurn("owner-a", voiceSessionId, {
@@ -737,6 +755,50 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(hingeRows.rows.length, 1);
       await finishRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
       await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+    });
+    await t.test("hands-free voice cannot approve or cancel background speech", async () => {
+      const createdVoiceSession = await request("/sessions", "POST", { requestId: randomUUID() });
+      const voiceSessionId = createdVoiceSession.body.id as string;
+      const context = { type: "job" as const, id: jobId, page: `/jobs/${jobId}` };
+      const requestId = randomUUID();
+      await reserveRealtimeCall("owner-a", voiceSessionId, requestId, context, { inputMode: "hands_free" });
+      await activateRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-handsfree-call");
+      plannedTurns.push({
+        reply: "Prepared a £19 parking cost.", tool: "add_job_cost",
+        input: { id: jobId, items: [{ kind: "direct", description: "Parking", amount: 19 }] },
+      });
+      const proposed = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-handsfree-call", toolCallId: "handsfree-parking-1",
+        text: "Add nineteen pounds for parking.",
+        context,
+      });
+      assert.equal(proposed.session.actions.at(-1)?.status, "pending");
+      const before = await pool.query("SELECT id FROM job_other_direct_costs WHERE job_id=$1 AND description='Parking'", [jobId]);
+      const ambientApproval = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-handsfree-call", toolCallId: "handsfree-yes-1",
+        text: "Yes, go ahead.",
+        context,
+      });
+      assert.match(ambientApproval.reply, /haven't changed anything.*hands-free audio can't approve or cancel.*matching change card.*Approve or Cancel/i);
+      assert.match(ambientApproval.reply, /Synthetic Customer's job \(J-\d+\)/i);
+      assert.equal(ambientApproval.session.actions.at(-1)?.status, "pending");
+      const ambientCancellation = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-handsfree-call", toolCallId: "handsfree-cancel-1",
+        text: "No, cancel it.",
+        context,
+      });
+      assert.match(ambientCancellation.reply, /haven't changed anything.*hands-free audio can't approve or cancel.*matching change card.*Approve or Cancel/i);
+      assert.equal(ambientCancellation.session.actions.at(-1)?.status, "pending");
+      const ambientOrdinalApproval = await processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-handsfree-call", toolCallId: "handsfree-ordinal-1",
+        text: "Approve the first one.",
+        context,
+      });
+      assert.match(ambientOrdinalApproval.reply, /haven't changed anything.*hands-free audio can't approve or cancel/i);
+      assert.equal(ambientOrdinalApproval.session.actions.at(-1)?.status, "pending");
+      const after = await pool.query("SELECT id FROM job_other_direct_costs WHERE job_id=$1 AND description='Parking'", [jobId]);
+      assert.equal(after.rows.length, before.rows.length);
+      await finishRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-handsfree-call");
     });
     await t.test("voice recovery handles stale starting/ending/active leases, protects genuinely active calls, rejects failed recovery and blocks delayed cleanup", async () => {
       await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
@@ -2064,7 +2126,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: true });
       const voice = await newSession();
       const voiceRequest = randomUUID();
-      await reserveRealtimeCall("owner-a", voice, voiceRequest, jobPage as never);
+      await reserveRealtimeCall("owner-a", voice, voiceRequest, jobPage as never, { inputMode: "push_to_talk" });
       await activateRealtimeCall("owner-a", voice, voiceRequest, "phase11-call");
       let step = 0;
       const speak = (text: string, context: Record<string, unknown> = jobPage) => processRealtimeTurn("owner-a", voice, {

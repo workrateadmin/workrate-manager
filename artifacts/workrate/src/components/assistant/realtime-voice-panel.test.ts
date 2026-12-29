@@ -66,4 +66,34 @@ describe("RealtimeVoicePanel", () => {
     expect(html).toContain('data-testid="button-recover-voice-session"');
     expect(html).toContain("End previous and reconnect");
   });
+
+  it("makes push-to-talk status clear and exposes a hold control", () => {
+    const html = renderToStaticMarkup(createElement(RealtimeVoicePanel, {
+      ...baseProps,
+      voiceInputMode: "push_to_talk",
+      pushToTalkActive: false,
+      onPushToTalk: () => undefined,
+    }));
+    expect(html).toContain('data-testid="button-push-to-talk"');
+    expect(html).toContain("Hold to speak");
+    expect(html).toContain("audio sends while held");
+    expect(html).toContain("Microphone permission: Active");
+    expect(html).not.toContain("Microphone: Active");
+  });
+
+  it("offers a deliberate hands-free interruption control only while WorkRate is speaking", () => {
+    const speaking = renderToStaticMarkup(createElement(RealtimeVoicePanel, {
+      ...baseProps,
+      state: "speaking",
+      onInterruptAssistant: () => undefined,
+    }));
+    expect(speaking).toContain('data-testid="button-interrupt-assistant"');
+    expect(speaking).toContain('aria-label="Interrupt WorkRate speaking"');
+
+    const listening = renderToStaticMarkup(createElement(RealtimeVoicePanel, {
+      ...baseProps,
+      onInterruptAssistant: () => undefined,
+    }));
+    expect(listening).not.toContain('data-testid="button-interrupt-assistant"');
+  });
 });

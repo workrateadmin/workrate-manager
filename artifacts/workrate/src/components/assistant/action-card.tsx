@@ -95,9 +95,9 @@ export function ActionCard({ action, history = [], busy, onDecide, onOpen }: {
         )}
         {pending && (
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" disabled={busy || (editing && invalid)} onClick={() => onDecide("approve", editing ? draft : undefined)} data-testid={`button-approve-${action.id}`}><Check className="mr-1 h-4 w-4" />{editing ? "Approve changes" : "Approve"}</Button>
+            <Button size="sm" aria-label={`Approve ${action.preview ?? view.title}`} disabled={busy || (editing && invalid)} onClick={() => onDecide("approve", editing ? draft : undefined)} data-testid={`button-approve-${action.id}`}><Check className="mr-1 h-4 w-4" />{editing ? "Approve changes" : "Approve"}</Button>
             <Button size="sm" variant="outline" disabled={busy} onClick={() => { setEditing(!editing); setDraft(structuredClone(action.input)); }} data-testid={`button-edit-${action.id}`}><Pencil className="mr-1 h-4 w-4" />{editing ? "Discard edits" : "Edit"}</Button>
-            <Button size="sm" variant="ghost" disabled={busy} onClick={() => onDecide("cancel")} data-testid={`button-cancel-${action.id}`}><X className="mr-1 h-4 w-4" />Cancel</Button>
+            <Button size="sm" variant="ghost" aria-label={`Cancel ${action.preview ?? view.title}`} disabled={busy} onClick={() => onDecide("cancel")} data-testid={`button-cancel-${action.id}`}><X className="mr-1 h-4 w-4" />Cancel</Button>
           </div>
         )}
       </CardContent>

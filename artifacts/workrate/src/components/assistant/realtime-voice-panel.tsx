@@ -1,4 +1,4 @@
-import type { FormEvent } from "react";
+import { useRef, type FormEvent, type KeyboardEvent } from "react";
 import { Alert, AlertDescription, AlertTitle } from "@workspace/memphis-bold/components/ui/alert";
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
@@ -9,7 +9,7 @@ import { Button } from "@workspace/memphis-bold/components/ui/button";
 import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
 import { Input } from "@workspace/memphis-bold/components/ui/input";
 import { cn } from "@workspace/memphis-bold/lib/utils";
-import { AlertCircle, AudioLines, LoaderCircle, Mic, MicOff, PhoneOff } from "lucide-react";
+import { AlertCircle, AudioLines, LoaderCircle, Mic, MicOff, PhoneOff, Square } from "lucide-react";
 import type { AssistantVoiceRecoveryConflict } from "@/lib/assistant-api";
 
 export type RealtimeVoiceState =
@@ -30,6 +30,8 @@ export type RealtimeTranscriptLine = {
 
 export type RealtimeVoicePanelProps = {
   state: RealtimeVoiceState;
+  voiceInputMode?: "hands_free" | "push_to_talk";
+  pushToTalkActive?: boolean;
   transcriptLines: readonly RealtimeTranscriptLine[];
   typedText: string;
   microphoneActive: boolean;
@@ -42,6 +44,8 @@ export type RealtimeVoicePanelProps = {
   onTypedTextChange: (value: string) => void;
   onSendText: (text: string) => void;
   onToggleMicrophone: () => void;
+  onPushToTalk?: (active: boolean, commitOnRelease?: boolean) => void;
+  onInterruptAssistant?: () => void;
   onEndConversation: () => void;
   onRecoverPrevious?: () => void;
   className?: string;
@@ -57,13 +61,15 @@ const statePresentation: Record<RealtimeVoiceState, {
   connecting: { label: "Connecting", detail: "Getting your voice session ready.", colorClass: "bg-muted text-muted-foreground", isActive: true },
   listening: { label: "Listening", detail: "Go ahead. WorkRate is listening.", colorClass: "bg-primary text-primary-foreground", isActive: true },
   thinking: { label: "Thinking", detail: "WorkRate is working on a response.", colorClass: "bg-accent text-accent-foreground", isActive: true },
-  speaking: { label: "Speaking", detail: "WorkRate is speaking. You can read the transcript below.", colorClass: "bg-secondary text-secondary-foreground", isActive: true },
+  speaking: { label: "Speaking", detail: "WorkRate is speaking. Select Stop speaking to interrupt; background audio will not interrupt it.", colorClass: "bg-secondary text-secondary-foreground", isActive: true },
   paused: { label: "Paused", detail: "Microphone paused. You can still type a message.", colorClass: "bg-muted text-muted-foreground", isActive: false },
   error: { label: "Voice unavailable", detail: "Voice is unavailable. You can continue by typing.", colorClass: "bg-destructive text-destructive-foreground", isActive: false },
 };
 
 export function RealtimeVoicePanel({
   state,
+  voiceInputMode = "hands_free",
+  pushToTalkActive = false,
   transcriptLines,
   typedText,
   microphoneActive,
@@ -76,10 +82,13 @@ export function RealtimeVoicePanel({
   onTypedTextChange,
   onSendText,
   onToggleMicrophone,
+  onPushToTalk,
+  onInterruptAssistant,
   onEndConversation,
   onRecoverPrevious,
   className,
 }: RealtimeVoicePanelProps) {
+  const keyboardActivationRef = useRef(false);
   const presentation = statePresentation[state];
   const ageSeconds = Math.floor(Math.max(0, recoveryConflict?.ageMs ?? 0) / 1000);
   const ageText = ageSeconds < 60
@@ -104,7 +113,11 @@ export function RealtimeVoicePanel({
     >
       <header className="space-y-1">
         <h2 className="text-xl font-bold">Voice conversation</h2>
-        <p className="text-sm text-muted-foreground">Hands-free help for your jobs, quotes, costs and appointments.</p>
+        <p className="text-sm text-muted-foreground">
+          {voiceInputMode === "push_to_talk"
+            ? "Hold to speak. WorkRate sends microphone audio only while the button is held."
+            : "Hands-free help for your jobs, quotes, costs and appointments."}
+        </p>
       </header>
 
       <div className="flex flex-col items-center gap-4 py-2" data-testid="voice-status">
@@ -129,8 +142,12 @@ export function RealtimeVoicePanel({
         <div className="space-y-1 text-center">
           <p className="text-2xl font-bold" data-testid="text-voice-state" aria-live="polite">{presentation.label}</p>
           <p className="text-sm text-muted-foreground" data-testid="text-voice-guidance">{presentation.detail}</p>
-          <p className="text-sm font-medium" data-testid="status-microphone-activity" aria-label={`Microphone ${microphoneActive ? "active" : "inactive"}`}>
-            Microphone: {microphoneActive ? "Active" : "Off"}
+          <p className="text-sm font-medium" data-testid="status-microphone-activity" aria-label={voiceInputMode === "push_to_talk"
+            ? `Microphone permission ${microphoneActive ? "active" : "inactive"}`
+            : `Microphone ${microphoneActive ? "active" : "inactive"}`}>
+            {voiceInputMode === "push_to_talk"
+              ? `Microphone permission: ${microphoneActive ? "Active — audio sends while held" : "Off"}`
+              : `Microphone: ${microphoneActive ? "Active" : "Off"}`}
           </p>
         </div>
       </div>
@@ -232,6 +249,64 @@ export function RealtimeVoicePanel({
           {isSendingText ? "Sending…" : "Send"}
         </Button>
       </form>
+
+      {voiceInputMode === "push_to_talk" && state !== "paused" && state !== "connecting" && state !== "error" && onPushToTalk && (
+        <Button
+          type="button"
+          variant={pushToTalkActive ? "default" : "outline"}
+          className="min-h-14 touch-none select-none"
+          aria-label={pushToTalkActive ? "Release to stop sending microphone audio" : "Hold to speak"}
+          aria-pressed={pushToTalkActive}
+          disabled={state === "thinking"}
+          data-testid="button-push-to-talk"
+          onPointerDown={event => {
+            event.preventDefault();
+            event.currentTarget.setPointerCapture(event.pointerId);
+            onPushToTalk(true);
+          }}
+          onPointerUp={() => onPushToTalk(false, true)}
+          onPointerCancel={() => onPushToTalk(false, false)}
+          onLostPointerCapture={() => onPushToTalk(false, false)}
+          onBlur={() => {
+            keyboardActivationRef.current = false;
+            onPushToTalk(false, false);
+          }}
+          onKeyDown={(event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.repeat || (event.key !== " " && event.key !== "Enter")) return;
+            event.preventDefault();
+            keyboardActivationRef.current = true;
+            onPushToTalk(true);
+          }}
+          onKeyUp={(event: KeyboardEvent<HTMLButtonElement>) => {
+            if (event.key !== " " && event.key !== "Enter") return;
+            event.preventDefault();
+            onPushToTalk(false, true);
+            window.setTimeout(() => { keyboardActivationRef.current = false; }, 100);
+          }}
+          onClick={event => {
+            if (event.detail === 0 && !keyboardActivationRef.current) {
+              onPushToTalk(!pushToTalkActive, pushToTalkActive);
+            } else if (event.detail === 0) {
+              keyboardActivationRef.current = false;
+            }
+          }}
+        >
+          <Mic aria-hidden="true" />
+          {pushToTalkActive ? "Speaking — release to send" : "Hold to speak"}
+        </Button>
+      )}
+
+      {voiceInputMode === "hands_free" && state === "speaking" && onInterruptAssistant && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onInterruptAssistant}
+          aria-label="Interrupt WorkRate speaking"
+          data-testid="button-interrupt-assistant"
+        >
+          <Square aria-hidden="true" /> Stop speaking
+        </Button>
+      )}
 
       <footer className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         <Button

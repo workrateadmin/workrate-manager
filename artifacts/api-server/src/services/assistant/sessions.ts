@@ -601,6 +601,7 @@ function describeVoiceConflict(
 type ReserveOptions = {
   now?: () => Date;
   hangup?: typeof hangupRealtimeCall;
+  inputMode?: "hands_free" | "push_to_talk";
 };
 
 function isStaleBlocker(call: NonNullable<SessionState["voiceCall"]>, nowMs: number) {
@@ -681,6 +682,7 @@ export async function reserveRealtimeCall(
     const startedAt = now.toISOString();
     state.voiceCall = {
       status: "starting", requestId, context, startedAt,
+      inputMode: options.inputMode ?? "hands_free",
       lastHeartbeatAt: startedAt, recoveryToken: randomUUID(),
     };
     await tx.update(sessions).set({ state, updatedAt: now }).where(scope(owner, id));
@@ -973,6 +975,25 @@ export async function processRealtimeTurn(
   const requestId = realtimeRequestId(owner, id, input.callId, input.toolCallId);
   if (state.requests.includes(requestId)) return { session: state, ...voiceToolReply(state) };
   const pending = state.actions.filter(action => action.status === "pending");
+  const voiceDecision = isVoiceConfirmation(input.text, "approve") ||
+    isVoiceConfirmation(input.text, "cancel") || Boolean(voiceOrdinalDecision(input.text));
+  if (pending.length > 0 && voiceDecision && state.voiceCall.inputMode !== "push_to_talk") {
+    const target = pending.length === 1
+      ? pending[0].preview ?? pending[0].title
+      : pendingList(pending);
+    const reply = `I haven't changed anything. For safety, hands-free audio can't approve or cancel ${target}. Review the matching change card and use its Approve or Cancel button, or start push-to-talk and hold the microphone button while you say your choice.`;
+    const updated = await locked(owner, id, async (_tx, current) => {
+      if (!current.requests.includes(requestId)) {
+        current.messages.push(
+          { id: requestId, role: "user", content: input.text },
+          { id: `voice-reply:${requestId}`, role: "assistant", content: reply },
+        );
+        current.requests.push(requestId);
+      }
+      return current;
+    });
+    return { session: updated, reply, approvalRequired: true };
+  }
   if (pending.length === 1 && isVoiceConfirmation(input.text, "approve")) {
     const updated = await decideAction(owner, id, pending[0].id, "approve", undefined, { requestId, text: input.text });
     return { session: updated, ...voiceToolReply(updated) };
