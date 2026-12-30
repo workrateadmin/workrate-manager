@@ -68,7 +68,7 @@ async function reserveProvider(owner: string, sessionId: string, requestId: stri
     const [existing] = await tx.select({ outcome: audit.outcome }).from(audit).where(and(eq(audit.sessionId, sessionId), eq(audit.requestId, requestId))).limit(1);
     if (existing) throw new AssistantError(existing.outcome === "failed"
       ? "The previous attempt failed without changing records. Edit your message and send it again to start a new attempt."
-      : "This request is already being processed. Reload the conversation to see its saved result.", 409);
+      : "I'm already working on that request. You don't need to submit it again.", 409);
     const since = new Date(); since.setUTCHours(0, 0, 0, 0);
     const [usage] = await tx.select({ count: sql<number>`count(*)::int` }).from(audit)
       .where(and(eq(audit.ownerUserId, owner), eq(audit.action, "provider_request"), gte(audit.createdAt, since)));
@@ -185,7 +185,7 @@ export function assertActionTarget(state: SessionState, action: Action, text: st
     const record = current && typeof current === "object" ? current as Record<string, unknown> : {};
     // Another Job's page wins. Cost identifiers must come from a successful, tenant-authorized read.
     if (context.type === "job" && (context.id !== jobId || Number(record.id) !== jobId)) {
-      throw new AssistantError("Open the Job whose cost you want to correct. WorkRate will not guess the Job.");
+      throw new AssistantError("Open the Job whose cost you want to correct. I won't guess which Job you mean.");
     }
     const lastRead = [...state.actions].reverse().find(item =>
       item.tool === "read_job_costs" && item.status === "succeeded" && Number(item.input.id) === jobId,
@@ -273,9 +273,11 @@ export async function processMessage(owner: string, id: string, input: { request
   if (old.messages.length >= 500) throw new AssistantError("This conversation is full. Start a new conversation; your quote data is already saved.", 409);
   // Keep captured text even if the model times out or the browser loses signal.
   // A saved user message is not an executed business action.
-  await locked(owner, id, async (_tx, state) => {
+  const captured = await locked(owner, id, async (_tx, state) => {
     if (!state.messages.some(m => m.id === input.requestId)) state.messages.push({ id: input.requestId, role: "user", content: input.text });
+    return state;
   });
+  if (captured.requests.includes(input.requestId)) return captured;
   const reservation = `model:${input.requestId}`;
   await reserveProvider(owner, id, reservation);
   const entitlement = await tenantEntitlements(owner);
@@ -1050,6 +1052,14 @@ export async function processRealtimeTurn(
   } catch (error) {
     if (error instanceof AssistantError && error.status < 500) {
       const recovered = await readSession(owner, id);
+      if (error.message === "I'm already working on that request. You don't need to submit it again.") {
+        if (recovered.requests.includes(requestId)) return { session: recovered, ...voiceToolReply(recovered) };
+        return {
+          session: recovered,
+          reply: "I'm already working on that request. I'll confirm the result when it's ready.",
+          approvalRequired: recovered.actions.some(action => action.status === "pending"),
+        };
+      }
       return {
         session: recovered,
         reply: safeSpokenText(error.message),
@@ -1079,7 +1089,7 @@ export async function decideAction(
     if (action.status !== "pending") return state; // concurrent/retried approvals execute only once
     if (decision === "cancel") {
       action.status = "cancelled";
-      if (voiceTurn) state.messages.push({ id: `voice-reply:${voiceTurn.requestId}`, role: "assistant", content: "Cancelled. Nothing was changed." });
+       if (voiceTurn) state.messages.push({ id: `voice-reply:${voiceTurn.requestId}`, role: "assistant", content: "I've cancelled that proposed change. Nothing was changed." });
       await logAction(tx, owner, state, action, "cancelled", action.id);
       return state;
     }

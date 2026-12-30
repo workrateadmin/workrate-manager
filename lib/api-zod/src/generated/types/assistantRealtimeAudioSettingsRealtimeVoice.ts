@@ -12,4 +12,5 @@ export type AssistantRealtimeAudioSettingsRealtimeVoice = typeof AssistantRealti
 export const AssistantRealtimeAudioSettingsRealtimeVoice = {
   marin: 'marin',
   cedar: 'cedar',
+  ballad: 'ballad',
 } as const;

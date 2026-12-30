@@ -59,9 +59,9 @@ const statePresentation: Record<RealtimeVoiceState, {
 }> = {
   idle: { label: "Ready", detail: "Start speaking when you are ready.", colorClass: "bg-muted text-muted-foreground", isActive: false },
   connecting: { label: "Connecting", detail: "Getting your voice session ready.", colorClass: "bg-muted text-muted-foreground", isActive: true },
-  listening: { label: "Listening", detail: "Go ahead. WorkRate is listening.", colorClass: "bg-primary text-primary-foreground", isActive: true },
-  thinking: { label: "Thinking", detail: "WorkRate is working on a response.", colorClass: "bg-accent text-accent-foreground", isActive: true },
-  speaking: { label: "Speaking", detail: "WorkRate is speaking. Select Stop speaking to interrupt; background audio will not interrupt it.", colorClass: "bg-secondary text-secondary-foreground", isActive: true },
+  listening: { label: "Listening", detail: "Go ahead. I'm listening.", colorClass: "bg-primary text-primary-foreground", isActive: true },
+  thinking: { label: "Thinking", detail: "I'm preparing a response.", colorClass: "bg-accent text-accent-foreground", isActive: true },
+  speaking: { label: "Speaking", detail: "I'm speaking. Select Stop speaking to interrupt; background audio will not interrupt me.", colorClass: "bg-secondary text-secondary-foreground", isActive: true },
   paused: { label: "Paused", detail: "Microphone paused. You can still type a message.", colorClass: "bg-muted text-muted-foreground", isActive: false },
   error: { label: "Voice unavailable", detail: "Voice is unavailable. You can continue by typing.", colorClass: "bg-destructive text-destructive-foreground", isActive: false },
 };
@@ -192,7 +192,7 @@ export function RealtimeVoicePanel({
                         <AlertDialogHeader>
                           <AlertDialogTitle>End the previous voice conversation?</AlertDialogTitle>
                           <AlertDialogDescription>
-                            WorkRate will ask OpenAI to end the previous call if it has a provider call ID. If it is still active on another tab or device, that conversation will be disconnected. WorkRate will reconnect here only after it confirms the previous session is released.
+                            I'll ask the voice service to end the previous call. If it is still active on another tab or device, that conversation will disconnect. I'll reconnect here only after I confirm the previous session has ended.
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
@@ -301,7 +301,7 @@ export function RealtimeVoicePanel({
           type="button"
           variant="outline"
           onClick={onInterruptAssistant}
-          aria-label="Interrupt WorkRate speaking"
+          aria-label="Interrupt me"
           data-testid="button-interrupt-assistant"
         >
           <Square aria-hidden="true" /> Stop speaking

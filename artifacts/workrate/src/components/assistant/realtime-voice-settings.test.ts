@@ -23,5 +23,6 @@ describe("RealtimeVoiceSettings", () => {
     expect(html).toContain("Saved in this browser");
     expect(html).toContain("audio only while you hold the button");
     expect(html).toContain("Noise reduction does not identify a specific speaker.");
+    expect(html).toContain("Try Ballad for a more British sound.");
   });
 });

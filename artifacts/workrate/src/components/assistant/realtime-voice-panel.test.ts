@@ -88,7 +88,7 @@ describe("RealtimeVoicePanel", () => {
       onInterruptAssistant: () => undefined,
     }));
     expect(speaking).toContain('data-testid="button-interrupt-assistant"');
-    expect(speaking).toContain('aria-label="Interrupt WorkRate speaking"');
+    expect(speaking).toContain('aria-label="Interrupt me"');
 
     const listening = renderToStaticMarkup(createElement(RealtimeVoicePanel, {
       ...baseProps,

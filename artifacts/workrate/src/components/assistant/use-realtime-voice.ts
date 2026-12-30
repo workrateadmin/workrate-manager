@@ -12,7 +12,7 @@ type VoiceEvent = Record<string, unknown>;
 const DEFAULT_AUDIO_PREFERENCES: AssistantVoiceAudioPreferences = {
   voiceInputMode: "hands_free",
   microphonePlacement: "near_field",
-  realtimeVoice: "marin",
+  realtimeVoice: "ballad",
 };
 const MIN_PUSH_TO_TALK_HOLD_MS = 120;
 const MAX_PUSH_TO_TALK_HOLD_MS = 60_000;
@@ -674,13 +674,13 @@ export function useRealtimeVoice(
           requestId: newRequestId(), text: content, context: contextRef.current(),
         });
         const pending = session.actions.some(action => action.status === "pending");
-        const latest = [...session.messages].reverse().find(message => message.role === "assistant")?.content ?? "WorkRate saved the response.";
-        const reply = pending ? "WorkRate prepared a change. Review and approve it on screen."
+        const latest = [...session.messages].reverse().find(message => message.role === "assistant")?.content ?? "I couldn't find a saved response. Check the conversation before trying again.";
+        const reply = pending ? "I've prepared a change. Review and approve it on screen."
           : latest.replace(/\n\s*\n(?:\{|\[)[\s\S]*$/m, "").trim();
         addTranscript({ id: `typed-reply:${newRequestId()}`, speaker: "assistant", text: reply });
         onTurnRef.current({ session, reply, approvalRequired: pending });
         setTypedText("");
-        setSessionError("Live voice is unavailable. Your message used WorkRate's quiet text workflow.");
+        setSessionError("Live voice is unavailable. Your message was sent using text instead.");
         setState("error");
       } catch (error) {
         setSessionError(messageFrom(error));

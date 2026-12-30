@@ -3,7 +3,7 @@ import type { AssistantVoiceAudioPreferences } from "@/lib/assistant-api";
 export const DEFAULT_ASSISTANT_VOICE_AUDIO_PREFERENCES: AssistantVoiceAudioPreferences = {
   voiceInputMode: "hands_free",
   microphonePlacement: "near_field",
-  realtimeVoice: "marin",
+  realtimeVoice: "ballad",
 };
 
 export function assistantVoiceAudioPreferenceStorageKey(ownerId: string): string {
@@ -16,7 +16,9 @@ export function parseAssistantVoiceAudioPreferences(value: unknown): AssistantVo
   return {
     voiceInputMode: settings.voiceInputMode === "push_to_talk" ? "push_to_talk" : "hands_free",
     microphonePlacement: settings.microphonePlacement === "far_field" ? "far_field" : "near_field",
-    realtimeVoice: settings.realtimeVoice === "cedar" ? "cedar" : "marin",
+    realtimeVoice: settings.realtimeVoice === "cedar" || settings.realtimeVoice === "ballad"
+      ? settings.realtimeVoice
+      : "marin",
   };
 }
 

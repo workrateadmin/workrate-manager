@@ -29,7 +29,7 @@ const realtimeCallSchema = z.object({
   audioSettings: z.object({
     voiceInputMode: z.enum(["hands_free", "push_to_talk"]),
     microphonePlacement: z.enum(["near_field", "far_field"]),
-    realtimeVoice: z.enum(["marin", "cedar"]),
+    realtimeVoice: z.enum(["marin", "cedar", "ballad"]),
   }).strict().optional(),
 }).strict();
 const realtimeTurnSchema = z.object({

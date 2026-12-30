@@ -403,7 +403,7 @@ export function AskWorkRate() {
               </div>
               <DialogDescription className="text-xs text-muted-foreground">
                 {view === "voice"
-                  ? "Speak naturally, or type. WorkRate keeps this conversation in the current Assistant session."
+                  ? "Speak naturally, or type. I keep this conversation in your current Assistant session."
                   : capture
                     ? "Draft capture is on: notes save to a draft quote automatically. Everything else waits for your approval."
                     : "Nothing changes until you approve it, unless you turn on draft capture."}

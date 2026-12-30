@@ -162,7 +162,7 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.equal(update.session.audio.input.turn_detection.eagerness, "low");
   assert.equal(update.session.audio.input.turn_detection.interrupt_response, false);
   assert.deepEqual(update.session.audio.input.noise_reduction, { type: "near_field" });
-  assert.equal(update.session.audio.output.voice, "marin");
+  assert.equal(update.session.audio.output.voice, "ballad");
   const pushToTalkConfig = buildRealtimeSessionConfig({
     voiceInputMode: "push_to_talk",
     microphonePlacement: "far_field",
@@ -171,9 +171,11 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.deepEqual(pushToTalkConfig.audio.input.noise_reduction, { type: "far_field" });
   assert.equal(pushToTalkConfig.audio.input.turn_detection, null);
   assert.equal(pushToTalkConfig.audio.output.voice, "cedar");
-  assert.match(sessionConfig.instructions, /southern English accent/);
+  assert.match(sessionConfig.instructions, /British English with recognizably southern English pronunciation/);
   assert.match(sessionConfig.instructions, /Silently discard empty, noise-only, and meaningless audio/i);
   assert.match(sessionConfig.instructions, /ambiguous hands-free audio/);
+  assert.match(sessionConfig.instructions, /Speak as I\/me\/my/);
+  assert.match(sessionConfig.instructions, /Never describe WorkRate as a separate person or actor/);
   assert.equal(update.session.tools.length, 1);
   assert.equal(update.session.tools[0].name, "submit_workrate_turn");
   assert.equal(Object.hasOwn(update.session.tools[0], "strict"), false);
@@ -215,6 +217,9 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   const serializedSession = JSON.parse(session);
   assert.equal(serializedSession.type, "realtime");
   assert.equal(serializedSession.model, "gpt-realtime-2.1");
+  assert.equal(serializedSession.audio.output.voice, "ballad");
+  assert.match(serializedSession.instructions, /British English with recognizably southern English pronunciation/);
+  assert.match(serializedSession.instructions, /If greeted, reply in first person/);
   assert.equal(serializedSession.tools[0].name, "submit_workrate_turn");
   assert.equal(Object.hasOwn(serializedSession.tools[0], "strict"), false);
   assert.deepEqual(serializedSession.tools[0].parameters, {
@@ -397,6 +402,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const action = res.body.actions.at(-1);
       const results = await Promise.all([approve(action.id), approve(action.id)]);
       assert.equal(results[0].status, 200);
+      assert.match(results[0].body.actions.at(-1).result.text, /^I've created an enquiry for Synthetic Customer\./);
       const rows = (await pool.query("select * from enquiries")).rows;
       assert.equal(rows.length, 1); enquiryId = rows[0].id;
       assert.equal(rows[0].owner_user_id, "owner-a");
@@ -418,6 +424,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(approved.body.actions.at(-1).result.href, `/quotes/manual/${quoteId}`);
       assert.equal(approved.body.selectedRecord.type, "quote");
       assert.equal(approved.body.selectedRecord.id, quoteId);
+      assert.match(approved.body.actions.at(-1).result.text, /^I've saved a draft quote for Synthetic Customer\./);
       const branding = JSON.parse(row.branding_snapshot);
       assert.equal(branding.manualQuoteDetails.customerName, quoteInput.customerName);
       assert.equal(branding.name, "Synthetic A");
@@ -429,6 +436,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal((await request(`/sessions/${id}/capture`, "PATCH", { enabled: true, quoteId })).status, 200);
       const first = await turn("Width 2400 mm", "update_draft_quote", { id: quoteId, measurements: [{ label: "Width", value: 2400, unit: "mm", source: "2400 mm" }] });
       assert.equal(first.status, 200, JSON.stringify(first.body)); assert.equal(first.body.activeQuoteId, quoteId);
+      assert.match(first.body.messages.at(-1).content, /^I've saved the draft quote\./);
       const requestId = randomUUID();
       const second = await turn("Actually width 2460 mm", "update_draft_quote", { id: quoteId, measurements: [{ label: "Width", value: 2460, unit: "mm", source: "2460 mm" }] }, { type: "page" }, requestId);
       assert.equal(second.status, 200, JSON.stringify(second.body));
@@ -525,6 +533,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(note.status, 200, JSON.stringify(note.body));
       assert.equal((await pool.query("select notes from jobs where id=$1", [jobId])).rows[0].notes, "Existing note");
       await approve(note.body.actions.at(-1).id);
+      assert.match((await request(`/sessions/${id}`)).body.actions.at(-1).result.text, /^I've added the note to Synthetic Customer's Job J-\d+\./);
       const cost = await turn(`Add £340 materials to job ${jobId}`, "add_job_cost", { id: jobId, kind: "materials", description: "Boards", amount: 340 }, { type: "job", id: jobId });
       assert.equal((await pool.query("select count(*) from job_material_usages")).rows[0].count, "0");
       const costAction = cost.body.actions.at(-1);
@@ -738,23 +747,63 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         context: { type: "page", page: "/assistant" },
       });
       assert.equal(duplicateProposal.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
-      const approved = await processRealtimeTurn("owner-a", voiceSessionId, {
+      const approvalTurn = {
         callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
         text: "Yeah.",
-        context: { type: "page", page: "/assistant" },
-      });
+        context: { type: "page" as const, page: "/assistant" },
+      };
+      const [approved, retriedApproval] = await Promise.all([
+        processRealtimeTurn("owner-a", voiceSessionId, approvalTurn),
+        processRealtimeTurn("owner-a", voiceSessionId, approvalTurn),
+      ]);
       assert.equal(approved.approvalRequired, false);
       assert.match(approved.reply, /I've added £35\.00 for Hinges to Synthetic Customer's Job J-\d+/);
-      const retriedApproval = await processRealtimeTurn("owner-a", voiceSessionId, {
-        callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
-        text: "Yeah.",
-        context: { type: "page", page: "/assistant" },
-      });
+      assert.equal(retriedApproval.approvalRequired, false);
       assert.equal(retriedApproval.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
       const hingeRows = await pool.query("SELECT id FROM job_material_usages WHERE job_id=$1 AND name='Hinges'", [jobId]);
       assert.equal(hingeRows.rows.length, 1);
       await finishRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
       await request("/preferences/voice", "PATCH", { voiceRepliesEnabled: false });
+    });
+    await t.test("concurrent voice retries return the saved result without a duplicate-submission warning", async () => {
+      const createdVoiceSession = await request("/sessions", "POST", { requestId: randomUUID() });
+      const voiceSessionId = createdVoiceSession.body.id as string;
+      const context = { type: "job" as const, id: jobId, page: `/jobs/${jobId}` };
+      const callRequestId = randomUUID();
+      await reserveRealtimeCall("owner-a", voiceSessionId, callRequestId, context, { inputMode: "push_to_talk" });
+      await activateRealtimeCall("owner-a", voiceSessionId, callRequestId, "synthetic-retry-call");
+
+      let releaseProvider!: () => void;
+      let providerStarted!: () => void;
+      const providerGate = new Promise<void>(resolve => { releaseProvider = resolve; });
+      const providerHasStarted = new Promise<void>(resolve => { providerStarted = resolve; });
+      const plansBefore = calls.plan;
+      plannedTurns.push({
+        reply: "Prepared a £28 paint cost.", tool: "add_job_cost",
+        input: { id: jobId, items: [{ kind: "materials", description: "Paint", amount: 28 }] },
+        waitFor: providerGate,
+        onStart: providerStarted,
+      });
+
+      const first = processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-retry-call", toolCallId: "same-tool-call",
+        text: "Add £28 for paint.", context,
+      });
+      await providerHasStarted;
+      const duplicate = processRealtimeTurn("owner-a", voiceSessionId, {
+        callId: "synthetic-retry-call", toolCallId: "same-tool-call",
+        text: "Add £28 for paint.", context,
+      });
+      await new Promise(resolve => setTimeout(resolve, 30));
+      releaseProvider();
+
+      const [firstResult, duplicateResult] = await Promise.all([first, duplicate]);
+      assert.equal(calls.plan, plansBefore + 1, "a duplicate tool call must not invoke the model again");
+      assert.equal(firstResult.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
+      assert.equal(duplicateResult.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
+      assert.match(duplicateResult.reply, /prepared this change for your approval.*Nothing has changed yet/i);
+      assert.doesNotMatch(duplicateResult.reply, /already been submitted|reload the conversation/i);
+      await finishRealtimeCall("owner-a", voiceSessionId, callRequestId, "synthetic-retry-call");
     });
     await t.test("hands-free voice cannot approve or cancel background speech", async () => {
       const createdVoiceSession = await request("/sessions", "POST", { requestId: randomUUID() });
@@ -2095,6 +2144,9 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const moved = await say(calendarSession, "Move that appointment to 3pm");
       assert.equal(moved.actions.at(-1).input.id, event.id);
       assert.match(moved.actions.at(-1).preview, /Fitting visit for Priya Nair/);
+      const movedApproval = await request(`/sessions/${calendarSession}/actions/${moved.actions.at(-1).id}`, "POST", { decision: "approve" });
+      assert.equal(movedApproval.status, 200, JSON.stringify(movedApproval.body));
+      assert.match(movedApproval.body.actions.at(-1).result.text, /^I've updated Fitting visit for Priya Nair\./);
 
       // The real provider puts those IDs in front of the model.
       const hadKey = process.env.OPENAI_API_KEY;
@@ -2103,6 +2155,10 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         setGeneratedQuoteData({ reply: "ok", tool: null } as never);
         await realPlanTurn(moved, "Make it 4pm", { type: "page" }, null);
         const system = (globalThis as any).__lastOpenAIRequest.messages[0].content as string;
+        assert.match(system, /Speak as the active office manager in first person: use I, me, and my/);
+        assert.match(system, /WorkRate is the application you operate, not a separate person or assistant/);
+        assert.match(system, /"I'm updating that now".*"I've updated your enquiry"/);
+        assert.doesNotMatch(system, /WorkRate will return its result/);
         // Stored JSON reorders keys, so read the memory block rather than matching a string.
         const memory = JSON.parse(system.match(/Conversation memory \([^)]*\): (\{.*\})\./)![1]);
         assert.ok(memory.recentItems.some((item: any) => item.kind === "calendar_event" && item.id === event.id), "Event ID must reach the model");

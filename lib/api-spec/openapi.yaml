@@ -3059,7 +3059,7 @@ components:
       properties:
         voiceInputMode: { type: string, enum: [hands_free, push_to_talk] }
         microphonePlacement: { type: string, enum: [near_field, far_field] }
-        realtimeVoice: { type: string, enum: [marin, cedar] }
+        realtimeVoice: { type: string, enum: [marin, cedar, ballad] }
     AssistantRealtimeCallInput:
       type: object
       required: [requestId, offerSdp, context]

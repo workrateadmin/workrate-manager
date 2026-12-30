@@ -1,5 +1,13 @@
 export * from "./manual-quote-postgres-context";
-export const plannedTurns: Array<{ reply: string; tool: string | null; input?: Record<string, unknown> | ((state: any) => Record<string, unknown>); title?: string; throwError?: boolean }> = [];
+export const plannedTurns: Array<{
+  reply: string;
+  tool: string | null;
+  input?: Record<string, unknown> | ((state: any) => Record<string, unknown>);
+  title?: string;
+  throwError?: boolean;
+  waitFor?: Promise<void>;
+  onStart?: () => void;
+}> = [];
 export const observedContexts: unknown[] = [];
 export const calls = { plan: 0, synthesize: 0, audio: 0 };
 export let transcribedText = "Change width to 2460 mm";
@@ -16,6 +24,8 @@ export async function planTurn(_state: unknown, _text: string, context: unknown,
   calls.plan++;
   observedContexts.push({ context, record, trace, options });
   const next = plannedTurns.shift();
+  next?.onStart?.();
+  if (next?.waitFor) await next.waitFor;
   if (next?.throwError) throw new Error("Synthetic provider failure");
   if (!next) {
     if (Array.isArray(trace) && trace.length > 0) return undefined as never;

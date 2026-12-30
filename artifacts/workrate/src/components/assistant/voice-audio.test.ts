@@ -77,7 +77,12 @@ describe("realtime microphone audio handling", () => {
     expect(parseAssistantVoiceAudioPreferences(null)).toEqual({
       voiceInputMode: "hands_free",
       microphonePlacement: "near_field",
-      realtimeVoice: "marin",
+      realtimeVoice: "ballad",
+    });
+    expect(parseAssistantVoiceAudioPreferences({ realtimeVoice: "ballad" })).toEqual({
+      voiceInputMode: "hands_free",
+      microphonePlacement: "near_field",
+      realtimeVoice: "ballad",
     });
   });
 });

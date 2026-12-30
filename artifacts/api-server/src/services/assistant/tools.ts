@@ -511,7 +511,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     case "create_enquiry": {
       const fields = CreateEnquiryBody.parse(args);
       const [row] = await tx.insert(enquiriesTable).values({ ...fields, ownerUserId: userId, status: "new_enquiry", channel: "manual" }).returning();
-      return { text: `Created enquiry for ${row.customerName}.`, href: `/enquiries/${row.id}`, recordType: "enquiry", recordId: row.id };
+      return { text: `I've created an enquiry for ${row.customerName}.`, href: `/enquiries/${row.id}`, recordType: "enquiry", recordId: row.id };
     }
     case "read_enquiry": {
       const row = await ownedEnquiry(tx, userId, Number(args.id));
@@ -564,9 +564,9 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
     }
     case "update_enquiry": {
       const { id, ...updates } = args;
-      await ownedEnquiry(tx, userId, Number(id));
+      const enquiry = await ownedEnquiry(tx, userId, Number(id));
       await tx.update(enquiriesTable).set({ ...updates, updatedAt: new Date() }).where(and(eq(enquiriesTable.id, Number(id)), owner(userId)));
-      return { text: "Updated enquiry customer details.", href: `/enquiries/${id}`, recordType: "enquiry", recordId: Number(id) };
+      return { text: `I've updated ${enquiry.customerName}'s enquiry details.`, href: `/enquiries/${id}`, recordType: "enquiry", recordId: Number(id) };
     }
     case "create_draft_quote": {
       const { measurements, ...fields } = args;
@@ -585,7 +585,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
           updatedAt: new Date(),
         }).where(eq(quotesTable.id, row.id)).returning();
       }
-      return { text: `Saved draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id, data: safeQuote(row) };
+      return { text: `I've saved a draft quote for ${fields.customerName}.`, href: quoteHref(row), recordType: "quote", recordId: row.id, data: safeQuote(row) };
     }
     case "read_quote": {
       const row = await ownedQuote(tx, userId, Number(args.id));
@@ -681,7 +681,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         updates.depositFixed = depositType === "fixed" ? depositFixed : null;
       }
       const [updated] = await tx.update(quotesTable).set(updates).where(eq(quotesTable.id, stored.id)).returning();
-      return { text: "Saved the draft quote. Open the Quote editor to review pricing or issue it.", href: quoteHref(updated), recordType: "quote", recordId: updated.id, data: safeQuote(updated) };
+      return { text: "I've saved the draft quote. Open the Quote editor to review pricing or issue it.", href: quoteHref(updated), recordType: "quote", recordId: updated.id, data: safeQuote(updated) };
     }
     case "read_job": {
       const row = await ownedJob(tx, userId, Number(args.id));
@@ -760,7 +760,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
         ? items.map(item => `Cost #${item.id} (${item.kind}): ${item.description}, ${gbp(item.amount) ?? "amount not recorded"}${"category" in item && item.category ? `, category ${item.category}` : ""}${item.workDate ? `, ${item.workDate}` : ""}${item.editable ? "" : ", not editable through Assistant because it is unconfirmed or linked to financial evidence"}`).join("; ")
         : "No labour, material, or direct costs are recorded.";
       return {
-        text: `Recorded costs for ${job.customerName}'s Job J-${job.id}: ${details}`,
+        text: `I found these recorded costs on ${job.customerName}'s Job J-${job.id}: ${details}`,
         href: `/jobs/${job.id}?tab=costs`, recordType: "job", recordId: job.id,
         data: { jobId: job.id, customerName: job.customerName, projectType: job.projectType, items },
       };
@@ -810,7 +810,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       await tx.execute(sql`select id from jobs where id = ${Number(args.id)} for update`);
       const row = await ownedJob(tx, userId, Number(args.id));
       await tx.update(jobsTable).set({ notes: [row.notes, String(args.note)].filter(Boolean).join("\n\n"), updatedAt: new Date() }).where(eq(jobsTable.id, row.id));
-      return { text: "Added the job note.", href: `/jobs/${row.id}`, recordType: "job", recordId: row.id };
+      return { text: `I've added the note to ${row.customerName}'s Job J-${row.id}.`, href: `/jobs/${row.id}`, recordType: "job", recordId: row.id };
     }
     case "add_job_cost": {
       const job = await ownedJob(tx, userId, Number(args.id));
@@ -931,7 +931,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       const persistedCategory = savedCategory ?? null;
       if (savedDescription !== nextDescription || persistedAmount !== nextAmount
         || (kind === "direct" && persistedCategory !== nextCategory)) {
-        throw new AssistantError("WorkRate could not verify the saved Job cost. Check the record before trying again.", 409);
+        throw new AssistantError("I couldn't verify the saved Job cost. Check the record before trying again.", 409);
       }
       const [company] = await tx.select({ id: companiesTable.id }).from(companiesTable)
         .where(eq(companiesTable.ownerUserId, userId)).limit(1);
@@ -1035,7 +1035,7 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       if (result.kind === "idempotency_conflict") throw new AssistantError("This calendar request conflicts with an earlier request. Reload Schedule before retrying.", 409);
       const event = result.event;
       return {
-        text: `${result.kind === "existing" ? "Calendar event already exists" : "Created calendar event"} for ${event.customerName}: ${event.title} at ${new Date(event.startsAt).toLocaleString("en-GB", { timeZone: "Europe/London" })}.`,
+        text: `${result.kind === "existing" ? "I've confirmed this appointment is already scheduled" : "I've scheduled an appointment"} for ${event.customerName}: ${event.title} at ${new Date(event.startsAt).toLocaleString("en-GB", { timeZone: "Europe/London" })}.`,
         href: event.jobId ? `/jobs/${event.jobId}` : "/schedule",
         recordType: "calendar_event", recordId: event.id, data: event,
       };
@@ -1053,10 +1053,10 @@ export async function executeTool(tx: AssistantTx, userId: string, name: string,
       if (result.kind === "invalid_range") throw new AssistantError("Event end time must be after its start time.");
       return {
         text: result.event.status === "cancelled"
-          ? `Cancelled ${result.event.title} for ${result.event.customerName}.`
+          ? `I've cancelled ${result.event.title} for ${result.event.customerName}.`
           : result.event.status === "completed"
-            ? `Marked ${result.event.title} for ${result.event.customerName} complete.`
-            : `Updated ${result.event.title} for ${result.event.customerName}.`,
+            ? `I've marked ${result.event.title} for ${result.event.customerName} complete.`
+            : `I've updated ${result.event.title} for ${result.event.customerName}.`,
         href: result.event.jobId ? `/jobs/${result.event.jobId}` : "/schedule",
         recordType: "calendar_event", recordId: result.event.id, data: result.event,
       };

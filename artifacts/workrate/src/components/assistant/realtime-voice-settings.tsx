@@ -67,6 +67,7 @@ export function RealtimeVoiceSettings({ settings, disabled, onChange }: Realtime
               <SelectContent>
                 <SelectItem value="marin">Marin</SelectItem>
                 <SelectItem value="cedar">Cedar</SelectItem>
+                <SelectItem value="ballad">Ballad</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -81,6 +82,7 @@ export function RealtimeVoiceSettings({ settings, disabled, onChange }: Realtime
           <p>
             Close microphones use near-field filtering; farther-away microphones use far-field filtering. Noise reduction does not identify a specific speaker.
           </p>
+          <p>Try Ballad for a more British sound. Generated pronunciation can vary.</p>
         </div>
       </CardContent>
     </Card>
