@@ -4,7 +4,11 @@ import path from "path";
 import fs, { mkdirSync } from "fs";
 import sharp from "sharp";
 import multer from "multer";
-import { uploadBufferToStorage, storageServingUrl } from "../lib/storageUpload";
+import {
+  uploadBufferToStorage,
+  storageServingUrl,
+} from "../lib/storageUpload";
+import { withChatMediaAccess } from "../lib/private-storage-access";
 import { db, enquiriesTable, enquiryMessagesTable, enquiryAttachmentsTable, companiesTable } from "@workspace/db";
 import { sendEnquiryConfirmation } from "../services/customer-comms";
 import { eq, sql } from "drizzle-orm";
@@ -783,21 +787,22 @@ router.post(
     // Upload to persistent object storage so the URL is stable across container
     // restarts and autoscale instances. Fall back to the local disk URL only if
     // the GCS upload fails (e.g. storage not yet configured in dev).
-    let publicUrl = fileUrl(req, file.filename);
+    let storedUrl = fileUrl(req, file.filename);
     try {
       const fileBuf = fs.readFileSync(path.join(uploadsDir, file.filename));
       const { objectPath } = await uploadBufferToStorage(fileBuf, file.mimetype);
-      publicUrl = storageServingUrl(req, objectPath);
+      storedUrl = storageServingUrl(req, objectPath);
     } catch (gcsErr) {
       console.error("[upload] GCS upload failed, falling back to local URL:", gcsErr);
     }
+    const publicUrl = withChatMediaAccess(storedUrl, enquiry.id);
 
     const isPdf = file.mimetype === "application/pdf";
 
     // Record in enquiry_attachments table
     await db.insert(enquiryAttachmentsTable).values({
       enquiryId: enquiry.id,
-      url: publicUrl,
+      url: storedUrl,
       filename: file.originalname,
       mimetype: file.mimetype,
       fileSize: file.size,

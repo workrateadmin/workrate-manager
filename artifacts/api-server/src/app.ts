@@ -12,6 +12,7 @@ import {
 import { logger } from "./lib/logger";
 import { hmrcTrustProxySetting } from "./lib/hmrc-security";
 import router from "./routes";
+import localUploadsRouter from "./routes/local-uploads";
 import { billingProvider } from "./services/billing/provider";
 import { apiErrorHandler, requestLogging } from "./lib/http-error-diagnostics";
 
@@ -76,8 +77,9 @@ app.use(
   })),
 );
 
-// Serve uploaded photos
-app.use("/uploads", express.static(uploadsDir));
+// Local uploads are private too; serve only after checking their tenant/enquiry
+// reference instead of exposing the entire disk directory through static files.
+app.use("/uploads", localUploadsRouter);
 
 app.use("/api", router);
 

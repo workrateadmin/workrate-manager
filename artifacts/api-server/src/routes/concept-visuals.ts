@@ -27,6 +27,7 @@ import {
   isStorageUrl,
   parseObjectPath,
 } from "../lib/storageUpload";
+import { withChatMediaAccess } from "../lib/private-storage-access";
 
 const router: IRouter = Router();
 
@@ -469,7 +470,10 @@ router.get("/chat/:token/concept-visual/:conceptId", async (req: Request, res: R
   res.json({
     conceptId: concept.id,
     status: concept.status,
-    imageUrl: concept.generatedImageUrl ?? null,
+    imageUrl: concept.generatedImageUrl
+      && (isStorageUrl(concept.generatedImageUrl) || /\/uploads\/[^/]+$/.test(concept.generatedImageUrl))
+      ? withChatMediaAccess(concept.generatedImageUrl, concept.enquiryId)
+      : null,
   });
 });
 
