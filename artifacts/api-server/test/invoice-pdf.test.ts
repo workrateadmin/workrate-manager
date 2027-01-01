@@ -58,6 +58,8 @@ test("invoice and both quote origins use the same saved logo and header identity
       assert.ok(!extracted.includes("Later company settings"));
       const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
       assert.match(images, /\bimage\b/, `${index}: uploaded logo not embedded`);
+      assert.match(images, /\bimage\s+16\s+8\b/, `${index}: logo proportions changed`);
+      assert.match(images, /\bsmask\b/, `${index}: transparent logo pixels were not preserved`);
     }
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -93,6 +95,18 @@ test("accepts only canonical uploaded image paths as invoice logos", () => {
     true,
   );
   assert.equal(
+    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.webp"),
+    true,
+  );
+  assert.equal(
+    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.jpg"),
+    true,
+  );
+  assert.equal(
+    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.bin"),
+    true,
+  );
+  assert.equal(
     isAllowedInvoiceLogoObjectPath("/objects/development/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png"),
     true,
   );
@@ -107,8 +121,70 @@ test("accepts only canonical uploaded image paths as invoice logos", () => {
   assert.equal(isAllowedInvoiceLogoObjectPath("/objects/uploads/not-a-uuid.png"), false);
   assert.equal(
     isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.svg"),
+    true,
+  );
+  assert.equal(
+    isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.pdf"),
     false,
   );
+});
+
+test("embeds JPEG, WebP, and legacy SVG storage logos in quotation and invoice PDFs", async () => {
+  const jpegSnapshot = JSON.stringify({
+    ...company,
+    logoUrl: "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.jpg",
+  });
+  const webpSnapshot = JSON.stringify({
+    ...company,
+    logoUrl: "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.webp",
+  });
+  const legacySvgSnapshot = JSON.stringify({
+    ...company,
+    logoUrl: "/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.bin",
+  });
+  const documents = [
+    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-JPEG", company, brandingSnapshot: jpegSnapshot }), transparent: false },
+    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: jpegSnapshot })), transparent: false },
+    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-WEBP", company, brandingSnapshot: webpSnapshot }), transparent: true },
+    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: webpSnapshot })), transparent: true },
+    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-SVG", company, brandingSnapshot: legacySvgSnapshot }), transparent: true },
+    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: legacySvgSnapshot })), transparent: true },
+  ];
+  const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-logo-formats-"));
+  try {
+    for (const [index, document] of documents.entries()) {
+      const filename = path.join(directory, `${index}.pdf`);
+      await writeFile(filename, document.pdf);
+      const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
+      assert.match(images, /\bimage\b/, `document ${index}: uploaded logo was not embedded`);
+      assert.match(images, /\bimage\s+16\s+8\b/, `document ${index}: logo proportions changed`);
+      if (document.transparent) {
+        assert.match(images, /\bsmask\b/, `document ${index}: transparent logo pixels were not preserved`);
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("does not rasterize an SVG logo that references a remote image", async () => {
+  const pdf = await renderQuotePdf({
+    quoteRef: "QUOTE-REMOTE-SVG",
+    company,
+    brandingSnapshot: JSON.stringify({
+      ...company,
+      logoUrl: "/objects/production/uploads/b3b13f30-aa5a-4220-9b70-c1583b7deb46.bin",
+    }),
+  });
+  const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-unsafe-logo-"));
+  try {
+    const filename = path.join(directory, "quote.pdf");
+    await writeFile(filename, pdf);
+    const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
+    assert.doesNotMatch(images, /\bimage\b/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 });
 
 async function pdfText(input: InvoicePdfInput): Promise<{ buffer: Buffer; text: string; pages: number }> {

@@ -72,6 +72,53 @@ export async function downloadBufferFromStorage(objectPath: string): Promise<Buf
   return buffer;
 }
 
+const LOGO_OBJECT_PATH =
+  /^\/objects\/(?:(?:development|staging|production)\/)?uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|svg|bin)$/i;
+const MAX_LOGO_BYTES = 5 * 1024 * 1024;
+
+/**
+ * Read a company logo from the existing uploads namespace. The canonical
+ * environment resolver remains the authority for bucket and environment
+ * isolation; MIME and size checks prevent unrelated uploaded files from being
+ * treated as logos. SVG uploads historically use a .bin suffix.
+ */
+export async function downloadLogoBufferFromStorage(objectPath: string): Promise<Buffer> {
+  if (!LOGO_OBJECT_PATH.test(objectPath)) {
+    throw new Error("Company logo path is not an allowed uploaded image.");
+  }
+
+  const resolved = resolvePrivateObjectPath(objectPath);
+  const file = objectStorageClient.bucket(resolved.bucketId).file(resolved.objectName);
+  const [metadata] = await file.getMetadata();
+  const contentType = String(metadata.contentType ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  const extension = objectPath.slice(objectPath.lastIndexOf(".") + 1).toLowerCase();
+  const allowedTypesByExtension: Record<string, ReadonlySet<string>> = {
+    png: new Set(["image/png"]),
+    jpg: new Set(["image/jpeg", "image/jpg"]),
+    jpeg: new Set(["image/jpeg", "image/jpg"]),
+    webp: new Set(["image/webp"]),
+    svg: new Set(["image/svg+xml"]),
+    bin: new Set(["image/svg+xml"]),
+  };
+  if (!allowedTypesByExtension[extension]?.has(contentType)) {
+    throw new Error("Stored company logo has an unsupported image type.");
+  }
+
+  const size = Number(metadata.size);
+  if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_LOGO_BYTES) {
+    throw new Error("Stored company logo exceeds the allowed size.");
+  }
+
+  const [buffer] = await file.download();
+  if (buffer.length !== size || buffer.length > MAX_LOGO_BYTES) {
+    throw new Error("Stored company logo size did not match its metadata.");
+  }
+  return buffer;
+}
+
 /**
  * Construct the full HTTPS serving URL for an objectPath.
  * Uses the host from the incoming request.

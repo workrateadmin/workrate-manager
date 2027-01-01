@@ -1,5 +1,6 @@
 import PDFDocument from "pdfkit";
-import { downloadBufferFromStorage, isStorageUrl, parseObjectPath } from "../lib/storageUpload";
+import sharp from "sharp";
+import { downloadLogoBufferFromStorage, isStorageUrl, parseObjectPath } from "../lib/storageUpload";
 import { resolveDocumentBranding } from "../lib/document-branding";
 
 type PdfBranding = {
@@ -140,8 +141,15 @@ function parseLines(value: unknown): PdfLine[] {
 }
 
 export function isAllowedInvoiceLogoObjectPath(objectPath: string): boolean {
-  return /^\/objects\/(?:(?:development|staging|production)\/)?uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:png|jpe?g)$/i.test(
+  return /^\/objects\/(?:(?:development|staging|production)\/)?uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|svg|bin)$/i.test(
     objectPath,
+  );
+}
+
+function hasUnsafeSvgReferences(source: Buffer): boolean {
+  const svg = source.toString("utf8");
+  return /<\?xml-stylesheet\b|<!DOCTYPE\b|<!ENTITY\b|<\s*(?:script|foreignObject|iframe|object|embed)\b|@import\b|(?:^|[\s:])(?:href|xlink:href)\s*=\s*(["'])(?!#|data:image\/(?:png|jpeg|webp);base64,)[^"']*\1|url\(\s*(["']?)(?!#|data:image\/(?:png|jpeg|webp);base64,)/i.test(
+    svg,
   );
 }
 
@@ -151,7 +159,16 @@ async function loadLogo(logoUrl: string | null | undefined): Promise<Buffer | nu
     if (isStorageUrl(logoUrl) || logoUrl.startsWith("/objects/")) {
       const objectPath = parseObjectPath(logoUrl);
       if (!isAllowedInvoiceLogoObjectPath(objectPath)) return null;
-      return await downloadBufferFromStorage(objectPath);
+      const source = await downloadLogoBufferFromStorage(objectPath);
+      if (
+        /\.(?:svg|bin)$/i.test(objectPath) &&
+        hasUnsafeSvgReferences(source)
+      ) {
+        return null;
+      }
+      // PDFKit does not support WebP or SVG input. Normalizing every allowed
+      // logo to PNG keeps the PDF consistent with the browser preview.
+      return await sharp(source, { limitInputPixels: 40_000_000 }).png().toBuffer();
     }
     // Logos must come from WorkRate object storage. Never make server-side
     // requests to tenant-controlled URLs.
