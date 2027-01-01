@@ -584,6 +584,9 @@ export const GetCompanyResponse = zod.object({
 /**
  * @summary Update company profile
  */
+export const updateCompanyBodyLogoUrlRegExp = new RegExp('^(?:|/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$');
+
+
 export const UpdateCompanyBody = zod.object({
   "name": zod.string().optional(),
   "tradeType": zod.string().optional(),
@@ -594,7 +597,7 @@ export const UpdateCompanyBody = zod.object({
   "minimumProjectValue": zod.number().optional(),
   "typicalLeadTimes": zod.string().optional(),
   "preferredSuppliers": zod.string().optional(),
-  "logoUrl": zod.string().optional(),
+  "logoUrl": zod.string().regex(updateCompanyBodyLogoUrlRegExp).optional(),
   "email": zod.string().optional(),
   "phone": zod.string().optional(),
   "address": zod.string().optional(),
@@ -3273,6 +3276,88 @@ export const DownloadInvoicePdfParams = zod.object({
 })
 
 export const DownloadInvoicePdfResponse = zod.unknown()
+
+
+/**
+ * @summary Preview selected tenant-owned quotes and invoices before logo restoration
+ */
+export const previewDocumentLogoRestorationBodyDocumentIdsItemMultipleOf = 1;
+
+export const previewDocumentLogoRestorationBodyDocumentIdsMax = 500;
+
+
+
+export const PreviewDocumentLogoRestorationBody = zod.object({
+  "documentIds": zod.array(zod.number().min(1).multipleOf(previewDocumentLogoRestorationBodyDocumentIdsItemMultipleOf)).min(1).max(previewDocumentLogoRestorationBodyDocumentIdsMax)
+})
+
+export const previewDocumentLogoRestorationResponsePreviewIdRegExp = new RegExp('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+export const previewDocumentLogoRestorationResponseLogoUrlRegExp = new RegExp('^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+
+
+export const PreviewDocumentLogoRestorationResponse = zod.object({
+  "previewId": zod.string().regex(previewDocumentLogoRestorationResponsePreviewIdRegExp),
+  "companyName": zod.string(),
+  "logoUrl": zod.string().regex(previewDocumentLogoRestorationResponseLogoUrlRegExp),
+  "expiresAt": zod.coerce.date(),
+  "documents": zod.array(zod.object({
+  "id": zod.number(),
+  "documentType": zod.enum(['quote', 'invoice']),
+  "reference": zod.string(),
+  "customerName": zod.string(),
+  "status": zod.string(),
+  "issuedAt": zod.coerce.date().nullable(),
+  "alreadyRestored": zod.boolean()
+}))
+})
+
+
+/**
+ * @summary Restore a verified company logo on a previously previewed document selection
+ */
+export const restoreDocumentLogoBatchBodyPreviewIdRegExp = new RegExp('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+
+
+export const RestoreDocumentLogoBatchBody = zod.object({
+  "previewId": zod.string().regex(restoreDocumentLogoBatchBodyPreviewIdRegExp),
+  "confirmed": zod.boolean()
+})
+
+export const restoreDocumentLogoBatchResponsePreviewIdRegExp = new RegExp('^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+
+
+export const RestoreDocumentLogoBatchResponse = zod.object({
+  "previewId": zod.string().regex(restoreDocumentLogoBatchResponsePreviewIdRegExp),
+  "restoredCount": zod.number(),
+  "unchangedCount": zod.number(),
+  "documentIds": zod.array(zod.number())
+})
+
+
+/**
+ * @summary Explicitly restore the authenticated company's logo on a saved quote or invoice
+ */
+
+
+
+export const RestoreDocumentLogoParams = zod.object({
+  "id": zod.coerce.number().min(1)
+})
+
+export const RestoreDocumentLogoBody = zod.object({
+  "confirmed": zod.boolean()
+})
+
+export const restoreDocumentLogoResponseLogoUrlRegExp = new RegExp('^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$');
+
+
+export const RestoreDocumentLogoResponse = zod.object({
+  "id": zod.number(),
+  "documentId": zod.number(),
+  "logoUrl": zod.string().regex(restoreDocumentLogoResponseLogoUrlRegExp),
+  "restoredAt": zod.coerce.date(),
+  "reused": zod.boolean()
+})
 
 
 /**

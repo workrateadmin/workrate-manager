@@ -5,7 +5,7 @@
  * (not via presigned URLs). This utility wraps the GCS client so both routes
  * can upload and download without sharing implementation details.
  */
-import { randomUUID } from "crypto";
+import { createHash, randomUUID } from "crypto";
 import { objectStorageClient } from "./objectStorage";
 import {
   objectPathForNewObject,
@@ -19,6 +19,19 @@ import { getWorkRatePublicUrl } from "./public-url";
 export interface StorageUploadResult {
   /** e.g. "/objects/development/uploads/{uuid}.png" */
   objectPath: string;
+}
+
+export interface CompanyLogoStorageIdentity {
+  publicId: string;
+  ownerUserId: string;
+  companyId: number;
+}
+
+export interface CompanyLogoStorageRecord extends CompanyLogoStorageIdentity {
+  objectPath: string;
+  contentType: string;
+  fileSizeBytes: number;
+  sha256: string;
 }
 
 /**
@@ -57,6 +70,73 @@ export async function uploadBufferToStorage(
 
   const objectPath = objectPathForNewObject(relativePath, storage);
   return { objectPath };
+}
+
+/**
+ * Upload a company logo with server-authored tenant metadata. Callers must pass
+ * identity from the authenticated request and the owner's company row.
+ */
+export async function uploadCompanyLogoBufferToStorage(
+  buffer: Buffer,
+  contentType: string,
+  identity: CompanyLogoStorageIdentity,
+): Promise<CompanyLogoStorageRecord> {
+  if (!isSupportedCompanyLogoType(contentType)) {
+    throw new Error("Unsupported company logo image type.");
+  }
+  if (buffer.length <= 0 || buffer.length > MAX_LOGO_BYTES) {
+    throw new Error("Company logo size is outside the allowed range.");
+  }
+  if (!identity.ownerUserId || !identity.publicId || !Number.isSafeInteger(identity.companyId)) {
+    throw new Error("Company logo ownership context is invalid.");
+  }
+
+  const storage = requireStorageEnvironmentConfig();
+  const extension = contentType === "image/png" ? "png"
+    : (contentType === "image/jpeg" || contentType === "image/jpg") ? "jpg"
+    : contentType === "image/webp" ? "webp"
+    : "bin";
+  const relativePath = `uploads/${randomUUID()}.${extension}`;
+  const objectPath = objectPathForNewObject(relativePath, storage);
+  const resolved = resolvePrivateObjectPath(objectPath, storage);
+  const sha256 = createHash("sha256").update(buffer).digest("hex");
+  const customMetadata = {
+    "workrate-purpose": "company-logo",
+    "workrate-owner-user-id": identity.ownerUserId,
+    "workrate-company-id": String(identity.companyId),
+    "workrate-logo-public-id": identity.publicId,
+    "workrate-content-sha256": sha256,
+  };
+  const file = objectStorageClient.bucket(resolved.bucketId).file(resolved.objectName);
+  await file.save(buffer, {
+    resumable: false,
+    metadata: { contentType, metadata: customMetadata },
+  });
+
+  return {
+    ...identity,
+    objectPath,
+    contentType,
+    fileSizeBytes: buffer.length,
+    sha256,
+  };
+}
+
+export async function deleteUnregisteredCompanyLogoObject(
+  objectPath: string,
+): Promise<void> {
+  const storage = requireStorageEnvironmentConfig();
+  const expectedPrefix = `/objects/${storage.environment}/uploads/`;
+  if (!objectPath.startsWith(expectedPrefix)) {
+    throw new Error("Refusing to delete an object outside the current uploads environment.");
+  }
+  const resolved = resolvePrivateObjectPath(objectPath, storage);
+  if (resolved.legacy || resolved.bucketId !== storage.bucketId) {
+    throw new Error("Refusing to delete an unauthorized logo object.");
+  }
+  await objectStorageClient.bucket(storage.bucketId).file(resolved.objectName).delete({
+    ignoreNotFound: true,
+  });
 }
 
 /**
@@ -110,6 +190,100 @@ function gcsFailureReason(
   if (status === 401 || status === 403) return "storage_permission_denied";
   if (status === 404) return "object_not_found";
   return fallback;
+}
+
+const SUPPORTED_COMPANY_LOGO_TYPES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/svg+xml",
+]);
+
+export function isSupportedCompanyLogoType(contentType: string): boolean {
+  return SUPPORTED_COMPANY_LOGO_TYPES.has(contentType.toLowerCase());
+}
+
+export function companyLogoMetadataMatches(
+  metadata: Record<string, unknown> | undefined,
+  expected: CompanyLogoStorageRecord,
+): boolean {
+  return metadata?.["workrate-purpose"] === "company-logo"
+    && metadata?.["workrate-owner-user-id"] === expected.ownerUserId
+    && metadata?.["workrate-company-id"] === String(expected.companyId)
+    && metadata?.["workrate-logo-public-id"] === expected.publicId
+    && metadata?.["workrate-content-sha256"] === expected.sha256;
+}
+
+/**
+ * Read a registered company logo only after its GCS metadata matches the
+ * database ownership record and current environment-scoped object path.
+ */
+export async function downloadOwnedCompanyLogoBuffer(
+  asset: CompanyLogoStorageRecord,
+  expected: CompanyLogoStorageIdentity,
+): Promise<Buffer> {
+  if (
+    asset.ownerUserId !== expected.ownerUserId
+    || asset.companyId !== expected.companyId
+    || asset.publicId !== expected.publicId
+  ) {
+    throw new Error("Company logo ownership does not match the document tenant.");
+  }
+  if (!isSupportedCompanyLogoType(asset.contentType)) {
+    throw new Error("Stored company logo has an unsupported image type.");
+  }
+  if (
+    !Number.isSafeInteger(asset.fileSizeBytes)
+    || asset.fileSizeBytes <= 0
+    || asset.fileSizeBytes > MAX_LOGO_BYTES
+    || !/^[a-f0-9]{64}$/i.test(asset.sha256)
+  ) {
+    throw new Error("Stored company logo metadata is invalid.");
+  }
+
+  const storage = requireStorageEnvironmentConfig();
+  const environmentUploadsPrefix = `/objects/${storage.environment}/uploads/`;
+  const canonicalPath = new RegExp(
+    `^/objects/${storage.environment}/uploads/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\\.(?:png|jpe?g|webp|bin)$`,
+    "i",
+  );
+  if (
+    !asset.objectPath.startsWith(environmentUploadsPrefix)
+    || !canonicalPath.test(asset.objectPath)
+  ) {
+    throw new Error("Company logo is outside the current uploads environment.");
+  }
+  const resolved = resolvePrivateObjectPath(asset.objectPath, storage);
+  if (resolved.legacy || resolved.bucketId !== storage.bucketId) {
+    throw new Error("Company logo storage location is not authorized.");
+  }
+
+  const file = objectStorageClient.bucket(storage.bucketId).file(resolved.objectName);
+  const [metadata] = await file.getMetadata();
+  const storedContentType = String(metadata.contentType ?? "")
+    .split(";")[0]
+    .trim()
+    .toLowerCase();
+  const objectSize = Number(metadata.size);
+  const customMetadata = (metadata.metadata ?? {}) as Record<string, unknown>;
+  if (
+    storedContentType !== asset.contentType.toLowerCase()
+    || objectSize !== asset.fileSizeBytes
+    || !companyLogoMetadataMatches(customMetadata, asset)
+  ) {
+    throw new Error("Stored company logo ownership metadata did not match.");
+  }
+
+  const [buffer] = await file.download();
+  if (
+    buffer.length !== asset.fileSizeBytes
+    || buffer.length > MAX_LOGO_BYTES
+    || createHash("sha256").update(buffer).digest("hex") !== asset.sha256
+  ) {
+    throw new Error("Stored company logo content did not match its ownership record.");
+  }
+  return buffer;
 }
 
 /**

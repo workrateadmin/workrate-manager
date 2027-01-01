@@ -16,6 +16,7 @@
     "test:invoice-pdf": "node ./test/build-and-run-invoice-pdf-tests.mjs",
     "test:storage-logo": "node ./test/build-and-run-storage-logo-tests.mjs",
     "test:storage-authorization": "node ./test/build-and-run-storage-authorization-tests.mjs",
+    "test:company-logo-ownership": "node ./test/build-and-run-company-logo-ownership-tests.mjs",
     "test:manual-quotes": "node ./test/build-and-run-manual-quote-tests.mjs",
     "test:vapi-security": "node ./test/build-and-run-vapi-security-tests.mjs",
     "test:integration-security": "node ./test/build-and-run-integration-security-tests.mjs",

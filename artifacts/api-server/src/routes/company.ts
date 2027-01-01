@@ -8,6 +8,12 @@ import {
   UpdateCompanyBody,
   UpdateCompanyResponse,
 } from "@workspace/api-zod";
+import {
+  companyLogoAssetMatchesTenant,
+  companyLogoServingUrl,
+  findOwnedCompanyLogoAsset,
+  verifyCompanyLogoAssetStorage,
+} from "../lib/company-logo-assets";
 
 const router: IRouter = Router();
 
@@ -124,7 +130,19 @@ router.get("/company", requireAuth, async (req, res): Promise<void> => {
     await claimOrphanedEnquiries(userId!);
   }
 
-  res.json(GetCompanyResponse.parse(parseCompany(company)));
+  let logoUrl: string | null = null;
+  if (company.logoUrl) {
+    const asset = await findOwnedCompanyLogoAsset(userId!, company.id, company.logoUrl);
+    if (asset && companyLogoAssetMatchesTenant(asset, userId!, company.id)) {
+      try {
+        await verifyCompanyLogoAssetStorage(asset);
+        logoUrl = companyLogoServingUrl(asset.publicId);
+      } catch {
+        // Legacy or missing storage objects are not treated as owned logos.
+      }
+    }
+  }
+  res.json(GetCompanyResponse.parse(parseCompany({ ...company, logoUrl })));
 });
 
 router.put("/company", requireAuth, async (req, res): Promise<void> => {
@@ -157,6 +175,29 @@ router.put("/company", requireAuth, async (req, res): Promise<void> => {
     }
   }
 
+  let normalizedLogoUrl: string | null | undefined;
+  if (d.logoUrl !== undefined) {
+    if (!d.logoUrl.trim()) {
+      normalizedLogoUrl = null;
+    } else if (!existing) {
+      res.status(400).json({ error: "Save your company profile and upload its logo before selecting it." });
+      return;
+    } else {
+      const asset = await findOwnedCompanyLogoAsset(userId!, existing.id, d.logoUrl);
+      if (!asset || !companyLogoAssetMatchesTenant(asset, userId!, existing.id)) {
+        res.status(400).json({ error: "This logo is not registered to your company. Upload it again before saving." });
+        return;
+      }
+      try {
+        await verifyCompanyLogoAssetStorage(asset);
+      } catch {
+        res.status(400).json({ error: "This logo could not be verified in storage. Upload it again before saving." });
+        return;
+      }
+      normalizedLogoUrl = companyLogoServingUrl(asset.publicId);
+    }
+  }
+
   const values = {
     ownerUserId: userId!,
     ...(d.name !== undefined && { name: d.name }),
@@ -168,7 +209,7 @@ router.put("/company", requireAuth, async (req, res): Promise<void> => {
     ...(d.minimumProjectValue !== undefined && { minimumProjectValue: d.minimumProjectValue !== null ? d.minimumProjectValue.toString() : null }),
     ...(d.typicalLeadTimes !== undefined && { typicalLeadTimes: d.typicalLeadTimes }),
     ...(d.preferredSuppliers !== undefined && { preferredSuppliers: d.preferredSuppliers }),
-    ...(d.logoUrl !== undefined && { logoUrl: d.logoUrl }),
+    ...(d.logoUrl !== undefined && { logoUrl: normalizedLogoUrl }),
     ...(d.email !== undefined && { email: d.email }),
     ...(d.phone !== undefined && { phone: d.phone }),
     ...(d.address !== undefined && { address: d.address }),

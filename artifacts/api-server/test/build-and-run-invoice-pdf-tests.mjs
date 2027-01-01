@@ -35,7 +35,28 @@ try {
   const unsafeSvgLogo = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/logo.png"/></svg>',
   );
-
+  const logoFixtures = {
+    "a3b13f30-aa5a-4220-9b70-c1583b7deb46": {
+      contentType: "image/png",
+      bytes: logo.toString("base64"),
+    },
+    "b3b13f30-aa5a-4220-9b70-c1583b7deb47": {
+      contentType: "image/jpeg",
+      bytes: jpegLogo.toString("base64"),
+    },
+    "c3b13f30-aa5a-4220-9b70-c1583b7deb46": {
+      contentType: "image/webp",
+      bytes: webpLogo.toString("base64"),
+    },
+    "d3b13f30-aa5a-4220-9b70-c1583b7deb46": {
+      contentType: "image/svg+xml",
+      bytes: svgLogo.toString("base64"),
+    },
+    "b3b13f30-aa5a-4220-9b70-c1583b7deb46": {
+      contentType: "image/svg+xml",
+      bytes: unsafeSvgLogo.toString("base64"),
+    },
+  };
   await build({
     entryPoints: [path.join(artifactDir, "test", "invoice-pdf.test.ts")],
     bundle: true,
@@ -47,59 +68,29 @@ try {
     plugins: [{
       name: "synthetic-uploaded-logo-and-logger",
       setup(builder) {
-        builder.onResolve({ filter: /storageUpload$/ }, () => ({
-          path: "logo-fixture", namespace: "pdf-storage-test",
+        builder.onResolve({ filter: /^\.\.\/lib\/company-logo-assets$/ }, () => ({
+          path: "company-logo-fixture", namespace: "pdf-test",
         }));
-        builder.onLoad({ filter: /.*/, namespace: "pdf-storage-test" }, () => ({
+        builder.onLoad({ filter: /.*/, namespace: "pdf-test" }, () => ({
           contents: `
-            const state = { failure: null, parseFailure: false, pathFailure: false, invalidImage: false };
-            export class LogoStorageDiagnosticError extends Error {
-              constructor(diagnosticReason) {
-                super(diagnosticReason);
-                this.diagnosticReason = diagnosticReason;
-              }
+            import sharp from "sharp";
+            const fixtures = ${JSON.stringify(logoFixtures)};
+            export async function resolveDocumentLogoAsset({ ownerUserId, companyId, logoUrl }) {
+              const match = /^\\/api\\/company-logos\\/([0-9a-f-]{36})$/i.exec(logoUrl ?? "");
+              if (ownerUserId !== "pdf-test-owner" || companyId !== 27 || !match) return null;
+              const fixture = fixtures[match[1].toLowerCase()];
+              return fixture ? { publicId: match[1].toLowerCase(), ...fixture } : null;
             }
-            globalThis.__setSyntheticLogoStorageFailure = value => { state.failure = value; };
-            globalThis.__setSyntheticLogoParseFailure = value => { state.parseFailure = value; };
-            globalThis.__setSyntheticLogoPathFailure = value => { state.pathFailure = value; };
-            globalThis.__setSyntheticLogoInvalidImage = value => { state.invalidImage = value; };
-            export const isStorageUrl = url => url.includes("/api/storage/objects/");
-            export function parseObjectPath(url) {
-              if (state.parseFailure) throw new Error("synthetic parse failure");
-              if (state.pathFailure) throw new LogoStorageDiagnosticError("storage_path_rejected");
-              if (url === "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png") return url;
-              const match = url.match(/\\/api\\/storage(\\/objects\\/.*)/);
-              if (match) return match[1];
-              if (url.startsWith("/objects/")) return url;
-              throw new Error("synthetic parser failure");
+            export async function verifyCompanyLogoAssetStorage(asset) {
+              return Buffer.from(asset.bytes, "base64");
             }
-            export const parseLogoObjectPath = url => {
-              if (state.parseFailure) throw new LogoStorageDiagnosticError("url_parse_failed");
-              if (state.pathFailure) throw new LogoStorageDiagnosticError("storage_path_rejected");
-              if (url === "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png") return url;
-              if (url.startsWith("/objects/")) return url;
-              const match = url.match(/\\/api\\/storage(\\/objects\\/.*)/);
-              if (match) return match[1];
-              throw new LogoStorageDiagnosticError("url_parse_failed");
-            };
-            export async function downloadLogoBufferFromStorage(objectPath) {
-              if (state.failure) throw new LogoStorageDiagnosticError(state.failure);
-              if (state.invalidImage) return Buffer.from("not an image");
-              if (objectPath.includes("b3b13f30-aa5a-4220-9b70-c1583b7deb46")) {
-                return Buffer.from(${JSON.stringify(unsafeSvgLogo.toString("base64"))}, "base64");
-              }
-              if (objectPath.endsWith(".webp")) {
-                return Buffer.from(${JSON.stringify(webpLogo.toString("base64"))}, "base64");
-              }
-              if (objectPath.endsWith(".jpg") || objectPath.endsWith(".jpeg")) {
-                return Buffer.from(${JSON.stringify(jpegLogo.toString("base64"))}, "base64");
-              }
-              if (objectPath.endsWith(".svg") || objectPath.endsWith(".bin")) {
-                return Buffer.from(${JSON.stringify(svgLogo.toString("base64"))}, "base64");
-              }
-              return Buffer.from(${JSON.stringify(logo.toString("base64"))}, "base64");
+            export async function rasterizeCompanyLogo(source, contentType) {
+              if (contentType === "image/svg+xml" && /(?:href|xlink:href)\\s*=\\s*["']https?:/i.test(source.toString("utf8"))) return null;
+              try { return await sharp(source, { limitInputPixels: 40000000 }).png().toBuffer(); }
+              catch { return null; }
             }
           `,
+          resolveDir: artifactDir,
         }));
         builder.onResolve({ filter: /logger$/ }, () => ({
           path: "logger-fixture", namespace: "pdf-logger-test",

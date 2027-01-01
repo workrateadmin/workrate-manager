@@ -16,6 +16,7 @@ import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
 import { cn } from "@workspace/memphis-bold/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
+import { Link } from "wouter";
 import { formatCurrency } from "@/lib/utils";
 import { z } from "zod";
 import {
@@ -504,6 +505,17 @@ function BrandingCard() {
                     </button>
                   )}
                   <p className="text-xs text-muted-foreground font-medium">PNG, JPG, WebP or SVG. Max 5 MB.</p>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <p className="text-sm text-muted-foreground">
+                      Restore a verified logo across saved quotations and invoices without recreating them.
+                    </p>
+                    <Button type="button" variant="outline" asChild>
+                      <Link href="/settings/business/document-logo-restoration">
+                        <FileText className="mr-2 h-4 w-4" />
+                        Restore on saved documents
+                      </Link>
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>

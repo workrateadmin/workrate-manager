@@ -15,3 +15,5 @@ export * from "./job_cost_evidence";
 export * from "./assistant";
 export * from "./assistant_preferences";
 export * from "./calendar_events";
+export * from "./company_logo_assets";
+export * from "./document_logo_restoration_previews";

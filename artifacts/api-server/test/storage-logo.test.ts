@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
+import { createHash } from "node:crypto";
 import {
+  companyLogoMetadataMatches,
   downloadLogoBufferFromStorage,
+  downloadOwnedCompanyLogoBuffer,
   LogoStorageDiagnosticError,
 } from "../src/lib/storageUpload";
 // @ts-expect-error test runner replaces objectStorage with its synthetic GCS client.
@@ -140,27 +143,95 @@ test("rejects a downloaded object whose size differs from GCS metadata", async (
   assert.equal(mockStorage.calls.at(-1)?.downloaded, true);
 });
 
-test("distinguishes GCS not-found, permission and generic lookup/read failures", async () => {
-  const objectPath = `/objects/development/uploads/${uuid}.bin`;
-  const failures = [
-    { phase: "lookup", code: 404, expected: "object_not_found" },
-    { phase: "lookup", code: 403, expected: "storage_permission_denied" },
-    { phase: "lookup", code: 503, expected: "object_lookup_failed" },
-    { phase: "download", code: 403, expected: "storage_permission_denied" },
-    { phase: "download", code: 500, expected: "storage_read_failed" },
-  ] as const;
+function ownedAsset(buffer = Buffer.from("verified logo bytes")) {
+  const ownerUserId = "tenant-user-101";
+  const companyId = 42;
+  const publicId = "f3b47f30-1a70-4fb4-9b70-c1583b7deb46";
+  const sha256 = createHash("sha256").update(buffer).digest("hex");
+  const asset = {
+    publicId,
+    ownerUserId,
+    companyId,
+    objectPath: `/objects/development/uploads/${uuid}.png`,
+    contentType: "image/png",
+    fileSizeBytes: buffer.length,
+    sha256,
+  };
+  mockStorage.metadata = {
+    contentType: "image/png",
+    size: buffer.length,
+    metadata: {
+      "workrate-purpose": "company-logo",
+      "workrate-owner-user-id": ownerUserId,
+      "workrate-company-id": String(companyId),
+      "workrate-logo-public-id": publicId,
+      "workrate-content-sha256": sha256,
+    },
+  };
+  mockStorage.bytes = buffer;
+  return asset;
+}
 
-  for (const failure of failures) {
-    mockStorage.lookupError = failure.phase === "lookup"
-      ? { code: failure.code }
-      : null;
-    mockStorage.downloadError = failure.phase === "download"
-      ? { code: failure.code }
-      : null;
-    await assert.rejects(
-      downloadLogoBufferFromStorage(objectPath),
-      (error) => error instanceof LogoStorageDiagnosticError
-        && error.diagnosticReason === failure.expected,
-    );
-  }
+test("downloads a registered logo only when GCS metadata matches its tenant record", async () => {
+  const asset = ownedAsset();
+  const buffer = await downloadOwnedCompanyLogoBuffer(asset, {
+    publicId: asset.publicId,
+    ownerUserId: asset.ownerUserId,
+    companyId: asset.companyId,
+  });
+
+  assert.deepEqual(buffer, mockStorage.bytes);
+  assert.equal(mockStorage.calls.at(-1)?.downloaded, true);
+});
+
+test("rejects a mismatched expected tenant before accessing storage", async () => {
+  const asset = ownedAsset();
+  await assert.rejects(
+    downloadOwnedCompanyLogoBuffer(asset, {
+      publicId: asset.publicId,
+      ownerUserId: "another-tenant",
+      companyId: asset.companyId,
+    }),
+    /ownership does not match/,
+  );
+  assert.deepEqual(mockStorage.calls, []);
+});
+
+test("rejects foreign GCS ownership metadata before reading object bytes", async () => {
+  const asset = ownedAsset();
+  mockStorage.metadata.metadata["workrate-owner-user-id"] = "another-tenant";
+
+  await assert.rejects(
+    downloadOwnedCompanyLogoBuffer(asset, {
+      publicId: asset.publicId,
+      ownerUserId: asset.ownerUserId,
+      companyId: asset.companyId,
+    }),
+    /ownership metadata did not match/,
+  );
+  assert.equal(mockStorage.calls.at(-1)?.downloaded, false);
+});
+
+test("rejects a valid-looking logo object from another storage environment", async () => {
+  const asset = ownedAsset();
+  asset.objectPath = `/objects/staging/uploads/${uuid}.png`;
+
+  await assert.rejects(
+    downloadOwnedCompanyLogoBuffer(asset, {
+      publicId: asset.publicId,
+      ownerUserId: asset.ownerUserId,
+      companyId: asset.companyId,
+    }),
+    /current uploads environment|Cross-environment/,
+  );
+  assert.deepEqual(mockStorage.calls, []);
+});
+
+test("validates the metadata ownership proof fields exactly", () => {
+  const asset = ownedAsset();
+  assert.equal(companyLogoMetadataMatches(mockStorage.metadata.metadata, asset), true);
+  assert.equal(companyLogoMetadataMatches({
+    ...mockStorage.metadata.metadata,
+    "workrate-company-id": "43",
+  }, asset), false);
 });

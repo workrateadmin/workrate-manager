@@ -14,11 +14,11 @@ import {
 import { useParams, Link } from "wouter";
 import { QuoteFlowActions } from "@/components/quote-flow-actions";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
 import { DocumentBrandHeader, resolveDocumentBranding } from "@/components/invoice-document";
 import { QuoteDocumentPreview, SavedQuotePreviewLabel } from "@/components/quote-document-preview";
-import { useToast } from "@/hooks/use-toast";
+import { useToast } from "@workspace/memphis-bold/hooks/use-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { quoteSchema } from "@/lib/schemas";
@@ -29,9 +29,9 @@ import {
   FormItem,
   FormLabel,
   FormMessage,
-} from "@/components/ui/form";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
+} from "@workspace/memphis-bold/components/ui/form";
+import { Input } from "@workspace/memphis-bold/components/ui/input";
+import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
 import {
   ArrowLeft,
   Save,
@@ -53,15 +53,16 @@ import {
   DialogTitle,
   DialogDescription,
   DialogFooter,
-} from "@/components/ui/dialog";
-import { Label } from "@/components/ui/label";
+} from "@workspace/memphis-bold/components/ui/dialog";
+import { Label } from "@workspace/memphis-bold/components/ui/label";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { useQueryClient } from "@tanstack/react-query";
-import { cn } from "@/lib/utils";
+import { cn } from "@workspace/memphis-bold/lib/utils";
 import { QuoteViewDetails } from "@/components/quote-view-details";
 import { QuoteSecondaryActions } from "@/components/quote-secondary-actions";
+import { DocumentLogoRestorationAction } from "@/components/document-logo-restoration-action";
 
 type QuoteFormValues = z.infer<typeof quoteSchema>;
 
@@ -93,6 +94,12 @@ export default function QuoteEditor() {
     query: { enabled: !!id, queryKey: getGetEnquiryQueryKey(id) },
   });
   const { data: company } = useGetCompany();
+  const savedBranding = quote
+    ? resolveDocumentBranding(company ?? {}, quote.brandingSnapshot) as { logoUrl?: string | null }
+    : null;
+  const shouldRestoreLogo = Boolean(
+    quote && company?.logoUrl && savedBranding?.logoUrl !== company.logoUrl,
+  );
 
   const updateQuote = useUpdateQuote({
     mutation: {
@@ -383,6 +390,19 @@ export default function QuoteEditor() {
             <Download className="w-4 h-4 mr-2" />
             {downloadingPdf ? "Preparing PDF…" : "Download PDF"}
           </Button>
+          {shouldRestoreLogo && quote && (
+            <DocumentLogoRestorationAction
+              documentId={quote.id}
+              documentType="Quotation"
+              documentReference={`ENQ-${id} / Quote ${quote.id}`}
+              customerName={enquiry?.customerName ?? quote.customerDetails?.split("\n")[0] ?? ""}
+              companyName={company?.name ?? "your company"}
+              issued={quote.status !== "draft" || quote.proposalStatus !== "draft"}
+              onRestored={() => {
+                queryClient.invalidateQueries({ queryKey: getGetQuoteQueryKey(id) });
+              }}
+            />
+          )}
           {!isSent && (
             <Button
               size="sm"

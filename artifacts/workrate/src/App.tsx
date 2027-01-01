@@ -45,6 +45,7 @@ import StripePage from "./pages/integrations/stripe";
 // ── New settings pages ────────────────────────────────────────────────────────
 import SettingsLanding from "./pages/settings/index";
 import BusinessSettingsPage from "./pages/settings/business";
+import DocumentLogoRestorationPage from "./pages/settings/document-logo-restoration";
 import SettingsIntegrationsPage from "./pages/settings/integrations";
 import SettingsAiReceptionistPage from "./pages/settings/integrations/ai-receptionist";
 import SettingsBillingWrapper from "./pages/settings/billing-wrapper";
@@ -315,6 +316,7 @@ function ClerkProviderWithRoutes() {
           {/* ── Settings: category landing ── */}
           <Route path="/settings"><ProtectedRoute component={SettingsLanding} /></Route>
           <Route path="/settings/business"><ProtectedRoute component={BusinessSettingsPage} /></Route>
+          <Route path="/settings/business/document-logo-restoration"><ProtectedRoute component={DocumentLogoRestorationPage} /></Route>
           <Route path="/settings/integrations"><ProtectedRoute component={SettingsIntegrationsPage} /></Route>
           <Route path="/settings/integrations/ai-receptionist"><ProtectedRoute component={SettingsAiReceptionistPage} /></Route>
           <Route path="/settings/billing"><ProtectedRoute component={SettingsBillingWrapper} /></Route>

@@ -71,6 +71,20 @@
       "when": 1797886079000,
       "tag": "0027_assistant_voice_preferences",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1798809400000,
+      "tag": "0028_company_logo_ownership_and_restoration",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1798823000000,
+      "tag": "0029_document_logo_restoration_previews",
+      "breakpoints": true
     }
   ]
 }

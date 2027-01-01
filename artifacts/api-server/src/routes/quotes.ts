@@ -3,6 +3,7 @@ import { getAuth } from "@clerk/express";
 import { db, enquiriesTable, quotesTable, companiesTable, jobsTable } from "@workspace/db";
 import { sendProposalEmail } from "../services/customer-comms";
 import { renderQuotePdf } from "../services/invoice-pdf";
+import { safeDocumentBrandingSnapshot } from "../lib/company-logo-assets";
 import { eq, and } from "drizzle-orm";
 import { randomBytes } from "crypto";
 import { companyBrandingSnapshot } from "../lib/document-branding";
@@ -161,7 +162,21 @@ router.get("/enquiries/:id/quote", requireAuth, async (req, res): Promise<void> 
     return;
   }
 
-  res.json(GetQuoteResponse.parse(parseQuote(quote)));
+  const [company] = await db
+    .select()
+    .from(companiesTable)
+    .where(eq(companiesTable.ownerUserId, userId!))
+    .limit(1);
+  res.json(GetQuoteResponse.parse(parseQuote({
+    ...quote,
+    brandingSnapshot: await safeDocumentBrandingSnapshot({
+      snapshot: quote.brandingSnapshot,
+      quoteId: quote.id,
+      ownerUserId: userId,
+      companyId: company?.id,
+      companyBranding: company,
+    }),
+  })));
 });
 
 // Download quote/proposal PDF
@@ -190,6 +205,9 @@ router.get("/enquiries/:id/quote/pdf", requireAuth, async (req, res): Promise<vo
 
   try {
     const pdf = await renderQuotePdf({
+      documentId: quote.id,
+      ownerUserId: userId!,
+      companyId: company?.id,
       quoteRef: `ENQ-${id}`,
       quoteDate: quote.updatedAt.toISOString().slice(0, 10),
       customerDetails: quote.customerDetails,

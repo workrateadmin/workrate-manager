@@ -26,6 +26,11 @@ export function companyBrandingSnapshot(
   termsAndConditions?: string | null,
 ): string | null {
   if (!company) return null;
+  const rawLogoUrl = company.logoUrl;
+  const logoUrl = typeof rawLogoUrl === "string"
+    && /^\/api\/company-logos\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(rawLogoUrl)
+    ? rawLogoUrl
+    : null;
   return JSON.stringify({
     documentMode: company.documentMode ?? "workrate",
     name: company.name,
@@ -43,6 +48,6 @@ export function companyBrandingSnapshot(
     termsAndConditions: termsAndConditions ?? company.termsAndConditions,
     quoteFooter: company.quoteFooter,
     invoiceFooter: company.invoiceFooter,
-    logoUrl: company.logoUrl,
+    logoUrl,
   });
 }

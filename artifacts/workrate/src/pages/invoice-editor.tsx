@@ -5,24 +5,25 @@ import {
   useGetInvoice, useUpdateInvoice, useSendInvoice, useMarkInvoicePaid, useMarkInvoiceDepositPaid,
   useGetCompany, getGetInvoiceQueryKey, getListInvoicesQueryKey, downloadInvoicePdf,
 } from "@workspace/api-client-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Skeleton } from "@/components/ui/skeleton";
-import { useToast } from "@/hooks/use-toast";
+import { Card, CardContent } from "@workspace/memphis-bold/components/ui/card";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Input } from "@workspace/memphis-bold/components/ui/input";
+import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
+import { useToast } from "@workspace/memphis-bold/hooks/use-toast";
 import { formatCurrency } from "@/lib/utils";
 import {
   ArrowLeft, Save, Send, CheckCircle2, Plus, Trash2, PoundSterling, Download,
 } from "lucide-react";
-import { cn } from "@/lib/utils";
-import { InvoiceDocument, InvoiceLine } from "@/components/invoice-document";
+import { cn } from "@workspace/memphis-bold/lib/utils";
+import { InvoiceDocument, InvoiceLine, resolveDocumentBranding } from "@/components/invoice-document";
 import { LinkedRecordHeader } from "@/components/linked-record-header";
+import { DocumentLogoRestorationAction } from "@/components/document-logo-restoration-action";
 import { displayText } from "@/lib/display-text";
 import { matchesInvoiceAttention } from "@/lib/attention-filters";
 import { invoiceEditorLines } from "@/lib/invoice-editor-lines";
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter,
-} from "@/components/ui/dialog";
+} from "@workspace/memphis-bold/components/ui/dialog";
 
 // ── Utility ──────────────────────────────────────────────────────────────────
 
@@ -114,6 +115,12 @@ export default function InvoiceEditor() {
     query: { queryKey: getGetInvoiceQueryKey(id) },
   });
   const { data: company } = useGetCompany();
+  const savedBranding = invoice
+    ? resolveDocumentBranding(company ?? {}, invoice.brandingSnapshot) as { logoUrl?: string | null }
+    : null;
+  const shouldRestoreLogo = Boolean(
+    invoice && company?.logoUrl && savedBranding?.logoUrl !== company.logoUrl,
+  );
 
   // ── Form state ──────────────────────────────────────────────────────────────
   const [customerDetails, setCustomerDetails] = useState("");
@@ -439,6 +446,19 @@ export default function InvoiceEditor() {
             <Download className="w-4 h-4 mr-2" />
             {downloadingPdf ? "Preparing PDF…" : "Download PDF"}
           </Button>
+          {shouldRestoreLogo && invoice && (
+            <DocumentLogoRestorationAction
+              documentId={invoice.id}
+              documentType="Invoice"
+              documentReference={invoiceNumber || `INV-${id}`}
+              customerName={displayText(invoice.customerDetails?.split("\n")[0], "")}
+              companyName={company?.name ?? "your company"}
+              issued={invoice.status !== "draft"}
+              onRestored={() => {
+                queryClient.invalidateQueries({ queryKey: getGetInvoiceQueryKey(id) });
+              }}
+            />
+          )}
 
           {/* Mobile tab toggle */}
           <div className="xl:hidden flex gap-1 bg-secondary rounded-lg p-1">

@@ -67,6 +67,11 @@ import type {
   DemoCompleteRequest,
   DemoMessageRequest,
   Diagnostics,
+  DocumentLogoRestoration,
+  DocumentLogoRestorationBatchInput,
+  DocumentLogoRestorationBatchResponse,
+  DocumentLogoRestorationPreview,
+  DocumentLogoRestorationPreviewInput,
   Enquiry,
   EnquiryAttachment,
   EnquiryInput,
@@ -149,6 +154,7 @@ import type {
   ReceptionistTopUpPackList,
   RecordProposalView200,
   RecordWidgetHeartbeat202,
+  RestoreDocumentLogoInput,
   RuntimeConfig,
   TimelinePage,
   UpdateInternalBillingCatalogItemBody,
@@ -6763,6 +6769,220 @@ export function useDownloadInvoicePdf<TData = Awaited<ReturnType<typeof download
 
 
 
+
+export const getPreviewDocumentLogoRestorationUrl = () => {
+
+
+
+
+  return `/api/documents/logo-restoration/preview`
+}
+
+/**
+ * @summary Preview selected tenant-owned quotes and invoices before logo restoration
+ */
+export const previewDocumentLogoRestoration = async (documentLogoRestorationPreviewInput: DocumentLogoRestorationPreviewInput, options?: Parameters<typeof customFetch>[1]): Promise<DocumentLogoRestorationPreview> => {
+
+  return customFetch<DocumentLogoRestorationPreview>(getPreviewDocumentLogoRestorationUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(documentLogoRestorationPreviewInput)
+  }
+);}
+
+
+
+
+
+export const getPreviewDocumentLogoRestorationMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewDocumentLogoRestoration>>, TError,{data: BodyType<DocumentLogoRestorationPreviewInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof previewDocumentLogoRestoration>>, TError,{data: BodyType<DocumentLogoRestorationPreviewInput>}, TContext> => {
+
+const mutationKey = ['previewDocumentLogoRestoration'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof previewDocumentLogoRestoration>>, {data: BodyType<DocumentLogoRestorationPreviewInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  previewDocumentLogoRestoration(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PreviewDocumentLogoRestorationMutationResult = NonNullable<Awaited<ReturnType<typeof previewDocumentLogoRestoration>>>
+    export type PreviewDocumentLogoRestorationMutationBody = BodyType<DocumentLogoRestorationPreviewInput>
+    export type PreviewDocumentLogoRestorationMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Preview selected tenant-owned quotes and invoices before logo restoration
+ */
+export const usePreviewDocumentLogoRestoration = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof previewDocumentLogoRestoration>>, TError,{data: BodyType<DocumentLogoRestorationPreviewInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof previewDocumentLogoRestoration>>,
+        TError,
+        {data: BodyType<DocumentLogoRestorationPreviewInput>},
+        TContext
+      > => {
+      return useMutation(getPreviewDocumentLogoRestorationMutationOptions(options));
+    }
+
+export const getRestoreDocumentLogoBatchUrl = () => {
+
+
+
+
+  return `/api/documents/logo-restoration/bulk`
+}
+
+/**
+ * @summary Restore a verified company logo on a previously previewed document selection
+ */
+export const restoreDocumentLogoBatch = async (documentLogoRestorationBatchInput: DocumentLogoRestorationBatchInput, options?: Parameters<typeof customFetch>[1]): Promise<DocumentLogoRestorationBatchResponse> => {
+
+  return customFetch<DocumentLogoRestorationBatchResponse>(getRestoreDocumentLogoBatchUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(documentLogoRestorationBatchInput)
+  }
+);}
+
+
+
+
+
+export const getRestoreDocumentLogoBatchMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogoBatch>>, TError,{data: BodyType<DocumentLogoRestorationBatchInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogoBatch>>, TError,{data: BodyType<DocumentLogoRestorationBatchInput>}, TContext> => {
+
+const mutationKey = ['restoreDocumentLogoBatch'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreDocumentLogoBatch>>, {data: BodyType<DocumentLogoRestorationBatchInput>}> = (props) => {
+          const {data} = props ?? {};
+
+          return  restoreDocumentLogoBatch(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreDocumentLogoBatchMutationResult = NonNullable<Awaited<ReturnType<typeof restoreDocumentLogoBatch>>>
+    export type RestoreDocumentLogoBatchMutationBody = BodyType<DocumentLogoRestorationBatchInput>
+    export type RestoreDocumentLogoBatchMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Restore a verified company logo on a previously previewed document selection
+ */
+export const useRestoreDocumentLogoBatch = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogoBatch>>, TError,{data: BodyType<DocumentLogoRestorationBatchInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof restoreDocumentLogoBatch>>,
+        TError,
+        {data: BodyType<DocumentLogoRestorationBatchInput>},
+        TContext
+      > => {
+      return useMutation(getRestoreDocumentLogoBatchMutationOptions(options));
+    }
+
+export const getRestoreDocumentLogoUrl = (id: number,) => {
+
+
+
+
+  return `/api/documents/${id}/logo-restoration`
+}
+
+/**
+ * @summary Explicitly restore the authenticated company's logo on a saved quote or invoice
+ */
+export const restoreDocumentLogo = async (id: number,
+    restoreDocumentLogoInput: RestoreDocumentLogoInput, options?: Parameters<typeof customFetch>[1]): Promise<DocumentLogoRestoration> => {
+
+  return customFetch<DocumentLogoRestoration>(getRestoreDocumentLogoUrl(id),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...options?.headers },
+    body: JSON.stringify(restoreDocumentLogoInput)
+  }
+);}
+
+
+
+
+
+export const getRestoreDocumentLogoMutationOptions = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogo>>, TError,{id: number;data: BodyType<RestoreDocumentLogoInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogo>>, TError,{id: number;data: BodyType<RestoreDocumentLogoInput>}, TContext> => {
+
+const mutationKey = ['restoreDocumentLogo'];
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreDocumentLogo>>, {id: number;data: BodyType<RestoreDocumentLogoInput>}> = (props) => {
+          const {id,data} = props ?? {};
+
+          return  restoreDocumentLogo(id,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreDocumentLogoMutationResult = NonNullable<Awaited<ReturnType<typeof restoreDocumentLogo>>>
+    export type RestoreDocumentLogoMutationBody = BodyType<RestoreDocumentLogoInput>
+    export type RestoreDocumentLogoMutationError = ErrorType<ApiError>
+
+    /**
+ * @summary Explicitly restore the authenticated company's logo on a saved quote or invoice
+ */
+export const useRestoreDocumentLogo = <TError = ErrorType<ApiError>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreDocumentLogo>>, TError,{id: number;data: BodyType<RestoreDocumentLogoInput>}, TContext>, request?: SecondParameter<typeof customFetch>}
+ ): UseMutationResult<
+        Awaited<ReturnType<typeof restoreDocumentLogo>>,
+        TError,
+        {id: number;data: BodyType<RestoreDocumentLogoInput>},
+        TContext
+      > => {
+      return useMutation(getRestoreDocumentLogoMutationOptions(options));
+    }
 
 export const getSendInvoiceUrl = (id: number,) => {
 

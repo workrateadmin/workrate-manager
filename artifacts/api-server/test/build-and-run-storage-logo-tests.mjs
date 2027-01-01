@@ -27,7 +27,7 @@ try {
         builder.onLoad({ filter: /.*/, namespace: "storage-logo-test" }, () => ({
           contents: `
             export const mockStorage = {
-              metadata: { contentType: "image/svg+xml", size: 0 },
+              metadata: { contentType: "image/svg+xml", size: 0, metadata: {} },
               bytes: Buffer.alloc(0),
               lookupError: null,
               downloadError: null,

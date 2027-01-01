@@ -28,16 +28,16 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { useToast } from "@/hooks/use-toast";
+import { Badge } from "@workspace/memphis-bold/components/ui/badge";
+import { Button } from "@workspace/memphis-bold/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@workspace/memphis-bold/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@workspace/memphis-bold/components/ui/dialog";
+import { Input } from "@workspace/memphis-bold/components/ui/input";
+import { Label } from "@workspace/memphis-bold/components/ui/label";
+import { Skeleton } from "@workspace/memphis-bold/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@workspace/memphis-bold/components/ui/select";
+import { Textarea } from "@workspace/memphis-bold/components/ui/textarea";
+import { useToast } from "@workspace/memphis-bold/hooks/use-toast";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { manualQuoteErrorDescription } from "@/lib/manual-quote-errors";
 import { useQuotePaymentAuthority, invoiceFromDepositConflict } from "@/hooks/use-quote-payment-authority";
@@ -49,6 +49,8 @@ import { JobQuotePrefill } from "@/components/job-quote-prefill";
 import { parseIdParam, quoteDraftFromJob, withJobId } from "@/lib/quote-flow";
 import { QuoteViewDetails } from "@/components/quote-view-details";
 import { QuoteSecondaryActions } from "@/components/quote-secondary-actions";
+import { DocumentLogoRestorationAction } from "@/components/document-logo-restoration-action";
+import { resolveDocumentBranding } from "@/components/invoice-document";
 
 type DraftLine = { description: string; quantity: string; unit: string; unitPrice: string };
 type Draft = {
@@ -144,6 +146,12 @@ export default function ManualQuoteEditor() {
     query: { enabled: !isNew && validId, queryKey: getGetManualQuoteQueryKey(id) },
   });
   const { data: company } = useGetCompany({ query: { queryKey: getGetCompanyQueryKey() } });
+  const savedBranding = quote
+    ? resolveDocumentBranding(company ?? {}, quote.brandingSnapshot) as { logoUrl?: string | null }
+    : null;
+  const shouldRestoreLogo = Boolean(
+    quote && company?.logoUrl && savedBranding?.logoUrl !== company.logoUrl,
+  );
   const payment = useQuotePaymentAuthority(quote);
 
   useEffect(() => {
@@ -434,6 +442,19 @@ export default function ManualQuoteEditor() {
             <Button variant="outline" onClick={handleDownload} disabled={downloading || saveQuote.isPending}>
               <Download className="mr-2 size-4" />{downloading ? "Preparing PDF…" : "Download PDF"}
             </Button>
+          )}
+          {shouldRestoreLogo && quote && (
+            <DocumentLogoRestorationAction
+              documentId={quote.id}
+              documentType="Quotation"
+              documentReference={`QUOTE-${quote.id}`}
+              customerName={quote.customerName ?? ""}
+              companyName={company?.name ?? "your company"}
+              issued={quote.proposalStatus !== "draft" || quote.status !== "draft"}
+              onRestored={() => {
+                queryClient.invalidateQueries({ queryKey: getGetManualQuoteQueryKey(id) });
+              }}
+            />
           )}
           {quote && (quote.proposalToken ? (
             <Button variant="secondary" onClick={handleResend} disabled={resendProposal.isPending || saveQuote.isPending}>

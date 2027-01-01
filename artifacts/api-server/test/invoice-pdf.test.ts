@@ -6,28 +6,17 @@ import path from "node:path";
 import test from "node:test";
 import { resolveDocumentBranding } from "../src/lib/document-branding";
 import {
-  isAllowedInvoiceLogoObjectPath,
   renderInvoicePdf,
   renderQuotePdf,
   type InvoicePdfInput,
   type QuotePdfInput,
 } from "../src/services/invoice-pdf";
 
-type PdfLogoDiagnosticEvent = {
-  event: string;
-  documentId?: number;
-  documentType: string;
-  stage: string;
-  reason: string;
+const testLogoContext = {
+  documentId: 999,
+  ownerUserId: "pdf-test-owner",
+  companyId: 27,
 };
-
-declare global {
-  var __pdfLogoDiagnosticEvents: PdfLogoDiagnosticEvent[];
-  var __setSyntheticLogoStorageFailure: (reason: string | null) => void;
-  var __setSyntheticLogoParseFailure: (enabled: boolean) => void;
-  var __setSyntheticLogoPathFailure: (enabled: boolean) => void;
-  var __setSyntheticLogoInvalidImage: (enabled: boolean) => void;
-}
 
 const company = {
   documentMode: "custom",
@@ -50,18 +39,18 @@ const company = {
 test("invoice and both quote origins use the same saved logo and header identity", async () => {
   const branding = {
     ...company,
-    logoUrl: "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png",
+    logoUrl: "/api/company-logos/a3b13f30-aa5a-4220-9b70-c1583b7deb46",
   };
   const snapshot = JSON.stringify(branding);
   const currentCompany = { ...company, name: "Later company settings" };
   const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-branding-"));
   try {
     const outputs = [
-      await renderInvoicePdf(baseInvoice({ company: currentCompany, brandingSnapshot: snapshot })),
-      await renderQuotePdf({ quoteRef: "QUOTE-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
-      await renderQuotePdf({ quoteRef: "ENQ-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
+      await renderInvoicePdf(baseInvoice({ documentId: 1, company: currentCompany, brandingSnapshot: snapshot })),
+      await renderQuotePdf({ ...testLogoContext, documentId: 2, quoteRef: "QUOTE-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
+      await renderQuotePdf({ ...testLogoContext, documentId: 3, quoteRef: "ENQ-1", company: currentCompany, brandingSnapshot: snapshot, totalWithVat: 120 }),
       // An unsent manual quote carries details but has no frozen company identity.
-      await renderQuotePdf({ quoteRef: "QUOTE-2", company: branding,
+      await renderQuotePdf({ ...testLogoContext, documentId: 4, quoteRef: "QUOTE-2", company: branding,
         brandingSnapshot: JSON.stringify({ manualQuoteDetails: { customerName: "Synthetic Customer" } }), totalWithVat: 120 }),
     ];
     for (const [index, pdf] of outputs.entries()) {
@@ -90,6 +79,7 @@ test("branding resolution treats manual metadata as details, not a second brandi
 
 function baseInvoice(overrides: Partial<InvoicePdfInput> = {}): InvoicePdfInput {
   return {
+    ...testLogoContext,
     invoiceNumber: "INV-000123",
     invoiceDate: "2026-08-31",
     dueDate: "2026-09-14",
@@ -105,119 +95,37 @@ function baseInvoice(overrides: Partial<InvoicePdfInput> = {}): InvoicePdfInput 
   };
 }
 
-test("accepts only canonical uploaded image paths as invoice logos", () => {
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.webp"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.jpg"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.bin"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/development/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/finance/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png"),
-    false,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/uploads/../../finance/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png"),
-    false,
-  );
-  assert.equal(isAllowedInvoiceLogoObjectPath("/objects/uploads/not-a-uuid.png"), false);
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.svg"),
-    true,
-  );
-  assert.equal(
-    isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.pdf"),
-    false,
-  );
-});
-
-test("emits a sanitized Quote 28 diagnostic for each PDF logo failure stage", async () => {
-  const logoUrl =
-    "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png";
-  const makeInput = (url = logoUrl): QuotePdfInput => ({
-    documentId: 28,
-    quoteRef: "QUOTE-28",
-    company,
-    brandingSnapshot: JSON.stringify({ ...company, logoUrl: url }),
-  });
-  const expectDiagnostic = async (
-    reason: string,
-    stage: string,
-    input = makeInput(),
-  ) => {
-    globalThis.__pdfLogoDiagnosticEvents.length = 0;
-    await renderQuotePdf(input);
-    assert.deepEqual(globalThis.__pdfLogoDiagnosticEvents, [{
-      event: "pdf_logo_diagnostic",
-      documentId: 28,
-      documentType: "quote",
-      stage,
-      reason,
-    }]);
-  };
-
-  globalThis.__setSyntheticLogoStorageFailure(null);
-  globalThis.__setSyntheticLogoParseFailure(true);
-  await expectDiagnostic("url_parse_failed", "url_parse");
-  globalThis.__setSyntheticLogoParseFailure(false);
-  globalThis.__setSyntheticLogoPathFailure(true);
-  await expectDiagnostic("storage_path_rejected", "storage_path");
-  globalThis.__setSyntheticLogoPathFailure(false);
-
-  await expectDiagnostic(
-    "object_path_rejected",
-    "url_parse",
-    makeInput("https://workrate.test/api/storage/objects/production/uploads/not-a-uuid.png"),
-  );
-  globalThis.__setSyntheticLogoStorageFailure("object_not_found");
-  await expectDiagnostic("object_not_found", "storage_access");
-  globalThis.__setSyntheticLogoStorageFailure("storage_permission_denied");
-  await expectDiagnostic("storage_permission_denied", "storage_access");
-  globalThis.__setSyntheticLogoStorageFailure("object_lookup_failed");
-  await expectDiagnostic("object_lookup_failed", "storage_access");
-  globalThis.__setSyntheticLogoStorageFailure("mime_validation_failed");
-  await expectDiagnostic("mime_validation_failed", "mime_validation");
-  globalThis.__setSyntheticLogoStorageFailure(null);
-  globalThis.__setSyntheticLogoInvalidImage(true);
-  await expectDiagnostic("image_conversion_failed", "image_conversion");
-  globalThis.__setSyntheticLogoInvalidImage(false);
-});
-
-test("embeds JPEG, WebP, and legacy SVG storage logos in quotation and invoice PDFs", async () => {
-  const jpegSnapshot = JSON.stringify({
-    ...company,
-    logoUrl: "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.jpg",
-  });
-  const webpSnapshot = JSON.stringify({
-    ...company,
-    logoUrl: "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.webp",
-  });
-  const legacySvgSnapshot = JSON.stringify({
-    ...company,
-    logoUrl: "/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.bin",
-  });
-  const documents = [
-    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-JPEG", company, brandingSnapshot: jpegSnapshot }), transparent: false },
-    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: jpegSnapshot })), transparent: false },
-    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-WEBP", company, brandingSnapshot: webpSnapshot }), transparent: true },
-    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: webpSnapshot })), transparent: true },
-    { pdf: await renderQuotePdf({ quoteRef: "QUOTE-SVG", company, brandingSnapshot: legacySvgSnapshot }), transparent: true },
-    { pdf: await renderInvoicePdf(baseInvoice({ brandingSnapshot: legacySvgSnapshot })), transparent: true },
+test("embeds registered PNG, JPEG, WebP, and SVG logos in quote and invoice PDFs", async () => {
+  const logos = [
+    { id: "a3b13f30-aa5a-4220-9b70-c1583b7deb46", transparent: true, label: "PNG" },
+    { id: "b3b13f30-aa5a-4220-9b70-c1583b7deb47", transparent: false, label: "JPEG" },
+    { id: "c3b13f30-aa5a-4220-9b70-c1583b7deb46", transparent: true, label: "WebP" },
+    { id: "d3b13f30-aa5a-4220-9b70-c1583b7deb46", transparent: true, label: "SVG" },
   ];
+  const documents = [];
+  for (const [index, logo] of logos.entries()) {
+    const brandingSnapshot = JSON.stringify({
+      ...company,
+      logoUrl: `/api/company-logos/${logo.id}`,
+    });
+    documents.push({
+      pdf: await renderQuotePdf({
+        ...testLogoContext,
+        documentId: 20 + index * 2,
+        quoteRef: `QUOTE-${logo.label}`,
+        company,
+        brandingSnapshot,
+      }),
+      transparent: logo.transparent,
+    });
+    documents.push({
+      pdf: await renderInvoicePdf(baseInvoice({
+        documentId: 21 + index * 2,
+        brandingSnapshot,
+      })),
+      transparent: logo.transparent,
+    });
+  }
   const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-logo-formats-"));
   try {
     for (const [index, document] of documents.entries()) {
@@ -237,11 +145,13 @@ test("embeds JPEG, WebP, and legacy SVG storage logos in quotation and invoice P
 
 test("does not rasterize an SVG logo that references a remote image", async () => {
   const pdf = await renderQuotePdf({
+    ...testLogoContext,
+    documentId: 9,
     quoteRef: "QUOTE-REMOTE-SVG",
     company,
     brandingSnapshot: JSON.stringify({
       ...company,
-      logoUrl: "/objects/production/uploads/b3b13f30-aa5a-4220-9b70-c1583b7deb46.bin",
+      logoUrl: "/api/company-logos/b3b13f30-aa5a-4220-9b70-c1583b7deb46",
     }),
   });
   const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-unsafe-logo-"));
@@ -250,6 +160,41 @@ test("does not rasterize an SVG logo that references a remote image", async () =
     await writeFile(filename, pdf);
     const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
     assert.doesNotMatch(images, /\bimage\b/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("fails closed for unregistered legacy URLs and logos from another tenant", async () => {
+  const legacy = await renderQuotePdf({
+    ...testLogoContext,
+    documentId: 10,
+    quoteRef: "QUOTE-LEGACY-UNVERIFIED",
+    company,
+    brandingSnapshot: JSON.stringify({
+      ...company,
+      logoUrl: "/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png",
+    }),
+  });
+  const foreign = await renderQuotePdf({
+    ownerUserId: "different-tenant",
+    companyId: 27,
+    documentId: 11,
+    quoteRef: "QUOTE-FOREIGN-LOGO",
+    company,
+    brandingSnapshot: JSON.stringify({
+      ...company,
+      logoUrl: "/api/company-logos/a3b13f30-aa5a-4220-9b70-c1583b7deb46",
+    }),
+  });
+  const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-logo-tenant-check-"));
+  try {
+    for (const [index, pdf] of [legacy, foreign].entries()) {
+      const filename = path.join(directory, `${index}.pdf`);
+      await writeFile(filename, pdf);
+      const images = execFileSync("pdfimages", ["-list", filename], { encoding: "utf8" });
+      assert.doesNotMatch(images, /\bimage\b/);
+    }
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -271,12 +216,19 @@ async function pdfText(input: InvoicePdfInput): Promise<{ buffer: Buffer; text: 
   }
 }
 
-async function quotePdfText(input: QuotePdfInput): Promise<{ buffer: Buffer; text: string; pages: number }> {
+let nextQuoteTestDocumentId = 1000;
+async function quotePdfText(
+  input: Omit<QuotePdfInput, "documentId" | "ownerUserId" | "companyId">,
+): Promise<{ buffer: Buffer; text: string; pages: number }> {
   const directory = await mkdtemp(path.join(os.tmpdir(), "workrate-quote-pdf-"));
   const pdfPath = path.join(directory, "quote.pdf");
   const textPath = path.join(directory, "quote.txt");
   try {
-    const buffer = await renderQuotePdf(input);
+    const buffer = await renderQuotePdf({
+      ...testLogoContext,
+      documentId: nextQuoteTestDocumentId++,
+      ...input,
+    });
     await writeFile(pdfPath, buffer);
     execFileSync("pdftotext", [pdfPath, textPath]);
     const info = execFileSync("pdfinfo", [pdfPath], { encoding: "utf8" });

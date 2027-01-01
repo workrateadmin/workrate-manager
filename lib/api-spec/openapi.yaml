@@ -2051,6 +2051,148 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
 
+  /documents/logo-restoration/preview:
+    post:
+      operationId: previewDocumentLogoRestoration
+      tags: [documents]
+      summary: Preview selected tenant-owned quotes and invoices before logo restoration
+      security:
+        - ClerkAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentLogoRestorationPreviewInput"
+      responses:
+        "200":
+          description: Exact selected documents and verified logo for confirmation
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentLogoRestorationPreview"
+        "400":
+          description: Invalid or excessive document selection
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: One or more documents are not available to this business
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Upload and save a verified logo before previewing restoration
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /documents/logo-restoration/bulk:
+    post:
+      operationId: restoreDocumentLogoBatch
+      tags: [documents]
+      summary: Restore a verified company logo on a previously previewed document selection
+      security:
+        - ClerkAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentLogoRestorationBatchInput"
+      responses:
+        "200":
+          description: Selected documents restored without changing document values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentLogoRestorationBatchResponse"
+        "400":
+          description: Explicit confirmation or preview ID is invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Preview not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Preview expired, already used, stale, or logo is no longer verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
+  /documents/{id}/logo-restoration:
+    post:
+      operationId: restoreDocumentLogo
+      tags: [documents]
+      summary: Explicitly restore the authenticated company's logo on a saved quote or invoice
+      security:
+        - ClerkAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: number
+            minimum: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RestoreDocumentLogoInput"
+      responses:
+        "200":
+          description: Logo restoration recorded without changing document values
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DocumentLogoRestoration"
+        "400":
+          description: Explicit confirmation or document ID is invalid
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "404":
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "409":
+          description: Company logo must be uploaded and verified first
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+
   /invoices/{id}/send:
     post:
       operationId: sendInvoice
@@ -4275,6 +4417,117 @@ components:
         - createdAt
         - updatedAt
 
+    RestoreDocumentLogoInput:
+      type: object
+      additionalProperties: false
+      properties:
+        confirmed:
+          type: boolean
+      required: [confirmed]
+
+    DocumentLogoRestorationPreviewInput:
+      type: object
+      additionalProperties: false
+      properties:
+        documentIds:
+          type: array
+          minItems: 1
+          maxItems: 500
+          uniqueItems: true
+          items:
+            type: number
+            minimum: 1
+            multipleOf: 1
+      required: [documentIds]
+
+    DocumentLogoRestorationPreviewDocument:
+      type: object
+      additionalProperties: false
+      properties:
+        id:
+          type: number
+        documentType:
+          type: string
+          enum: [quote, invoice]
+        reference:
+          type: string
+        customerName:
+          type: string
+        status:
+          type: string
+        issuedAt:
+          type: ["string", "null"]
+          format: date-time
+        alreadyRestored:
+          type: boolean
+      required: [id, documentType, reference, customerName, status, issuedAt, alreadyRestored]
+
+    DocumentLogoRestorationPreview:
+      type: object
+      additionalProperties: false
+      properties:
+        previewId:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+        companyName:
+          type: string
+        logoUrl:
+          type: string
+          pattern: '^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+        expiresAt:
+          type: string
+          format: date-time
+        documents:
+          type: array
+          items:
+            $ref: "#/components/schemas/DocumentLogoRestorationPreviewDocument"
+      required: [previewId, companyName, logoUrl, expiresAt, documents]
+
+    DocumentLogoRestorationBatchInput:
+      type: object
+      additionalProperties: false
+      properties:
+        previewId:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+        confirmed:
+          type: boolean
+      required: [previewId, confirmed]
+
+    DocumentLogoRestorationBatchResponse:
+      type: object
+      additionalProperties: false
+      properties:
+        previewId:
+          type: string
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+        restoredCount:
+          type: number
+        unchangedCount:
+          type: number
+        documentIds:
+          type: array
+          items:
+            type: number
+      required: [previewId, restoredCount, unchangedCount, documentIds]
+
+    DocumentLogoRestoration:
+      type: object
+      properties:
+        id:
+          type: number
+        documentId:
+          type: number
+        logoUrl:
+          type: string
+          pattern: '^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$'
+        restoredAt:
+          type: string
+          format: date-time
+        reused:
+          type: boolean
+      required: [id, documentId, logoUrl, restoredAt, reused]
+
     CompanyInput:
       type: object
       properties:
@@ -4298,6 +4551,7 @@ components:
           type: string
         logoUrl:
           type: string
+          pattern: '^(?:|/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$'
         email:
           type: string
         phone:

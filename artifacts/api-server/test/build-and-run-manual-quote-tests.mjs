@@ -35,12 +35,19 @@ try {
         builder.onResolve({ filter: /^@clerk\/express$/ }, () => ({
           path: "auth", namespace: "quote-test",
         }));
+        builder.onResolve({ filter: /^\.\/storageUpload$/ }, (args) =>
+          args.importer.endsWith("/lib/company-logo-assets.ts")
+            ? { path: "logo-storage", namespace: "quote-test" }
+            : undefined,
+        );
         builder.onResolve({ filter: /^\.{1,2}\/.*services\/(customer-comms|invoice-pdf)$/ }, (args) => ({
           path: args.path.endsWith("customer-comms") ? "email" : "pdf", namespace: "quote-test",
         }));
         builder.onLoad({ filter: /.*/, namespace: "quote-test" }, (args) => ({
           contents: args.path === "auth"
             ? 'export const getAuth = req => ({userId: req.headers["x-test-owner"]});'
+            : args.path === "logo-storage"
+              ? 'export const downloadOwnedCompanyLogoBuffer = async () => Buffer.from("verified-test-logo");'
             : args.path === "pdf"
               ? `import { pdfCalls } from ${JSON.stringify(contextFile)};
                  export const renderQuotePdf = async input => {

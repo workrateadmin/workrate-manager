@@ -1636,6 +1636,71 @@ export interface Company {
   updatedAt: string;
 }
 
+export interface RestoreDocumentLogoInput {
+  confirmed: boolean;
+}
+
+export interface DocumentLogoRestorationPreviewInput {
+  /**
+     * @minItems 1
+     * @maxItems 500
+     * @items.minimum 1
+     */
+  documentIds: number[];
+}
+
+export type DocumentLogoRestorationPreviewDocumentDocumentType = typeof DocumentLogoRestorationPreviewDocumentDocumentType[keyof typeof DocumentLogoRestorationPreviewDocumentDocumentType];
+
+
+export const DocumentLogoRestorationPreviewDocumentDocumentType = {
+  quote: 'quote',
+  invoice: 'invoice',
+} as const;
+
+export interface DocumentLogoRestorationPreviewDocument {
+  id: number;
+  documentType: DocumentLogoRestorationPreviewDocumentDocumentType;
+  reference: string;
+  customerName: string;
+  status: string;
+  /** @nullable */
+  issuedAt: string | null;
+  alreadyRestored: boolean;
+}
+
+export interface DocumentLogoRestorationPreview {
+  /** @pattern ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
+  previewId: string;
+  companyName: string;
+  /** @pattern ^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
+  logoUrl: string;
+  expiresAt: string;
+  documents: DocumentLogoRestorationPreviewDocument[];
+}
+
+export interface DocumentLogoRestorationBatchInput {
+  /** @pattern ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
+  previewId: string;
+  confirmed: boolean;
+}
+
+export interface DocumentLogoRestorationBatchResponse {
+  /** @pattern ^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
+  previewId: string;
+  restoredCount: number;
+  unchangedCount: number;
+  documentIds: number[];
+}
+
+export interface DocumentLogoRestoration {
+  id: number;
+  documentId: number;
+  /** @pattern ^/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$ */
+  logoUrl: string;
+  restoredAt: string;
+  reused: boolean;
+}
+
 export interface CompanyInput {
   name?: string;
   tradeType?: string;
@@ -1646,6 +1711,7 @@ export interface CompanyInput {
   minimumProjectValue?: number;
   typicalLeadTimes?: string;
   preferredSuppliers?: string;
+  /** @pattern ^(?:|/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$ */
   logoUrl?: string;
   email?: string;
   phone?: string;

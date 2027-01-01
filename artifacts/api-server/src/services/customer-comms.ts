@@ -7,7 +7,7 @@
  * SMS provider: not yet connected — framework ready for Twilio
  */
 
-import { db, enquiriesTable, quotesTable } from "@workspace/db";
+import { db, companiesTable, enquiriesTable, quotesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { renderInvoicePdf, renderQuotePdf } from "./invoice-pdf";
 import { canSendCustomerEmail } from "../lib/runtime-environment";
@@ -15,6 +15,7 @@ import { hydrateManualQuote } from "../lib/manual-quote-storage";
 import { randomUUID } from "node:crypto";
 import { logger } from "../lib/logger";
 import { resolveDocumentBranding } from "../lib/document-branding";
+import { safeDocumentLogoUrl } from "../lib/company-logo-assets";
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -385,8 +386,6 @@ export async function sendProposalEmail(
   // Reuse the same persisted company identity as the PDF/invoice renderer, but
   // keep delivery preferences live (they are not part of a branding snapshot).
   const proposalEmailEnabled = company.proposalEmailEnabled;
-  company = resolveDocumentBranding(company, quote.brandingSnapshot);
-  company = { ...company, proposalEmailEnabled };
   const enquiry =
     quote.enquiryId == null
       ? null
@@ -397,6 +396,24 @@ export async function sendProposalEmail(
             .where(eq(enquiriesTable.id, quote.enquiryId))
             .limit(1)
         )[0] ?? null;
+  const ownerUserId = quote.ownerUserId ?? enquiry?.ownerUserId ?? null;
+  const [companyRecord] = ownerUserId
+    ? await db.select({ id: companiesTable.id })
+        .from(companiesTable)
+        .where(eq(companiesTable.ownerUserId, ownerUserId))
+        .limit(1)
+    : [];
+  company = resolveDocumentBranding(company, quote.brandingSnapshot);
+  company = {
+    ...company,
+    proposalEmailEnabled,
+    logoUrl: await safeDocumentLogoUrl({
+      quoteId: quote.id,
+      ownerUserId,
+      companyId: companyRecord?.id,
+      logoUrl: company.logoUrl,
+    }),
+  };
   const params = {
     customerName:
       enquiry?.customerName ??
@@ -467,6 +484,9 @@ export async function sendProposalEmail(
           ? `QUOTE-${quote.id}`
           : `ENQ-${quote.enquiryId}`;
       const pdf = await renderQuotePdf({
+        documentId: quote.id,
+        ownerUserId,
+        companyId: companyRecord?.id,
         quoteRef,
         quoteDate: pdfDate(quote.updatedAt),
         customerDetails: quote.customerDetails,
@@ -556,6 +576,31 @@ export async function sendInvoiceEmail(
   if (!invoice || invoice.documentType !== "invoice") {
     return { emailStatus: "failed", emailError: "Invoice record not found" };
   }
+  let ownerUserId = invoice.ownerUserId ?? null;
+  if (!ownerUserId && invoice.enquiryId != null) {
+    const [enquiry] = await db
+      .select({ ownerUserId: enquiriesTable.ownerUserId })
+      .from(enquiriesTable)
+      .where(eq(enquiriesTable.id, invoice.enquiryId))
+      .limit(1);
+    ownerUserId = enquiry?.ownerUserId ?? null;
+  }
+  const [companyRecord] = ownerUserId
+    ? await db.select({ id: companiesTable.id })
+        .from(companiesTable)
+        .where(eq(companiesTable.ownerUserId, ownerUserId))
+        .limit(1)
+    : [];
+  company = resolveDocumentBranding(company, invoice.brandingSnapshot) as CompanyBranding;
+  company = {
+    ...company,
+    logoUrl: await safeDocumentLogoUrl({
+      quoteId: invoice.id,
+      ownerUserId,
+      companyId: companyRecord?.id,
+      logoUrl: company.logoUrl,
+    }),
+  };
   const params = {
     customerEmail: invoice.emailRecipient ?? requestParams.customerEmail,
     customerName:
@@ -659,6 +704,9 @@ export async function sendInvoiceEmail(
 
     try {
       const pdf = await renderInvoicePdf({
+        documentId: invoice.id,
+        ownerUserId,
+        companyId: companyRecord?.id,
         invoiceNumber: invoice.invoiceNumber,
         invoiceDate: invoice.invoiceDate,
         dueDate: invoice.dueDate,

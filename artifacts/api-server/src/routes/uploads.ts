@@ -9,10 +9,20 @@
  */
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import { getAuth } from "@clerk/express";
+import { randomUUID } from "crypto";
 import multer from "multer";
-import { db, companiesTable } from "@workspace/db";
+import { db, companiesTable, companyLogoAssetsTable } from "@workspace/db";
 import { eq, isNull } from "drizzle-orm";
-import { uploadBufferToStorage, storageServingUrl } from "../lib/storageUpload";
+import {
+  deleteUnregisteredCompanyLogoObject,
+  uploadBufferToStorage,
+  uploadCompanyLogoBufferToStorage,
+  storageServingUrl,
+} from "../lib/storageUpload";
+import {
+  companyLogoServingUrl,
+  rasterizeCompanyLogo,
+} from "../lib/company-logo-assets";
 
 const router: IRouter = Router();
 
@@ -95,15 +105,53 @@ router.post(
   logoUpload.single("file"),
   multerErrorHandler,
   async (req: Request, res: Response): Promise<void> => {
+    const { userId } = getAuth(req);
     const file = req.file;
     if (!file) { res.status(400).json({ error: "No file provided" }); return; }
 
+    const [company] = await db
+      .select({ id: companiesTable.id })
+      .from(companiesTable)
+      .where(eq(companiesTable.ownerUserId, userId!))
+      .limit(1);
+    if (!company) {
+      res.status(409).json({ error: "Save your company profile before uploading a logo." });
+      return;
+    }
+    if (!(await rasterizeCompanyLogo(file.buffer, file.mimetype))) {
+      res.status(400).json({ error: "The logo is not a supported, safe image. Choose a PNG, JPEG, WebP or SVG file." });
+      return;
+    }
+
+    const publicId = randomUUID();
+    let uploadedObjectPath: string | undefined;
     try {
-      const { objectPath } = await uploadBufferToStorage(file.buffer, file.mimetype);
-      const url = storageServingUrl(req, objectPath);
-      res.json({ url });
+      const uploaded = await uploadCompanyLogoBufferToStorage(
+        file.buffer,
+        file.mimetype,
+        { publicId, ownerUserId: userId!, companyId: company.id },
+      );
+      uploadedObjectPath = uploaded.objectPath;
+      await db.insert(companyLogoAssetsTable).values({
+        publicId: uploaded.publicId,
+        ownerUserId: uploaded.ownerUserId,
+        companyId: uploaded.companyId,
+        objectPath: uploaded.objectPath,
+        contentType: uploaded.contentType,
+        fileSizeBytes: uploaded.fileSizeBytes,
+        sha256: uploaded.sha256,
+        createdByUserId: userId!,
+      });
+      res.json({ url: companyLogoServingUrl(publicId) });
     } catch (err: any) {
-      req.log?.error({ err }, "Logo upload to object storage failed");
+      if (uploadedObjectPath) {
+        try {
+          await deleteUnregisteredCompanyLogoObject(uploadedObjectPath);
+        } catch {
+          // The asset is still unregistered and cannot be served as a logo.
+        }
+      }
+      req.log?.error({ event: "company_logo_upload_failed" }, "Logo upload failed");
       res.status(500).json({ error: "Storage upload failed. Please try again." });
     }
   }

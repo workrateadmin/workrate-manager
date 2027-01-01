@@ -10,9 +10,10 @@ import { createRequire } from "node:module";
 import express from "express";
 import type { pool as applicationPool } from "@workspace/db";
 import { getTableColumns } from "drizzle-orm";
-import { configureTestDatabase, companiesTable, enquiriesTable, jobsTable, quotesTable, providerCalls, pdfCalls } from "./manual-quote-postgres-context";
+import { configureTestDatabase, companiesTable, companyLogoAssetsTable, documentLogoRestorationPreviewsTable, documentLogoRestorationsTable, enquiriesTable, jobsTable, quotesTable, providerCalls, pdfCalls } from "./manual-quote-postgres-context";
 import manualQuotesRouter from "../src/routes/manual-quotes";
 import proposalsRouter from "../src/routes/proposals";
+import documentLogoRestorationRouter from "../src/routes/document-logo-restoration";
 
 const apiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // pg belongs to the existing DB package; do not add or change dependencies.
@@ -45,11 +46,36 @@ test("manual quote lifecycle uses only the existing production quote columns in 
     await pool.query("ALTER TABLE jobs ALTER COLUMN created_at SET DEFAULT now(), ALTER COLUMN updated_at SET DEFAULT now()");
     // Only quote schema is the captured production fixture. An empty companies
     // table lets issuing execute its ordinary branding lookup without providers.
-    for (const [name, table] of [["companies", companiesTable], ["enquiries", enquiriesTable]] as const) {
-      await pool.query(`CREATE TABLE ${name} (${Object.values(getTableColumns(table))
-        .map((column) => `"${column.name}" ${column.getSQLType()}`).join(", ")})`);
+    for (const [name, table] of [
+      ["companies", companiesTable],
+      ["enquiries", enquiriesTable],
+    ] as const) {
+      const columns = Object.values(getTableColumns(table));
+      const idColumn = columns.find((column) => column.name === "id")!;
+      await pool.query(`CREATE TABLE ${name} ("id" ${idColumn.getSQLType()} PRIMARY KEY, ${
+        columns.filter((column) => column.name !== "id")
+          .map((column) => `"${column.name}" ${column.getSQLType()}`).join(", ")
+      })`);
     }
-    await pool.query("INSERT INTO companies (id, owner_user_id, name, terms_and_conditions, document_mode, logo_url, brand_colour_primary, brand_colour_secondary, company_reg_number, bank_payment_details, deposit_payment_instructions) VALUES (1, 'synthetic-owner', 'Synthetic Business', 'Company terms', 'custom', '/objects/uploads/test.png', '#123456', '#abcdef', '12345678', 'Private bank details', 'Private deposit instructions')");
+    await pool.query(await readFile(path.join(apiDir, "../../lib/db/drizzle/0028_company_logo_ownership_and_restoration.sql"), "utf8"));
+    await pool.query(await readFile(path.join(apiDir, "../../lib/db/drizzle/0029_document_logo_restoration_previews.sql"), "utf8"));
+    const previewColumns = await pool.query(
+      "SELECT column_name FROM information_schema.columns WHERE table_name = 'document_logo_restoration_previews' ORDER BY column_name",
+    );
+    assert.deepEqual(
+      Object.values(getTableColumns(documentLogoRestorationPreviewsTable)).map((column) => column.name).sort(),
+      previewColumns.rows.map((row) => row.column_name),
+    );
+    const logoPublicId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+    const logoUrl = `/api/company-logos/${logoPublicId}`;
+    await pool.query(
+      "INSERT INTO companies (id, owner_user_id, name, terms_and_conditions, document_mode, logo_url, brand_colour_primary, brand_colour_secondary, company_reg_number, bank_payment_details, deposit_payment_instructions) VALUES (1, 'synthetic-owner', 'Synthetic Business', 'Company terms', 'custom', $1, '#123456', '#abcdef', '12345678', 'Private bank details', 'Private deposit instructions')",
+      [logoUrl],
+    );
+    await pool.query(
+      "INSERT INTO company_logo_assets (public_id, owner_user_id, company_id, object_path, content_type, file_size_bytes, sha256, created_by_user_id) VALUES ($1, 'synthetic-owner', 1, '/objects/development/uploads/company-logos/test.png', 'image/png', 17, repeat('a', 64), 'synthetic-owner')",
+      [logoPublicId],
+    );
     const actual = await pool.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'quotes' ORDER BY column_name");
     assert.deepEqual(Object.values(getTableColumns(quotesTable)).map((column) => column.name).sort(),
       actual.rows.map((row) => row.column_name));
@@ -57,6 +83,7 @@ test("manual quote lifecycle uses only the existing production quote columns in 
     app.use(express.json());
     app.use("/api/quotes", manualQuotesRouter);
     app.use("/api", proposalsRouter);
+    app.use("/api", documentLogoRestorationRouter);
     app.use((error: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
       res.status(500).json({ error: error.message });
     });
@@ -64,15 +91,22 @@ test("manual quote lifecycle uses only the existing production quote columns in 
     await once(server, "listening");
     const address = server.address();
     assert.ok(address && typeof address !== "string");
-    const request = async (url: string, method = "GET", body?: unknown) => {
+    const request = async (
+      url: string,
+      method = "GET",
+      body?: unknown,
+      owner = "synthetic-owner",
+    ) => {
       const response = await fetch(`http://127.0.0.1:${address.port}${url}`, {
-        method, headers: { "content-type": "application/json", "x-test-owner": "synthetic-owner" },
+        method, headers: { "content-type": "application/json", "x-test-owner": owner },
+        signal: AbortSignal.timeout(10_000),
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
       return { status: response.status, body: await response.json() };
     };
     const requestPdf = async (url: string) => fetch(`http://127.0.0.1:${address.port}${url}`, {
       headers: { "x-test-owner": "synthetic-owner" },
+      signal: AbortSignal.timeout(10_000),
     });
     const input = {
       customerName: "Synthetic Customer", customerEmail: "synthetic@example.test", customerPhone: "00000",
@@ -169,7 +203,7 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       const branding = JSON.parse(stored.rows[0].branding_snapshot);
       assert.equal(branding.manualQuoteDetails.location, "Test site");
       assert.equal(branding.name, "Synthetic Business");
-      assert.equal(branding.logoUrl, "/objects/uploads/test.png");
+      assert.equal(branding.logoUrl, logoUrl);
       assert.equal(branding.companyRegNumber, "12345678");
       const pdfResponse = await requestPdf(`/api/quotes/${id!}/pdf`);
       assert.equal(pdfResponse.status, 200);
@@ -213,7 +247,7 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       assert.equal(publicProposal.status, 200, JSON.stringify(publicProposal.body));
       assert.equal(publicProposal.body.company.name, "Synthetic Business");
       assert.equal(publicProposal.body.company.termsAndConditions, "Updated terms");
-      assert.equal(publicProposal.body.company.logoUrl, "/objects/uploads/test.png");
+      assert.equal(publicProposal.body.company.logoUrl, logoUrl);
       assert.equal(publicProposal.body.company.documentMode, "custom");
       assert.equal(publicProposal.body.company.brandColourSecondary, "#abcdef");
       assert.equal(publicProposal.body.company.companyRegNumber, "12345678");
@@ -230,10 +264,10 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       await legacyPdf.arrayBuffer();
       assert.deepEqual(pdfCalls.at(-1)?.brandingSnapshot, JSON.stringify({ manualQuoteDetails: snapshot.manualQuoteDetails }));
       assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).documentMode, "custom");
-      assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).logoUrl, "/objects/uploads/test.png");
+      assert.equal((pdfCalls.at(-1)?.company as Record<string, unknown>).logoUrl, logoUrl);
       const fallback = await request(`/api/proposals/${token}`);
       assert.equal(fallback.body.company.name, "Synthetic Business");
-      assert.equal(fallback.body.company.logoUrl, "/objects/uploads/test.png");
+      assert.equal(fallback.body.company.logoUrl, logoUrl);
       assert.equal(fallback.body.company.bankPaymentDetails, undefined);
       await pool!.query("UPDATE quotes SET branding_snapshot=$1 WHERE id=$2", [JSON.stringify(snapshot), id!]);
       const accepted = await request(`/api/proposals/${token}/respond`, "POST", {
@@ -243,6 +277,163 @@ test("manual quote lifecycle uses only the existing production quote columns in 
       const reloaded = await request(`/api/quotes/${id!}`);
       assert.equal(reloaded.body.proposalStatus, "accepted");
       assert.equal(reloaded.body.location, "Updated site");
+    });
+    await t.test("restoring logos on accepted quotes and invoices is tenant-scoped and leaves issued data unchanged", async (restoreTest) => {
+      const quoteBefore = await pool!.query(
+        "SELECT id, document_type, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, branding_snapshot, status, proposal_status, accepted_at, acceptance_snapshot FROM quotes WHERE id=$1",
+        [id!],
+      );
+      const unconfirmed = await request(`/api/documents/${id}/logo-restoration`, "POST", { confirmed: false });
+      assert.equal(unconfirmed.status, 400);
+
+      const concurrent = await Promise.all([
+        request(`/api/documents/${id}/logo-restoration`, "POST", { confirmed: true }),
+        request(`/api/documents/${id}/logo-restoration`, "POST", { confirmed: true }),
+      ]);
+      concurrent.forEach((result) => {
+        assert.equal(result.status, 200, JSON.stringify(result.body));
+        assert.equal(result.body.logoUrl, logoUrl);
+      });
+      assert.deepEqual(
+        concurrent.map((result) => result.body.reused).sort(),
+        [false, true],
+      );
+      const quoteAfter = await pool!.query(
+        "SELECT id, document_type, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, branding_snapshot, status, proposal_status, accepted_at, acceptance_snapshot FROM quotes WHERE id=$1",
+        [id!],
+      );
+      assert.deepEqual(quoteAfter.rows[0], quoteBefore.rows[0]);
+      assert.equal(
+        (await pool!.query("SELECT count(*)::integer AS count FROM document_logo_restorations WHERE quote_id=$1", [id!])).rows[0].count,
+        1,
+      );
+      assert.equal(
+        (await request(`/api/documents/${id}/logo-restoration`, "POST", { confirmed: true }, "other-tenant")).status,
+        404,
+      );
+
+      const [invoice] = (await pool!.query(
+        "INSERT INTO quotes (document_type, owner_user_id, customer_details, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, status, branding_snapshot) VALUES ('invoice', 'synthetic-owner', 'Synthetic Customer', 'INV-TEST-1', '2027-01-01', '2027-01-31', 120, 20, 20, '[]', 'paid', $1) RETURNING id",
+        [JSON.stringify({ name: "Synthetic Business", logoUrl })],
+      )).rows;
+      const invoiceBefore = await pool!.query(
+        "SELECT id, document_type, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, branding_snapshot, status, proposal_status, accepted_at, acceptance_snapshot FROM quotes WHERE id=$1",
+        [invoice.id],
+      );
+      const invoiceRestored = await request(`/api/documents/${invoice.id}/logo-restoration`, "POST", { confirmed: true });
+      assert.equal(invoiceRestored.status, 200, JSON.stringify(invoiceRestored.body));
+      assert.equal(invoiceRestored.body.logoUrl, logoUrl);
+      const invoiceAfter = await pool!.query(
+        "SELECT id, document_type, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, branding_snapshot, status, proposal_status, accepted_at, acceptance_snapshot FROM quotes WHERE id=$1",
+        [invoice.id],
+      );
+      assert.deepEqual(invoiceAfter.rows[0], invoiceBefore.rows[0]);
+
+      await restoreTest.test("bulk preview and confirmation are tenant-safe, stale-safe, idempotent, and leave saved records untouched", async () => {
+        const [bulkInvoiceA, bulkInvoiceB, foreignInvoice] = (await pool!.query(
+          "INSERT INTO quotes (document_type, owner_user_id, customer_details, invoice_number, invoice_date, due_date, total_with_vat, vat_amount, vat_rate, line_items, status, branding_snapshot) VALUES ('invoice', 'synthetic-owner', 'Bulk Customer A', 'INV-BULK-A', '2027-01-01', '2027-01-31', 240, 40, 20, '[]', 'sent', $1), ('invoice', 'synthetic-owner', 'Bulk Customer B', 'INV-BULK-B', '2027-01-01', '2027-01-31', 360, 60, 20, '[]', 'paid', $1), ('invoice', 'another-owner', 'Private Foreign Customer', 'INV-FOREIGN', '2027-01-01', '2027-01-31', 10, 0, 0, '[]', 'draft', $1) RETURNING id",
+          [JSON.stringify({ name: "Synthetic Business", logoUrl })],
+        )).rows;
+        const duplicateSelection = await request(
+          "/api/documents/logo-restoration/preview",
+          "POST",
+          { documentIds: [bulkInvoiceA.id, bulkInvoiceA.id] },
+        );
+        assert.equal(duplicateSelection.status, 400);
+        const crossTenantPreview = await request(
+          "/api/documents/logo-restoration/preview",
+          "POST",
+          { documentIds: [foreignInvoice.id] },
+        );
+        assert.equal(crossTenantPreview.status, 404);
+        assert.equal(JSON.stringify(crossTenantPreview.body).includes("Private Foreign Customer"), false);
+
+        const selected = [id!, bulkInvoiceA.id, bulkInvoiceB.id];
+        const previewResult = await request(
+          "/api/documents/logo-restoration/preview",
+          "POST",
+          { documentIds: selected },
+        );
+        assert.equal(previewResult.status, 200, JSON.stringify(previewResult.body));
+        assert.equal(previewResult.body.companyName, "Synthetic Business");
+        assert.equal(previewResult.body.documents.length, 3);
+        assert.deepEqual(
+          previewResult.body.documents.map((document: { id: number; reference: string; customerName: string; alreadyRestored: boolean }) => [
+            document.id, document.reference, document.customerName, document.alreadyRestored,
+          ]),
+          [
+            [id!, `QUOTE-${id!}`, "Updated Customer", true],
+            [bulkInvoiceA.id, "INV-BULK-A", "Bulk Customer A", false],
+            [bulkInvoiceB.id, "INV-BULK-B", "Bulk Customer B", false],
+          ],
+        );
+
+        const quoteSnapshotBefore = await pool!.query("SELECT * FROM quotes WHERE id=$1", [id!]);
+        const invoiceASnapshotBefore = await pool!.query("SELECT * FROM quotes WHERE id=$1", [bulkInvoiceA.id]);
+        await pool!.query("UPDATE quotes SET notes='changed after preview' WHERE id=$1", [bulkInvoiceB.id]);
+        const invoiceBSnapshotBefore = await pool!.query("SELECT * FROM quotes WHERE id=$1", [bulkInvoiceB.id]);
+        const staleAttempt = await request(
+          "/api/documents/logo-restoration/bulk",
+          "POST",
+          { previewId: previewResult.body.previewId, confirmed: true },
+        );
+        assert.equal(staleAttempt.status, 409);
+        assert.equal(
+          (await pool!.query(
+            "SELECT count(*)::integer AS count FROM document_logo_restorations WHERE quote_id IN ($1, $2)",
+            [bulkInvoiceA.id, bulkInvoiceB.id],
+          )).rows[0].count,
+          0,
+        );
+
+        const freshPreview = await request(
+          "/api/documents/logo-restoration/preview",
+          "POST",
+          { documentIds: selected },
+        );
+        assert.equal(freshPreview.status, 200, JSON.stringify(freshPreview.body));
+        const restored = await request(
+          "/api/documents/logo-restoration/bulk",
+          "POST",
+          { previewId: freshPreview.body.previewId, confirmed: true },
+        );
+        assert.equal(restored.status, 200, JSON.stringify(restored.body));
+        assert.equal(restored.body.restoredCount, 2);
+        assert.equal(restored.body.unchangedCount, 1);
+        assert.deepEqual(restored.body.documentIds, selected);
+        const customerProposal = await request(`/api/proposals/${token}`);
+        assert.equal(customerProposal.status, 200, JSON.stringify(customerProposal.body));
+        assert.equal(customerProposal.body.company.logoUrl, logoUrl);
+        assert.equal(customerProposal.body.proposalStatus, "accepted");
+        assert.equal(
+          (await request(
+            "/api/documents/logo-restoration/bulk",
+            "POST",
+            { previewId: freshPreview.body.previewId, confirmed: true },
+          )).status,
+          409,
+        );
+
+        assert.deepEqual(
+          (await pool!.query("SELECT * FROM quotes WHERE id=$1", [id!])).rows[0],
+          quoteSnapshotBefore.rows[0],
+        );
+        assert.deepEqual(
+          (await pool!.query("SELECT * FROM quotes WHERE id=$1", [bulkInvoiceA.id])).rows[0],
+          invoiceASnapshotBefore.rows[0],
+        );
+        assert.deepEqual(
+          (await pool!.query("SELECT * FROM quotes WHERE id=$1", [bulkInvoiceB.id])).rows[0],
+          invoiceBSnapshotBefore.rows[0],
+        );
+        assert.equal(
+          (await pool!.query(
+            "SELECT count(*)::integer AS count FROM document_logo_restorations WHERE quote_id IN ($1, $2)",
+            [bulkInvoiceA.id, bulkInvoiceB.id],
+          )).rows[0].count,
+          2,
+        );
+      });
     });
     await t.test("manual and enquiry quotes list together using their existing customer sources", async () => {
       await pool!.query("INSERT INTO enquiries (id, owner_user_id, customer_name, project_type, status) VALUES (101, 'synthetic-owner', 'Enquiry Customer', 'Enquiry repair', 'reviewing')");
@@ -268,7 +459,7 @@ test("manual quote lifecycle uses only the existing production quote columns in 
         { ...input, depositPercent: 101 },
       ]) assert.equal((await request("/api/quotes", "POST", invalid)).status, 400);
       const count = await pool!.query("SELECT count(*)::integer AS count FROM quotes");
-      assert.equal(count.rows[0].count, 2);
+      assert.equal(count.rows[0].count, 6);
     });
   } finally {
     if (server) { server.close(); await once(server, "close"); }

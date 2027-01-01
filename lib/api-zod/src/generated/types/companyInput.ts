@@ -16,6 +16,7 @@ export interface CompanyInput {
   minimumProjectValue?: number;
   typicalLeadTimes?: string;
   preferredSuppliers?: string;
+  /** @pattern ^(?:|/api/company-logos/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12})$ */
   logoUrl?: string;
   email?: string;
   phone?: string;

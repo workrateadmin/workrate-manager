@@ -4,6 +4,7 @@ import { db, quotesTable, companiesTable, jobsTable, enquiriesTable } from "@wor
 import { sendInvoiceEmail } from "../services/customer-comms";
 import { renderInvoicePdf } from "../services/invoice-pdf";
 import { hasBrandingSnapshot } from "../lib/manual-quote-storage";
+import { safeDocumentBrandingSnapshot } from "../lib/company-logo-assets";
 import { eq, and, desc, isNull, or } from "drizzle-orm";
 
 const router: IRouter = Router();
@@ -266,6 +267,9 @@ router.get("/invoices/:id/pdf", requireAuth, async (req, res): Promise<void> => 
 
   try {
     const pdf = await renderInvoicePdf({
+      documentId: invoice.id,
+      ownerUserId: userId!,
+      companyId: company?.id,
       ...parseInvoice(invoice),
       company: company ?? null,
     });
@@ -303,7 +307,21 @@ router.get("/invoices/:id", requireAuth, async (req, res): Promise<void> => {
     );
 
   if (!invoice) { res.status(404).json({ error: "Invoice not found" }); return; }
-  res.json(parseInvoice(invoice));
+  const [company] = await db
+    .select()
+    .from(companiesTable)
+    .where(eq(companiesTable.ownerUserId, userId!))
+    .limit(1);
+  res.json(parseInvoice({
+    ...invoice,
+    brandingSnapshot: await safeDocumentBrandingSnapshot({
+      snapshot: invoice.brandingSnapshot,
+      quoteId: invoice.id,
+      ownerUserId: userId,
+      companyId: company?.id,
+      companyBranding: company,
+    }),
+  }));
 });
 
 // ── Update invoice ─────────────────────────────────────────────────────────────

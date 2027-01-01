@@ -1,11 +1,10 @@
 import PDFDocument from "pdfkit";
-import sharp from "sharp";
 import {
-  downloadLogoBufferFromStorage,
-  isStorageUrl,
-  LogoStorageDiagnosticError,
-  parseLogoObjectPath,
-} from "../lib/storageUpload";
+  rasterizeCompanyLogo,
+  resolveDocumentLogoAsset,
+  verifyCompanyLogoAssetStorage,
+  type CompanyLogoAsset,
+} from "../lib/company-logo-assets";
 import { resolveDocumentBranding } from "../lib/document-branding";
 import { logger } from "../lib/logger";
 
@@ -39,7 +38,9 @@ type PdfLine = {
 };
 
 export type InvoicePdfInput = {
-  documentId?: number;
+  documentId: number;
+  ownerUserId: string | null;
+  companyId: number | null;
   invoiceNumber?: string | null;
   invoiceDate?: string | null;
   dueDate?: string | null;
@@ -62,7 +63,9 @@ export type InvoicePdfInput = {
 };
 
 export type QuotePdfInput = {
-  documentId?: number;
+  documentId: number;
+  ownerUserId: string | null;
+  companyId: number | null;
   quoteRef?: string | null;
   quoteDate?: string | null;
   validUntil?: string | null;
@@ -148,110 +151,59 @@ function parseLines(value: unknown): PdfLine[] {
   }
 }
 
-export function isAllowedInvoiceLogoObjectPath(objectPath: string): boolean {
-  return /^\/objects\/(?:(?:development|staging|production)\/)?uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|svg|bin)$/i.test(
-    objectPath,
-  );
-}
-
-function hasUnsafeSvgReferences(source: Buffer): boolean {
-  const svg = source.toString("utf8");
-  return /<\?xml-stylesheet\b|<!DOCTYPE\b|<!ENTITY\b|<\s*(?:script|foreignObject|iframe|object|embed)\b|@import\b|(?:^|[\s:])(?:href|xlink:href)\s*=\s*(["'])(?!#|data:image\/(?:png|jpeg|webp);base64,)[^"']*\1|url\(\s*(["']?)(?!#|data:image\/(?:png|jpeg|webp);base64,)/i.test(
-    svg,
-  );
-}
-
-type PdfDocumentKind = "invoice" | "quote";
-
-function logLogoDiagnostic(
-  document: PdfDocumentInput,
-  documentType: PdfDocumentKind,
-  stage: string,
-  reason: string,
-): void {
-  const documentId = Number.isSafeInteger(document.documentId)
-    ? document.documentId
-    : undefined;
-  logger.warn(
-    {
-      event: "pdf_logo_diagnostic",
-      ...(documentId !== undefined ? { documentId } : {}),
-      documentType,
-      stage,
-      reason,
-    },
-    "PDF company logo could not be loaded",
-  );
-}
-
-async function loadLogo(
-  document: PdfDocumentInput,
-  documentType: PdfDocumentKind,
-): Promise<Buffer | null> {
-  const logoUrl = parseBranding(document).logoUrl;
-  if (!logoUrl) {
-    if (parseBranding(document).documentMode === "custom") {
-      logLogoDiagnostic(document, documentType, "branding", "logo_reference_missing");
-    }
+async function loadLogo(document: PdfDocumentInput): Promise<Buffer | null> {
+  const branding = parseBranding(document);
+  if (!branding.logoUrl) return null;
+  if (!document.ownerUserId || !document.companyId) {
+    logger.warn(
+      { event: "company_logo_pdf_omitted", reason: "tenant_context_missing" },
+      "Company logo was omitted from a PDF",
+    );
     return null;
   }
 
-  if (!isStorageUrl(logoUrl) && !logoUrl.startsWith("/objects/")) {
-    logLogoDiagnostic(document, documentType, "url_parse", "unsupported_logo_reference");
-    return null;
-  }
-
-  let objectPath: string;
+  let asset: CompanyLogoAsset | null;
   try {
-    objectPath = parseLogoObjectPath(logoUrl);
-  } catch (error) {
-    if (
-      error instanceof LogoStorageDiagnosticError
-      && error.diagnosticReason === "storage_path_rejected"
-    ) {
-      logLogoDiagnostic(document, documentType, "storage_path", "storage_path_rejected");
-      return null;
-    }
-    logLogoDiagnostic(document, documentType, "url_parse", "url_parse_failed");
+    asset = await resolveDocumentLogoAsset({
+      quoteId: document.documentId,
+      ownerUserId: document.ownerUserId,
+      companyId: document.companyId,
+      logoUrl: branding.logoUrl,
+    });
+  } catch {
+    logger.warn(
+      { event: "company_logo_pdf_omitted", reason: "ownership_lookup_failed" },
+      "Company logo was omitted from a PDF",
+    );
     return null;
   }
-  if (!isAllowedInvoiceLogoObjectPath(objectPath)) {
-    logLogoDiagnostic(document, documentType, "url_parse", "object_path_rejected");
+  if (!asset) {
+    logger.warn(
+      { event: "company_logo_pdf_omitted", reason: "asset_not_registered_for_tenant" },
+      "Company logo was omitted from a PDF",
+    );
     return null;
   }
 
   let source: Buffer;
   try {
-    source = await downloadLogoBufferFromStorage(objectPath);
-  } catch (error) {
-    const reason = error instanceof LogoStorageDiagnosticError
-      ? error.diagnosticReason
-      : "storage_read_failed";
-    const stage = reason === "mime_validation_failed"
-      ? "mime_validation"
-      : reason === "object_path_rejected" || reason === "storage_path_rejected"
-        ? "storage_path"
-        : "storage_access";
-    logLogoDiagnostic(document, documentType, stage, reason);
-    return null;
-  }
-
-  if (
-    /\.(?:svg|bin)$/i.test(objectPath)
-    && hasUnsafeSvgReferences(source)
-  ) {
-    logLogoDiagnostic(document, documentType, "image_validation", "unsafe_svg_rejected");
-    return null;
-  }
-
-  try {
-    // PDFKit does not support WebP or SVG input. Normalizing every allowed
-    // logo to PNG keeps the PDF consistent with the browser preview.
-    return await sharp(source, { limitInputPixels: 40_000_000 }).png().toBuffer();
+    source = await verifyCompanyLogoAssetStorage(asset);
   } catch {
-    logLogoDiagnostic(document, documentType, "image_conversion", "image_conversion_failed");
+    logger.warn(
+      { event: "company_logo_pdf_omitted", reason: "storage_verification_failed" },
+      "Company logo was omitted from a PDF",
+    );
     return null;
   }
+  const png = await rasterizeCompanyLogo(source, asset.contentType);
+  if (!png) {
+    logger.warn(
+      { event: "company_logo_pdf_omitted", reason: "image_conversion_rejected" },
+      "Company logo was omitted from a PDF",
+    );
+    return null;
+  }
+  return png;
 }
 
 function drawRule(doc: PDFKit.PDFDocument, y: number, colour = LIGHT_BORDER): void {
@@ -366,7 +318,7 @@ function drawDocumentPdf(
     try {
       doc.image(logo, MARGIN, 34, { fit: [150, 44] });
     } catch {
-      logLogoDiagnostic(document, kind, "pdf_embedding", "pdf_embed_failed");
+      // Continue with the text identity if an image format is unsupported.
     }
   } else {
     doc.roundedRect(MARGIN, 34, 38, 38, 7).fill(accent);
@@ -587,7 +539,7 @@ export async function renderQuotePdf(quote: QuotePdfInput): Promise<Buffer> {
 }
 
 async function renderDocumentPdf(document: PdfDocumentInput, kind: "invoice" | "quote"): Promise<Buffer> {
-  const logo = await loadLogo(document, kind);
+  const logo = await loadLogo(document);
   const doc = new PDFDocument({ size: "A4", margin: 0, autoFirstPage: true });
   const chunks: Buffer[] = [];
   const output = new Promise<Buffer>((resolve, reject) => {

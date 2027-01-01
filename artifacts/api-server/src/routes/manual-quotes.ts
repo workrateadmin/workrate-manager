@@ -39,6 +39,7 @@ import {
 import { sendProposalEmail } from "../services/customer-comms";
 import { attachQuoteToJob, QuoteJobLinkError } from "../lib/quote-job-link";
 import { renderQuotePdf } from "../services/invoice-pdf";
+import { safeDocumentBrandingSnapshot } from "../lib/company-logo-assets";
 import { getWorkRatePublicUrl } from "../lib/public-url";
 import { createManualQuoteDraft, manualQuoteDraftValues, mergeManualQuoteBrandingSnapshot, JobQuoteLinkError } from "../lib/manual-quote-draft";
 import { companyBrandingSnapshot } from "../lib/document-branding";
@@ -269,7 +270,17 @@ router.get("/:id", requireAuth, async (req, res): Promise<void> => {
     res.status(404).json({ error: "Quote not found" });
     return;
   }
-  res.json(GetManualQuoteResponse.parse(parseManualQuote(quote)));
+  const company = await getCompany(userId!);
+  res.json(GetManualQuoteResponse.parse(parseManualQuote({
+    ...quote,
+    brandingSnapshot: await safeDocumentBrandingSnapshot({
+      snapshot: quote.brandingSnapshot,
+      quoteId: quote.id,
+      ownerUserId: userId,
+      companyId: company?.id,
+      companyBranding: company,
+    }),
+  })));
 });
 
 router.patch("/:id", requireAuth, async (req, res): Promise<void> => {
@@ -403,6 +414,8 @@ router.get("/:id/pdf", requireAuth, async (req, res): Promise<void> => {
   const company = await getCompany(userId!);
   const pdf = await renderQuotePdf({
     documentId: quote.id,
+    ownerUserId: userId!,
+    companyId: company?.id,
     quoteRef: `QUOTE-${quote.id}`,
     quoteDate: quote.updatedAt.toISOString(),
     customerDetails: quote.customerDetails,

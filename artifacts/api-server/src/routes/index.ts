@@ -26,6 +26,8 @@ import timelineRouter from "./timeline";
 import runtimeConfigRouter from "./runtime-config";
 import assistantRouter from "./assistant";
 import calendarRouter from "./calendar";
+import companyLogosRouter from "./company-logos";
+import documentLogoRestorationRouter from "./document-logo-restoration";
 
 const router: IRouter = Router();
 
@@ -34,6 +36,8 @@ router.use(runtimeConfigRouter);
 router.use("/assistant", assistantRouter);
 router.use(calendarRouter);
 router.use(companyRouter);
+router.use(companyLogosRouter);
+router.use(documentLogoRestorationRouter);
 router.use(enquiriesRouter);
 router.use(attachmentsRouter);
 router.use(quotesRouter);

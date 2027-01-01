@@ -7,6 +7,7 @@ import { db, quotesTable, enquiriesTable, companiesTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
 import { readManualQuoteDetails } from "../lib/manual-quote-storage";
 import { resolveDocumentBranding } from "../lib/document-branding";
+import { safeDocumentLogoUrl } from "../lib/company-logo-assets";
 
 const router: IRouter = Router();
 
@@ -94,36 +95,22 @@ router.get("/proposals/:token", async (req, res): Promise<void> => {
         .from(enquiriesTable)
         .where(eq(enquiriesTable.id, quote.enquiryId));
 
-  // Load company branding (from snapshot if available, else live)
-  let companyData: any = {};
-  companyData = resolveDocumentBranding(companyData, quote.brandingSnapshot);
-  if (!Object.keys(companyData).length) {
-    // Fall back to live company data (shouldn't happen post-approve, but safe)
-    const [company] = await db
-      .select()
-      .from(companiesTable)
-      .where(eq(companiesTable.ownerUserId, enquiry?.ownerUserId ?? quote.ownerUserId ?? ""))
-      .limit(1);
-    if (company) {
-      companyData = {
-        name: company.name,
-        logoUrl: company.logoUrl,
-        email: company.email,
-        phone: company.phone,
-        address: company.address,
-        website: company.website,
-        vatNumber: company.vatNumber,
-        documentMode: company.documentMode,
-        companyRegNumber: company.companyRegNumber,
-        brandColourPrimary: company.brandColourPrimary,
-        brandColourSecondary: company.brandColourSecondary,
-        paymentTerms: company.paymentTerms,
-        termsAndConditions: company.termsAndConditions,
-        bankPaymentDetails: company.bankPaymentDetails,
-        depositPaymentInstructions: company.depositPaymentInstructions,
-      };
-    }
-  }
+  // Load snapshot branding, but expose only a company-owned registered logo.
+  const ownerUserId = enquiry?.ownerUserId ?? quote.ownerUserId ?? null;
+  const [company] = ownerUserId
+    ? await db
+        .select()
+        .from(companiesTable)
+        .where(eq(companiesTable.ownerUserId, ownerUserId))
+        .limit(1)
+    : [];
+  const companyData: any = resolveDocumentBranding(company ?? {}, quote.brandingSnapshot);
+  companyData.logoUrl = await safeDocumentLogoUrl({
+    quoteId: quote.id,
+    ownerUserId,
+    companyId: company?.id,
+    logoUrl: companyData.logoUrl,
+  });
 
   res.json(toPublicProposal(quote, companyData));
 });
