@@ -245,6 +245,12 @@ export interface AssistantRealtimeTurnInput {
      */
   toolCallId: string;
   /**
+     * @minLength 36
+     * @maxLength 36
+     * @pattern ^[0-9a-fA-F-]{36}$
+     */
+  turnId?: string;
+  /**
      * @minLength 1
      * @maxLength 12000
      */

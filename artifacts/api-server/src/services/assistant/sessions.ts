@@ -961,7 +961,7 @@ function voiceToolReply(state: SessionState) {
 export async function processRealtimeTurn(
   owner: string,
   id: string,
-  input: { callId: string; toolCallId: string; text: string; context: PageContext },
+  input: { callId: string; toolCallId: string; turnId?: string; text: string; context: PageContext },
 ) {
   const state = await readSession(owner, id);
   if (state.voiceCall?.status !== "active" || state.voiceCall.providerCallId !== input.callId) {
@@ -974,7 +974,7 @@ export async function processRealtimeTurn(
   const stayed = !input.context.page || input.context.page === "/assistant" || input.context.page === state.voiceCall.context.page;
   const context = input.context.type === "page" && state.voiceCall.context.type !== "page" && stayed
     ? state.voiceCall.context : input.context;
-  const requestId = realtimeRequestId(owner, id, input.callId, input.toolCallId);
+  const requestId = realtimeRequestId(owner, id, input.callId, input.turnId ?? input.toolCallId);
   if (state.requests.includes(requestId)) return { session: state, ...voiceToolReply(state) };
   const pending = state.actions.filter(action => action.status === "pending");
   const voiceDecision = isVoiceConfirmation(input.text, "approve") ||

@@ -3254,6 +3254,7 @@ components:
       properties:
         callId: { type: string, minLength: 1, maxLength: 200 }
         toolCallId: { type: string, minLength: 1, maxLength: 200 }
+        turnId: { type: string, minLength: 36, maxLength: 36, pattern: "^[0-9a-fA-F-]{36}$" }
         text: { type: string, minLength: 1, maxLength: 12000 }
         context: { $ref: "#/components/schemas/AssistantPageContext" }
     AssistantRealtimeTurnResult:

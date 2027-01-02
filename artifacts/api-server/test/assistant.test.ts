@@ -160,7 +160,7 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.deepEqual(update.session.output_modalities, ["audio"]);
   assert.equal(update.session.audio.input.turn_detection.type, "semantic_vad");
   assert.equal(update.session.audio.input.turn_detection.eagerness, "low");
-  assert.equal(update.session.audio.input.turn_detection.interrupt_response, false);
+  assert.equal(update.session.audio.input.turn_detection.interrupt_response, true);
   assert.deepEqual(update.session.audio.input.noise_reduction, { type: "near_field" });
   assert.equal(update.session.audio.output.voice, "ballad");
   const pushToTalkConfig = buildRealtimeSessionConfig({
@@ -171,7 +171,15 @@ test("Realtime voice keeps provider credentials server-side and exposes one cont
   assert.deepEqual(pushToTalkConfig.audio.input.noise_reduction, { type: "far_field" });
   assert.equal(pushToTalkConfig.audio.input.turn_detection, null);
   assert.equal(pushToTalkConfig.audio.output.voice, "cedar");
+  assert.equal(buildRealtimeSessionConfig({
+    voiceInputMode: "hands_free",
+    microphonePlacement: "near_field",
+    realtimeVoice: "marin",
+  }).audio.output.voice, "marin");
   assert.match(sessionConfig.instructions, /British English with recognizably southern English pronunciation/);
+  assert.match(sessionConfig.instructions, /ordinary conversation directly without calling a tool/i);
+  assert.match(sessionConfig.instructions, /Use the WorkRate tool only for current business information or requested business actions/i);
+  assert.match(sessionConfig.instructions, /A write tool only prepares an approval proposal/i);
   assert.match(sessionConfig.instructions, /Silently discard empty, noise-only, and meaningless audio/i);
   assert.match(sessionConfig.instructions, /ambiguous hands-free audio/);
   assert.match(sessionConfig.instructions, /Speak as I\/me\/my/);
@@ -281,6 +289,9 @@ test("Realtime provider failures become safe 502s with sanitized diagnostics", a
   assert.equal(receivedRequest?.headers.get("authorization"), "Bearer synthetic-server-key");
 });
 
+// Snapshots keep only registered company-logo references; external URLs are intentionally dropped.
+const syntheticLogoUrl = "/api/company-logos/00000000-0000-4000-8000-000000000001";
+
 const apiDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const { Pool } = createRequire(path.resolve(apiDir, "../../lib/db/package.json"))("pg");
 
@@ -323,9 +334,11 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
     await pool.query(await readFile(path.resolve(apiDir, "../../scripts/sql/workrate-assistant.sql"), "utf8")); // migration is replayable
     await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0026_calendar_events.sql"), "utf8"));
     await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0027_assistant_voice_preferences.sql"), "utf8"));
+    await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0028_company_logo_ownership_and_restoration.sql"), "utf8"));
+    await pool.query(await readFile(path.resolve(apiDir, "../../lib/db/drizzle/0029_document_logo_restoration_previews.sql"), "utf8"));
     await db.insert(companiesTable).values([
       { ownerUserId: "owner-a", name: "Synthetic A", address: "1 Test Road", email: "office@example.test", phone: "020 0000 0000",
-        logoUrl: "https://assets.example.test/synthetic-logo.png", documentMode: "custom", brandColourPrimary: "#123456",
+        logoUrl: syntheticLogoUrl, documentMode: "custom", brandColourPrimary: "#123456",
         brandColourSecondary: "#abcdef", companyRegNumber: "12345678", vatNumber: "GB123456789" },
       { ownerUserId: "owner-b", name: "Synthetic B" }, { ownerUserId: "unpaid", name: "Unpaid Synthetic" },
     ]);
@@ -428,7 +441,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const branding = JSON.parse(row.branding_snapshot);
       assert.equal(branding.manualQuoteDetails.customerName, quoteInput.customerName);
       assert.equal(branding.name, "Synthetic A");
-      assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(branding.logoUrl, syntheticLogoUrl);
       assert.equal(branding.brandColourPrimary, "#123456");
       assert.equal(JSON.parse(approved.body.actions.at(-1).result.text.split("\n\n").at(-1)).brandingIdentity.name, "Synthetic A");
     });
@@ -447,7 +460,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(rows.length, 1); assert.ok(rows[0].notes.includes("2460 mm")); assert.ok(!rows[0].notes.includes("2400 mm"));
       assert.equal(JSON.parse(rows[0].branding_snapshot).manualQuoteDetails.assistantMeasurements[0].value, 2460);
       assert.equal(hasBrandingSnapshot(rows[0].branding_snapshot), true, "captured details must coexist with the shared company branding snapshot");
-      assert.equal(JSON.parse(rows[0].branding_snapshot).logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(JSON.parse(rows[0].branding_snapshot).logoUrl, syntheticLogoUrl);
       await request(`/sessions/${id}/capture`, "PATCH", { enabled: false });
     });
     await t.test("current quote context supplies persisted data and edited items require approval", async () => {
@@ -504,7 +517,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         assert.equal(row.project_description, "Replace one garden gate");
         const branding = JSON.parse(row.branding_snapshot);
         assert.equal(branding.name, "Synthetic A");
-        assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+        assert.equal(branding.logoUrl, syntheticLogoUrl);
         assert.equal(branding.vatNumber, "GB123456789");
         const reopened = await apiRequest(`/enquiries/${enquiry.id}/quote`);
         assert.equal(reopened.status, 200);
@@ -723,6 +736,22 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const requestId = randomUUID();
       await reserveRealtimeCall("owner-a", voiceSessionId, requestId, context, { inputMode: "push_to_talk" });
       await activateRealtimeCall("owner-a", voiceSessionId, requestId, "synthetic-call-id");
+      const routeTurnId = randomUUID();
+      const plansBeforeRouteTurn = calls.plan;
+      plannedTurns.push({ reply: "This synthetic Job is active.", tool: null });
+      const routeTurn = await request(`/sessions/${voiceSessionId}/realtime/turns`, "POST", {
+        callId: "synthetic-call-id", toolCallId: "route-turn-1", turnId: routeTurnId,
+        text: "Tell me about this job.", context,
+      });
+      const routeRetry = await request(`/sessions/${voiceSessionId}/realtime/turns`, "POST", {
+        callId: "synthetic-call-id", toolCallId: "route-turn-retry", turnId: routeTurnId,
+        text: "Tell me about this job.", context,
+      });
+      assert.equal(routeTurn.status, 200, JSON.stringify(routeTurn.body));
+      assert.equal(routeRetry.status, 200, JSON.stringify(routeRetry.body));
+      assert.equal(calls.plan, plansBeforeRouteTurn + 1, "stable turn IDs deduplicate route retries with new provider call IDs");
+      assert.doesNotMatch(routeRetry.body.reply, /already being processed|already submitted/i);
+      const proposalTurnId = randomUUID();
       plannedTurns.push({ reply: "The Garage Gates job has £360 recorded costs.", tool: null });
       const firstTurn = await processRealtimeTurn("owner-a", voiceSessionId, {
         callId: "synthetic-call-id", toolCallId: "read-costs-1",
@@ -735,26 +764,26 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
         input: { id: jobId, items: [{ kind: "materials", description: "Hinges", amount: 35 }] },
       });
       const followUp = await processRealtimeTurn("owner-a", voiceSessionId, {
-        callId: "synthetic-call-id", toolCallId: "add-hinges-1",
+        callId: "synthetic-call-id", toolCallId: "add-hinges-1", turnId: proposalTurnId,
         text: "Add another £35 for hinges.",
         context: { type: "page", page: "/assistant" },
       });
       assert.equal(followUp.approvalRequired, true);
       assert.match(followUp.reply, /prepared this change for your approval.*Nothing has changed yet/i);
       const duplicateProposal = await processRealtimeTurn("owner-a", voiceSessionId, {
-        callId: "synthetic-call-id", toolCallId: "add-hinges-1",
+        callId: "synthetic-call-id", toolCallId: "add-hinges-retry", turnId: proposalTurnId,
         text: "Add another £35 for hinges.",
         context: { type: "page", page: "/assistant" },
       });
       assert.equal(duplicateProposal.session.actions.filter(action => action.tool === "add_job_cost").length, 1);
       const approvalTurn = {
-        callId: "synthetic-call-id", toolCallId: "confirm-hinges-1",
+        callId: "synthetic-call-id", toolCallId: "confirm-hinges-1", turnId: randomUUID(),
         text: "Yeah.",
         context: { type: "page" as const, page: "/assistant" },
       };
       const [approved, retriedApproval] = await Promise.all([
         processRealtimeTurn("owner-a", voiceSessionId, approvalTurn),
-        processRealtimeTurn("owner-a", voiceSessionId, approvalTurn),
+        processRealtimeTurn("owner-a", voiceSessionId, { ...approvalTurn, toolCallId: "confirm-hinges-retry" }),
       ]);
       assert.equal(approved.approvalRequired, false);
       assert.match(approved.reply, /I've added £35\.00 for Hinges to Synthetic Customer's Job J-\d+/);
@@ -778,6 +807,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const providerGate = new Promise<void>(resolve => { releaseProvider = resolve; });
       const providerHasStarted = new Promise<void>(resolve => { providerStarted = resolve; });
       const plansBefore = calls.plan;
+      const stableTurnId = randomUUID();
       plannedTurns.push({
         reply: "Prepared a £28 paint cost.", tool: "add_job_cost",
         input: { id: jobId, items: [{ kind: "materials", description: "Paint", amount: 28 }] },
@@ -786,12 +816,12 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       });
 
       const first = processRealtimeTurn("owner-a", voiceSessionId, {
-        callId: "synthetic-retry-call", toolCallId: "same-tool-call",
+        callId: "synthetic-retry-call", toolCallId: "first-tool-call", turnId: stableTurnId,
         text: "Add £28 for paint.", context,
       });
       await providerHasStarted;
       const duplicate = processRealtimeTurn("owner-a", voiceSessionId, {
-        callId: "synthetic-retry-call", toolCallId: "same-tool-call",
+        callId: "synthetic-retry-call", toolCallId: "retry-tool-call", turnId: stableTurnId,
         text: "Add £28 for paint.", context,
       });
       await new Promise(resolve => setTimeout(resolve, 30));
@@ -1196,7 +1226,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       assert.equal(row.enquiry_id, null);
       assert.ok(row.project_description.includes("Front gate"));
       assert.ok(row.project_description.includes("black powder coat"));
-      assert.equal(JSON.parse(row.branding_snapshot).logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(JSON.parse(row.branding_snapshot).logoUrl, syntheticLogoUrl);
       const firstRead = await readQuoteThroughEditorApi(id);
       const afterReload = await readQuoteThroughEditorApi(id);
       assert.equal(firstRead.status, 200);
@@ -1246,7 +1276,7 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       }
       const branding = JSON.parse(row.branding_snapshot);
       assert.equal(branding.name, "Synthetic A");
-      assert.equal(branding.logoUrl, "https://assets.example.test/synthetic-logo.png");
+      assert.equal(branding.logoUrl, syntheticLogoUrl);
       assert.equal(branding.address, "1 Test Road");
       const firstRead = await readQuoteThroughEditorApi(id);
       assert.equal(firstRead.status, 200, JSON.stringify(firstRead.body));
@@ -1259,7 +1289,10 @@ test("persistent assistant lifecycle on isolated PostgreSQL uses the production 
       const reloaded = await readQuoteThroughEditorApi(id);
       assert.equal(reloaded.body.id, id);
       assert.equal(reloaded.body.projectDescription, firstRead.body.projectDescription);
-      assert.equal(JSON.parse(reloaded.body.brandingSnapshot).logoUrl, branding.logoUrl);
+      // No stored object backs this fixture, so the response hides it; the saved snapshot is untouched.
+      assert.equal(JSON.parse(reloaded.body.brandingSnapshot).logoUrl, null);
+      const unchanged = (await pool!.query("SELECT branding_snapshot FROM quotes WHERE id=$1", [id])).rows[0];
+      assert.equal(JSON.parse(unchanged.branding_snapshot).logoUrl, syntheticLogoUrl);
       const captureOff = await request(`/sessions/${fresh.id}/capture`, "PATCH", { enabled: false, quoteId: id });
       assert.equal(captureOff.body.capture, false);
       assert.equal(captureOff.body.activeQuoteId, id);

@@ -35,6 +35,7 @@ const realtimeCallSchema = z.object({
 const realtimeTurnSchema = z.object({
   callId: z.string().trim().min(1).max(200),
   toolCallId: z.string().trim().min(1).max(200),
+  turnId: uuid.optional(),
   text: z.string().trim().min(1).max(12000),
   context: pageContextSchema,
 }).strict();

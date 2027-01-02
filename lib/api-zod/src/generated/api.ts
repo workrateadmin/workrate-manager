@@ -330,6 +330,11 @@ export const sendAssistantRealtimeTurnBodyCallIdMax = 200;
 
 export const sendAssistantRealtimeTurnBodyToolCallIdMax = 200;
 
+export const sendAssistantRealtimeTurnBodyTurnIdMin = 36;
+export const sendAssistantRealtimeTurnBodyTurnIdMax = 36;
+
+
+export const sendAssistantRealtimeTurnBodyTurnIdRegExp = new RegExp('^[0-9a-fA-F-]{36}$');
 export const sendAssistantRealtimeTurnBodyTextMax = 12000;
 
 
@@ -337,6 +342,7 @@ export const sendAssistantRealtimeTurnBodyTextMax = 12000;
 export const SendAssistantRealtimeTurnBody = zod.object({
   "callId": zod.string().min(1).max(sendAssistantRealtimeTurnBodyCallIdMax),
   "toolCallId": zod.string().min(1).max(sendAssistantRealtimeTurnBodyToolCallIdMax),
+  "turnId": zod.string().min(sendAssistantRealtimeTurnBodyTurnIdMin).max(sendAssistantRealtimeTurnBodyTurnIdMax).regex(sendAssistantRealtimeTurnBodyTurnIdRegExp).optional(),
   "text": zod.string().min(1).max(sendAssistantRealtimeTurnBodyTextMax),
   "context": zod.object({
   "type": zod.enum(['page', 'quote', 'enquiry', 'job', 'invoice']),

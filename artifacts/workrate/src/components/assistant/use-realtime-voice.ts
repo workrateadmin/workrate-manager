@@ -3,6 +3,12 @@ import { assistantApi, type AssistantContext, type AssistantSession, type Assist
 import { newRequestId } from "./assistant-state";
 import type { RealtimeTranscriptLine, RealtimeVoiceState } from "./realtime-voice-panel";
 import {
+  isDuplicateRealtimeTurnMessage,
+  isExpectedRealtimeInterruption,
+  RealtimeTurnCoordinator,
+  type CompletedRealtimeResponse,
+} from "./realtime-turn-coordinator";
+import {
   buildMicrophoneConstraints, interruptAssistantEvents, isNonSpeechVoiceInput,
   pushToTalkEndEvents, pushToTalkResponseEvents, pushToTalkStartEvents,
 } from "./voice-audio";
@@ -17,6 +23,7 @@ const DEFAULT_AUDIO_PREFERENCES: AssistantVoiceAudioPreferences = {
 const MIN_PUSH_TO_TALK_HOLD_MS = 120;
 const MAX_PUSH_TO_TALK_HOLD_MS = 60_000;
 const PUSH_TO_TALK_COMMIT_TIMEOUT_MS = 8_000;
+const TRANSCRIPT_WAIT_TIMEOUT_MS = 5_000;
 
 function messageFrom(error: unknown) {
   if (error && typeof error === "object" && "data" in error) {
@@ -85,10 +92,13 @@ export function useRealtimeVoice(
   const heartbeatFailuresRef = useRef(0);
   const recoveryRequestRef = useRef<{ token: string; requestId: string } | null>(null);
   const generationRef = useRef(0);
-  const handledToolCallsRef = useRef(new Set<string>());
   const seenTranscriptIdsRef = useRef(new Set<string>());
-  const responseTranscriptSeenRef = useRef(false);
-  const fallbackReplyRef = useRef<string | null>(null);
+  const coordinatorRef = useRef(new RealtimeTurnCoordinator());
+  const turnRequestsRef = useRef(new Map<string, Promise<VoiceTurnResult>>());
+  const transcriptWaitTimersRef = useRef(new Map<string, number>());
+  const fallbackRepliesRef = useRef(new Map<string, string>());
+  const pushToTalkTurnIdRef = useRef<string | null>(null);
+  const audioPlayingRef = useRef(false);
   const onTurnRef = useRef(onTurn);
   const contextRef = useRef(getContext);
   const sessionUpdateRef = useRef<Record<string, unknown> | null>(null);
@@ -124,6 +134,13 @@ export function useRealtimeVoice(
 
   const stopLocalMedia = useCallback(() => {
     stopHeartbeat();
+    for (const timer of transcriptWaitTimersRef.current.values()) window.clearTimeout(timer);
+    transcriptWaitTimersRef.current.clear();
+    turnRequestsRef.current.clear();
+    fallbackRepliesRef.current.clear();
+    coordinatorRef.current = new RealtimeTurnCoordinator();
+    pushToTalkTurnIdRef.current = null;
+    audioPlayingRef.current = false;
     if (pushToTalkTimerRef.current !== null) {
       window.clearTimeout(pushToTalkTimerRef.current);
       pushToTalkTimerRef.current = null;
@@ -222,8 +239,11 @@ export function useRealtimeVoice(
     callIdRef.current = null;
     setTranscriptLines([]);
     seenTranscriptIdsRef.current.clear();
-    handledToolCallsRef.current.clear();
-    fallbackReplyRef.current = null;
+    coordinatorRef.current = new RealtimeTurnCoordinator();
+    turnRequestsRef.current.clear();
+    fallbackRepliesRef.current.clear();
+    pushToTalkTurnIdRef.current = null;
+    audioPlayingRef.current = false;
     setMicrophoneError(null);
     setPlaybackError(null);
     setSessionError(null);
@@ -423,6 +443,116 @@ export function useRealtimeVoice(
     }
   }, [isRecovering, recoveryConflict, start]);
 
+  const handleCompletedResponse = useCallback(async (
+    completed: CompletedRealtimeResponse,
+    sessionId: string,
+    generation: number,
+  ) => {
+    const { turn, toolCall } = completed;
+    const channel = channelRef.current;
+    const sendToolOutput = (callId: string, output: Record<string, unknown>) => {
+      if (channel?.readyState !== "open") return;
+      channel.send(JSON.stringify({
+        type: "conversation.item.create",
+        item: { type: "function_call_output", call_id: callId, output: JSON.stringify(output) },
+      }));
+    };
+    const sendIgnoredToolOutput = () => {
+      if (toolCall) sendToolOutput(toolCall.callId, { ignored: true });
+    };
+
+    if (!toolCall) {
+      const fallback = fallbackRepliesRef.current.get(turn.id);
+      if (!turn.discarded && coordinatorRef.current.isCurrentTurn(turn.id) && !turn.assistantText && fallback) {
+        addTranscript({ id: `fallback:${completed.responseId}`, speaker: "assistant", text: fallback });
+      }
+      fallbackRepliesRef.current.delete(turn.id);
+      return;
+    }
+
+    if (
+      toolCall.name !== "submit_workrate_turn" ||
+      turn.discarded ||
+      !turn.inputTranscriptComplete ||
+      isNonSpeechVoiceInput(turn.text)
+    ) {
+      sendIgnoredToolOutput();
+      fallbackRepliesRef.current.delete(turn.id);
+      return;
+    }
+    if (generation !== generationRef.current || !sessionIdRef.current) {
+      sendIgnoredToolOutput();
+      return;
+    }
+
+    let request = turnRequestsRef.current.get(turn.id);
+    if (!request) {
+      if (!coordinatorRef.current.claimTurn(turn.id)) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      const callId = callIdRef.current;
+      if (!callId) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      request = assistantApi.realtimeTurn(sessionId, {
+        callId,
+        toolCallId: toolCall.callId,
+        turnId: turn.id,
+        text: audioPreferencesRef.current.voiceInputMode === "hands_free"
+          ? coordinatorRef.current.requestText(turn.id) : turn.text,
+        context: contextRef.current(),
+      });
+      turnRequestsRef.current.set(turn.id, request);
+    }
+    const activeRequest = request;
+    if (!activeRequest) {
+      sendIgnoredToolOutput();
+      return;
+    }
+
+    try {
+      const result = await activeRequest;
+      if (generation !== generationRef.current || sessionIdRef.current !== sessionId) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      if (isDuplicateRealtimeTurnMessage(result.reply)) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      onTurnRef.current(result);
+      fallbackRepliesRef.current.set(turn.id, result.reply);
+      sendToolOutput(toolCall.callId, {
+        reply: result.reply,
+        approvalRequired: result.approvalRequired,
+      });
+      if (!coordinatorRef.current.isSuperseded(turn.id) && coordinatorRef.current.claimReply(turn.id) && !coordinatorRef.current.hasActiveResponse()) {
+        channel?.send(JSON.stringify({ type: "response.create", response: { tool_choice: "none" } }));
+      }
+    } catch (error) {
+      if (generation !== generationRef.current || sessionIdRef.current !== sessionId) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      const reply = messageFrom(error);
+      if (isDuplicateRealtimeTurnMessage(reply)) {
+        sendIgnoredToolOutput();
+        return;
+      }
+      fallbackRepliesRef.current.set(turn.id, reply);
+      sendToolOutput(toolCall.callId, { reply, approvalRequired: false });
+      if (!coordinatorRef.current.isSuperseded(turn.id) && coordinatorRef.current.claimReply(turn.id) && !coordinatorRef.current.hasActiveResponse()) {
+        channel?.send(JSON.stringify({ type: "response.create", response: { tool_choice: "none" } }));
+      }
+    } finally {
+      if (turnRequestsRef.current.get(turn.id) === activeRequest) {
+        turnRequestsRef.current.delete(turn.id);
+      }
+    }
+  }, [addTranscript]);
+
   const handleVoiceEvent = useCallback(async (raw: string, sessionId: string, generation: number) => {
     let event: VoiceEvent;
     try { event = JSON.parse(raw) as VoiceEvent; } catch { return; }
@@ -430,12 +560,54 @@ export function useRealtimeVoice(
     const type = String(event.type ?? "");
     if (type === "conversation.item.input_audio_transcription.completed") {
       const text = String(event.transcript ?? "").trim();
-      if (text && !isNonSpeechVoiceInput(text)) {
+      const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
+      const turn = coordinatorRef.current.completeInputTranscript(itemId, text);
+      if (turn) {
+        turn.discarded = isNonSpeechVoiceInput(text);
+        if (!turn.discarded && text) {
+          addTranscript({ id: `input:${itemId ?? event.event_id}`, speaker: "you", text });
+        }
+        if (turn.discarded) {
+          const activeResponse = coordinatorRef.current.activeResponseForTurn(turn.id);
+          if (activeResponse && channelRef.current?.readyState === "open") {
+            channelRef.current.send(JSON.stringify({ type: "response.cancel" }));
+          }
+        }
+        const completed = coordinatorRef.current.takeCompletedResponseForTurn(turn.id);
+        if (completed) {
+          const timer = transcriptWaitTimersRef.current.get(completed.responseId);
+          if (timer !== undefined) window.clearTimeout(timer);
+          transcriptWaitTimersRef.current.delete(completed.responseId);
+          await handleCompletedResponse(completed, sessionId, generation);
+        }
+      } else if (text && !isNonSpeechVoiceInput(text)) {
         addTranscript({ id: `input:${String(event.item_id ?? event.event_id)}`, speaker: "you", text });
       }
       return;
     }
+    if (type === "conversation.item.input_audio_transcription.failed") {
+      const itemId = typeof event.item_id === "string" ? event.item_id : undefined;
+      const turn = coordinatorRef.current.completeInputTranscript(itemId, "");
+      if (turn) {
+        turn.discarded = true;
+        const activeResponse = coordinatorRef.current.activeResponseForTurn(turn.id);
+        if (activeResponse && channelRef.current?.readyState === "open") {
+          channelRef.current.send(JSON.stringify({ type: "response.cancel" }));
+        }
+        const completed = coordinatorRef.current.takeCompletedResponseForTurn(turn.id);
+        if (completed) {
+          const timer = transcriptWaitTimersRef.current.get(completed.responseId);
+          if (timer !== undefined) window.clearTimeout(timer);
+          transcriptWaitTimersRef.current.delete(completed.responseId);
+          await handleCompletedResponse(completed, sessionId, generation);
+        }
+      }
+      return;
+    }
     if (type === "input_audio_buffer.committed") {
+      if (pushToTalkTurnIdRef.current && typeof event.item_id === "string") {
+        coordinatorRef.current.associateInputItem(event.item_id, pushToTalkTurnIdRef.current);
+      }
       if (pushToTalkResponsePendingRef.current) {
         pushToTalkResponsePendingRef.current = false;
         if (pushToTalkCommitTimerRef.current !== null) {
@@ -461,37 +633,68 @@ export function useRealtimeVoice(
       }
       return;
     }
-    if (type === "response.audio_transcript.done") {
+    if (type === "response.output_audio_transcript.done") {
       const text = String(event.transcript ?? "").trim();
       if (text) {
-        responseTranscriptSeenRef.current = true;
+        const responseId = String(event.response_id ?? "");
+        coordinatorRef.current.setAssistantTranscript(responseId, text);
         addTranscript({ id: `output:${String(event.item_id ?? event.response_id ?? event.event_id)}`, speaker: "assistant", text });
       }
+      return;
+    }
+    // WebRTC playback events: audio keeps playing after response.done.
+    if (type === "output_audio_buffer.started") {
+      audioPlayingRef.current = true;
       setState("speaking");
+      return;
+    }
+    if (type === "output_audio_buffer.stopped" || type === "output_audio_buffer.cleared") {
+      audioPlayingRef.current = false;
+      setState(current => current === "speaking" ? "listening" : current);
       return;
     }
     if (type === "input_audio_buffer.speech_started") {
-      if (audioPreferencesRef.current.voiceInputMode === "hands_free" && stateRef.current === "speaking") return;
+      if (audioPreferencesRef.current.voiceInputMode === "hands_free") {
+        const turn = coordinatorRef.current.beginTurn(newRequestId());
+        if (typeof event.item_id === "string") coordinatorRef.current.associateInputItem(event.item_id, turn.id);
+      }
       setState("thinking");
       return;
     }
-    if (type === "input_audio_buffer.speech_stopped" || type === "response.created") {
-      responseTranscriptSeenRef.current = false;
+    if (type === "input_audio_buffer.speech_stopped") {
       setState("thinking");
       return;
     }
-    if (type === "response.audio.delta" || type === "response.output_audio.delta") {
-      setState("speaking");
+    if (type === "response.created") {
+      const response = event.response && typeof event.response === "object" ? event.response as VoiceEvent : {};
+      const responseId = String(response.id ?? event.response_id ?? "");
+      coordinatorRef.current.responseCreated(responseId);
+      setState("thinking");
       return;
     }
     if (type === "response.done") {
-      if (!responseTranscriptSeenRef.current && fallbackReplyRef.current) {
-        addTranscript({ id: `fallback:${String(event.response_id ?? Date.now())}`, speaker: "assistant", text: fallbackReplyRef.current });
+      const response = event.response && typeof event.response === "object" ? event.response as VoiceEvent : {};
+      const responseId = String(response.id ?? event.response_id ?? "");
+      const status = String(response.status ?? event.status ?? "");
+      const completed = coordinatorRef.current.finishResponse(responseId, status);
+      if (completed) {
+        const timer = transcriptWaitTimersRef.current.get(responseId);
+        if (timer !== undefined) window.clearTimeout(timer);
+        transcriptWaitTimersRef.current.delete(responseId);
+        await handleCompletedResponse(completed, sessionId, generation);
+      } else if (coordinatorRef.current.isWaitingForTranscript(responseId)) {
+        const timer = window.setTimeout(() => {
+          transcriptWaitTimersRef.current.delete(responseId);
+          const expired = coordinatorRef.current.expireWaitingResponse(responseId);
+          if (!expired) return;
+          expired.turn.discarded = true;
+          void handleCompletedResponse(expired, sessionId, generation);
+        }, TRANSCRIPT_WAIT_TIMEOUT_MS);
+        transcriptWaitTimersRef.current.set(responseId, timer);
       }
-      fallbackReplyRef.current = null;
       setIsSendingText(false);
       if (sessionIdRef.current === sessionId) {
-        setState(streamRef.current?.getAudioTracks().length ? "listening" : "paused");
+        setState(!streamRef.current?.getAudioTracks().length ? "paused" : audioPlayingRef.current ? "speaking" : "listening");
       }
       return;
     }
@@ -499,6 +702,13 @@ export function useRealtimeVoice(
       const error = event.error && typeof event.error === "object" ? event.error as VoiceEvent : {};
       const detail = String(error.message ?? "");
       const code = String(error.code ?? "");
+      if (isExpectedRealtimeInterruption(code, detail)) {
+        setIsSendingText(false);
+        if (sessionIdRef.current === sessionId) {
+          setState(streamRef.current?.getAudioTracks().length ? "listening" : "paused");
+        }
+        return;
+      }
       if (code === "input_audio_buffer_commit_empty" || /audio buffer (?:is )?empty/i.test(detail)) {
         pushToTalkResponsePendingRef.current = false;
         if (pushToTalkCommitTimerRef.current !== null) {
@@ -515,45 +725,17 @@ export function useRealtimeVoice(
     }
     if (type !== "response.function_call_arguments.done") return;
 
-    const toolCallId = String(event.call_id ?? "");
-    if (!toolCallId || handledToolCallsRef.current.has(toolCallId)) return;
-    handledToolCallsRef.current.add(toolCallId);
+    const responseId = String(event.response_id ?? "");
+    const callId = String(event.call_id ?? "");
+    if (!responseId || !callId) return;
+    coordinatorRef.current.queueToolCall({
+      responseId,
+      callId,
+      name: String(event.name ?? ""),
+      arguments: String(event.arguments ?? "{}"),
+    });
     setState("thinking");
-    try {
-      const args = JSON.parse(String(event.arguments ?? "{}")) as { text?: unknown };
-      const spokenText = typeof args.text === "string" ? args.text.trim() : "";
-      if (isNonSpeechVoiceInput(spokenText)) {
-        fallbackReplyRef.current = null;
-        setIsSendingText(false);
-        channelRef.current?.send(JSON.stringify({
-          type: "conversation.item.create",
-          item: { type: "function_call_output", call_id: toolCallId, output: JSON.stringify({ ignored: true }) },
-        }));
-        return;
-      }
-      const callId = callIdRef.current;
-      if (!callId) throw new Error("The voice session ended. Start another conversation to continue.");
-      const result = await assistantApi.realtimeTurn(sessionId, {
-        callId, toolCallId, text: spokenText, context: contextRef.current(),
-      });
-      onTurnRef.current(result);
-      fallbackReplyRef.current = result.reply;
-      channelRef.current?.send(JSON.stringify({
-        type: "conversation.item.create",
-        item: { type: "function_call_output", call_id: toolCallId, output: JSON.stringify({ reply: result.reply, approvalRequired: result.approvalRequired }) },
-      }));
-      channelRef.current?.send(JSON.stringify({ type: "response.create", response: { tool_choice: "none" } }));
-    } catch (error) {
-      const reply = messageFrom(error);
-      setIsSendingText(false);
-      fallbackReplyRef.current = reply;
-      channelRef.current?.send(JSON.stringify({
-        type: "conversation.item.create",
-        item: { type: "function_call_output", call_id: toolCallId, output: JSON.stringify({ reply, approvalRequired: false }) },
-      }));
-      channelRef.current?.send(JSON.stringify({ type: "response.create", response: { tool_choice: "none" } }));
-    }
-  }, [addTranscript, failSession]);
+  }, [addTranscript, failSession, handleCompletedResponse]);
 
   const setPushToTalk = useCallback((active: boolean, commitOnRelease = true) => {
     if (audioPreferencesRef.current.voiceInputMode !== "push_to_talk") return;
@@ -561,9 +743,13 @@ export function useRealtimeVoice(
     const channel = channelRef.current;
     if (active) {
       if (!track || !sessionIdRef.current || !channel || channel.readyState !== "open") return;
-      if (pushToTalkIsActiveRef.current || stateRef.current === "paused" || stateRef.current === "thinking") return;
+      if (pushToTalkIsActiveRef.current || stateRef.current === "paused") return;
       pushToTalkResponsePendingRef.current = false;
-      for (const event of pushToTalkStartEvents(stateRef.current === "speaking")) {
+      const interrupting = stateRef.current === "speaking" || coordinatorRef.current.hasActiveResponse();
+      const turnId = newRequestId();
+      coordinatorRef.current.beginTurn(turnId);
+      pushToTalkTurnIdRef.current = turnId;
+      for (const event of pushToTalkStartEvents(interrupting)) {
         channel.send(JSON.stringify(event));
       }
       pushToTalkIsActiveRef.current = true;
@@ -695,6 +881,8 @@ export function useRealtimeVoice(
       type: "conversation.item.create",
       item: { type: "message", role: "user", content: [{ type: "input_text", text: content }] },
     }));
+    const turn = coordinatorRef.current.beginTurn(newRequestId(), content);
+    coordinatorRef.current.queueResponseForTurn(turn.id);
     channel.send(JSON.stringify({ type: "response.create" }));
     window.setTimeout(() => {
       if (sessionIdRef.current === sessionId) setIsSendingText(false);

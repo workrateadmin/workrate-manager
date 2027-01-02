@@ -40,6 +40,9 @@ describe("realtime microphone audio handling", () => {
     expect(isNonSpeechVoiceInput("[background noise]")).toBe(true);
     expect(isNonSpeechVoiceInput("unintelligible")).toBe(true);
     expect(isNonSpeechVoiceInput("Approve the second one")).toBe(false);
+    for (const shortResponse of ["yes", "no", "stop", "cancel", "the second one"]) {
+      expect(isNonSpeechVoiceInput(shortResponse)).toBe(false);
+    }
     expect(isNonSpeechVoiceInput("Add £45 for timber")).toBe(false);
   });
 
