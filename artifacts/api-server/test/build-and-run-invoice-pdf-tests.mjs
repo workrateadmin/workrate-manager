@@ -35,6 +35,7 @@ try {
   const unsafeSvgLogo = Buffer.from(
     '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.invalid/logo.png"/></svg>',
   );
+
   await build({
     entryPoints: [path.join(artifactDir, "test", "invoice-pdf.test.ts")],
     bundle: true,
@@ -44,22 +45,46 @@ try {
     target: "node24",
     outfile: outputFile,
     plugins: [{
-      name: "synthetic-uploaded-logo",
+      name: "synthetic-uploaded-logo-and-logger",
       setup(builder) {
-        builder.onResolve({ filter: /^\.\.\/lib\/storageUpload$/ }, () => ({
-          path: "logo-fixture", namespace: "pdf-test",
+        builder.onResolve({ filter: /storageUpload$/ }, () => ({
+          path: "logo-fixture", namespace: "pdf-storage-test",
         }));
-        builder.onLoad({ filter: /.*/, namespace: "pdf-test" }, () => ({
+        builder.onLoad({ filter: /.*/, namespace: "pdf-storage-test" }, () => ({
           contents: `
+            const state = { failure: null, parseFailure: false, pathFailure: false, invalidImage: false };
+            export class LogoStorageDiagnosticError extends Error {
+              constructor(diagnosticReason) {
+                super(diagnosticReason);
+                this.diagnosticReason = diagnosticReason;
+              }
+            }
+            globalThis.__setSyntheticLogoStorageFailure = value => { state.failure = value; };
+            globalThis.__setSyntheticLogoParseFailure = value => { state.parseFailure = value; };
+            globalThis.__setSyntheticLogoPathFailure = value => { state.pathFailure = value; };
+            globalThis.__setSyntheticLogoInvalidImage = value => { state.invalidImage = value; };
             export const isStorageUrl = url => url.includes("/api/storage/objects/");
             export function parseObjectPath(url) {
+              if (state.parseFailure) throw new Error("synthetic parse failure");
+              if (state.pathFailure) throw new LogoStorageDiagnosticError("storage_path_rejected");
               if (url === "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png") return url;
               const match = url.match(/\\/api\\/storage(\\/objects\\/.*)/);
               if (match) return match[1];
               if (url.startsWith("/objects/")) return url;
-              throw new Error("Only canonical synthetic object paths are available in this test");
+              throw new Error("synthetic parser failure");
             }
+            export const parseLogoObjectPath = url => {
+              if (state.parseFailure) throw new LogoStorageDiagnosticError("url_parse_failed");
+              if (state.pathFailure) throw new LogoStorageDiagnosticError("storage_path_rejected");
+              if (url === "/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png") return url;
+              if (url.startsWith("/objects/")) return url;
+              const match = url.match(/\\/api\\/storage(\\/objects\\/.*)/);
+              if (match) return match[1];
+              throw new LogoStorageDiagnosticError("url_parse_failed");
+            };
             export async function downloadLogoBufferFromStorage(objectPath) {
+              if (state.failure) throw new LogoStorageDiagnosticError(state.failure);
+              if (state.invalidImage) return Buffer.from("not an image");
               if (objectPath.includes("b3b13f30-aa5a-4220-9b70-c1583b7deb46")) {
                 return Buffer.from(${JSON.stringify(unsafeSvgLogo.toString("base64"))}, "base64");
               }
@@ -75,12 +100,23 @@ try {
               return Buffer.from(${JSON.stringify(logo.toString("base64"))}, "base64");
             }
           `,
-          resolveDir: artifactDir,
+        }));
+        builder.onResolve({ filter: /logger$/ }, () => ({
+          path: "logger-fixture", namespace: "pdf-logger-test",
+        }));
+        builder.onLoad({ filter: /.*/, namespace: "pdf-logger-test" }, () => ({
+          contents: `
+            globalThis.__pdfLogoDiagnosticEvents = [];
+            export const logger = {
+              warn(fields) { globalThis.__pdfLogoDiagnosticEvents.push(fields); },
+            };
+          `,
         }));
       },
     }],
     logLevel: "info",
   });
+
   const result = spawnSync(process.execPath, ["--test", outputFile], {
     cwd: artifactDir,
     env: process.env,

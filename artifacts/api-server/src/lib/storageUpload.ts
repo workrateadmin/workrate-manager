@@ -76,6 +76,42 @@ const LOGO_OBJECT_PATH =
   /^\/objects\/(?:(?:development|staging|production)\/)?uploads\/[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.(?:png|jpe?g|webp|svg|bin)$/i;
 const MAX_LOGO_BYTES = 5 * 1024 * 1024;
 
+export type LogoStorageFailureReason =
+  | "url_parse_failed"
+  | "object_path_rejected"
+  | "storage_path_rejected"
+  | "object_not_found"
+  | "storage_permission_denied"
+  | "object_lookup_failed"
+  | "storage_read_failed"
+  | "mime_validation_failed"
+  | "metadata_validation_failed";
+
+export class LogoStorageDiagnosticError extends Error {
+  constructor(readonly diagnosticReason: LogoStorageFailureReason) {
+    super(diagnosticReason);
+    this.name = "LogoStorageDiagnosticError";
+  }
+}
+
+function gcsFailureReason(
+  error: unknown,
+  fallback: "object_lookup_failed" | "storage_read_failed",
+): LogoStorageFailureReason {
+  if (!error || typeof error !== "object") return fallback;
+  const candidate = error as {
+    code?: unknown;
+    statusCode?: unknown;
+    response?: { statusCode?: unknown };
+  };
+  const status = Number(
+    candidate.statusCode ?? candidate.response?.statusCode ?? candidate.code,
+  );
+  if (status === 401 || status === 403) return "storage_permission_denied";
+  if (status === 404) return "object_not_found";
+  return fallback;
+}
+
 /**
  * Read a company logo from the existing uploads namespace. The canonical
  * environment resolver remains the authority for bucket and environment
@@ -84,12 +120,23 @@ const MAX_LOGO_BYTES = 5 * 1024 * 1024;
  */
 export async function downloadLogoBufferFromStorage(objectPath: string): Promise<Buffer> {
   if (!LOGO_OBJECT_PATH.test(objectPath)) {
-    throw new Error("Company logo path is not an allowed uploaded image.");
+    throw new LogoStorageDiagnosticError("object_path_rejected");
   }
 
-  const resolved = resolvePrivateObjectPath(objectPath);
+  let resolved: ReturnType<typeof resolvePrivateObjectPath>;
+  try {
+    resolved = resolvePrivateObjectPath(objectPath);
+  } catch {
+    throw new LogoStorageDiagnosticError("storage_path_rejected");
+  }
   const file = objectStorageClient.bucket(resolved.bucketId).file(resolved.objectName);
-  const [metadata] = await file.getMetadata();
+  let metadata: { contentType?: string; size?: string | number };
+  try {
+    const [storedMetadata] = await file.getMetadata();
+    metadata = storedMetadata;
+  } catch (error) {
+    throw new LogoStorageDiagnosticError(gcsFailureReason(error, "object_lookup_failed"));
+  }
   const contentType = String(metadata.contentType ?? "")
     .split(";")[0]
     .trim()
@@ -104,17 +151,22 @@ export async function downloadLogoBufferFromStorage(objectPath: string): Promise
     bin: new Set(["image/svg+xml"]),
   };
   if (!allowedTypesByExtension[extension]?.has(contentType)) {
-    throw new Error("Stored company logo has an unsupported image type.");
+    throw new LogoStorageDiagnosticError("mime_validation_failed");
   }
 
   const size = Number(metadata.size);
   if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_LOGO_BYTES) {
-    throw new Error("Stored company logo exceeds the allowed size.");
+    throw new LogoStorageDiagnosticError("metadata_validation_failed");
   }
 
-  const [buffer] = await file.download();
+  let buffer: Buffer;
+  try {
+    [buffer] = await file.download();
+  } catch (error) {
+    throw new LogoStorageDiagnosticError(gcsFailureReason(error, "storage_read_failed"));
+  }
   if (buffer.length !== size || buffer.length > MAX_LOGO_BYTES) {
-    throw new Error("Stored company logo size did not match its metadata.");
+    throw new LogoStorageDiagnosticError("metadata_validation_failed");
   }
   return buffer;
 }
@@ -164,4 +216,24 @@ export function parseObjectPath(url: string): string {
     return match[1];
   }
   throw new Error(`Cannot parse objectPath from URL: "${url}"`);
+}
+
+/** Parse a logo reference without including its URL or path in any error. */
+export function parseLogoObjectPath(url: string): string {
+  let objectPath: string | null = null;
+  if (url.startsWith("/objects/")) {
+    objectPath = url;
+  } else {
+    const match = url.match(/\/api\/storage(\/objects\/.*)/);
+    if (match?.[1]) objectPath = match[1];
+  }
+  if (!objectPath) {
+    throw new LogoStorageDiagnosticError("url_parse_failed");
+  }
+  try {
+    resolvePrivateObjectPath(objectPath);
+  } catch {
+    throw new LogoStorageDiagnosticError("storage_path_rejected");
+  }
+  return objectPath;
 }

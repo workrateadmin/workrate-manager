@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, test } from "node:test";
-import { downloadLogoBufferFromStorage } from "../src/lib/storageUpload";
+import {
+  downloadLogoBufferFromStorage,
+  LogoStorageDiagnosticError,
+} from "../src/lib/storageUpload";
 // @ts-expect-error test runner replaces objectStorage with its synthetic GCS client.
 import { mockStorage } from "../src/lib/objectStorage";
 
@@ -31,6 +34,8 @@ beforeEach(() => {
   process.env.PUBLIC_OBJECT_SEARCH_PATHS = "logo-test-bucket/public";
   mockStorage.metadata = { contentType: "image/svg+xml", size: svgBytes.length };
   mockStorage.bytes = svgBytes;
+  mockStorage.lookupError = null;
+  mockStorage.downloadError = null;
   mockStorage.calls.length = 0;
 });
 
@@ -96,11 +101,13 @@ test("downloads a JPEG logo when its GCS MIME metadata matches", async () => {
 test("rejects private finance and cross-environment paths before reading storage", async () => {
   await assert.rejects(
     downloadLogoBufferFromStorage(`/objects/development/finance/${uuid}.png`),
-    /allowed uploaded image/,
+    (error) => error instanceof LogoStorageDiagnosticError
+      && error.diagnosticReason === "object_path_rejected",
   );
   await assert.rejects(
     downloadLogoBufferFromStorage(`/objects/staging/uploads/${uuid}.png`),
-    /Cross-environment object access denied/,
+    (error) => error instanceof LogoStorageDiagnosticError
+      && error.diagnosticReason === "storage_path_rejected",
   );
   assert.deepEqual(mockStorage.calls, []);
 });
@@ -109,14 +116,16 @@ test("checks stored image type and size before downloading bytes", async () => {
   mockStorage.metadata = { contentType: "application/pdf", size: svgBytes.length };
   await assert.rejects(
     downloadLogoBufferFromStorage(`/objects/development/uploads/${uuid}.bin`),
-    /unsupported image type/,
+    (error) => error instanceof LogoStorageDiagnosticError
+      && error.diagnosticReason === "mime_validation_failed",
   );
   assert.equal(mockStorage.calls.at(-1)?.downloaded, false);
 
   mockStorage.metadata = { contentType: "image/svg+xml", size: 5 * 1024 * 1024 + 1 };
   await assert.rejects(
     downloadLogoBufferFromStorage(`/objects/development/uploads/${uuid}.bin`),
-    /exceeds the allowed size/,
+    (error) => error instanceof LogoStorageDiagnosticError
+      && error.diagnosticReason === "metadata_validation_failed",
   );
   assert.equal(mockStorage.calls.at(-1)?.downloaded, false);
 });
@@ -125,7 +134,33 @@ test("rejects a downloaded object whose size differs from GCS metadata", async (
   mockStorage.metadata = { contentType: "image/svg+xml", size: svgBytes.length + 1 };
   await assert.rejects(
     downloadLogoBufferFromStorage(`/objects/development/uploads/${uuid}.bin`),
-    /size did not match its metadata/,
+    (error) => error instanceof LogoStorageDiagnosticError
+      && error.diagnosticReason === "metadata_validation_failed",
   );
   assert.equal(mockStorage.calls.at(-1)?.downloaded, true);
+});
+
+test("distinguishes GCS not-found, permission and generic lookup/read failures", async () => {
+  const objectPath = `/objects/development/uploads/${uuid}.bin`;
+  const failures = [
+    { phase: "lookup", code: 404, expected: "object_not_found" },
+    { phase: "lookup", code: 403, expected: "storage_permission_denied" },
+    { phase: "lookup", code: 503, expected: "object_lookup_failed" },
+    { phase: "download", code: 403, expected: "storage_permission_denied" },
+    { phase: "download", code: 500, expected: "storage_read_failed" },
+  ] as const;
+
+  for (const failure of failures) {
+    mockStorage.lookupError = failure.phase === "lookup"
+      ? { code: failure.code }
+      : null;
+    mockStorage.downloadError = failure.phase === "download"
+      ? { code: failure.code }
+      : null;
+    await assert.rejects(
+      downloadLogoBufferFromStorage(objectPath),
+      (error) => error instanceof LogoStorageDiagnosticError
+        && error.diagnosticReason === failure.expected,
+    );
+  }
 });

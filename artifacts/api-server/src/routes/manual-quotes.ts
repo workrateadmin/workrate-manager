@@ -402,6 +402,7 @@ router.get("/:id/pdf", requireAuth, async (req, res): Promise<void> => {
   }
   const company = await getCompany(userId!);
   const pdf = await renderQuotePdf({
+    documentId: quote.id,
     quoteRef: `QUOTE-${quote.id}`,
     quoteDate: quote.updatedAt.toISOString(),
     customerDetails: quote.customerDetails,

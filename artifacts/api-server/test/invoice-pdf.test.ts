@@ -13,6 +13,22 @@ import {
   type QuotePdfInput,
 } from "../src/services/invoice-pdf";
 
+type PdfLogoDiagnosticEvent = {
+  event: string;
+  documentId?: number;
+  documentType: string;
+  stage: string;
+  reason: string;
+};
+
+declare global {
+  var __pdfLogoDiagnosticEvents: PdfLogoDiagnosticEvent[];
+  var __setSyntheticLogoStorageFailure: (reason: string | null) => void;
+  var __setSyntheticLogoParseFailure: (enabled: boolean) => void;
+  var __setSyntheticLogoPathFailure: (enabled: boolean) => void;
+  var __setSyntheticLogoInvalidImage: (enabled: boolean) => void;
+}
+
 const company = {
   documentMode: "custom",
   name: "Oak & Hammer Ltd",
@@ -127,6 +143,58 @@ test("accepts only canonical uploaded image paths as invoice logos", () => {
     isAllowedInvoiceLogoObjectPath("/objects/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.pdf"),
     false,
   );
+});
+
+test("emits a sanitized Quote 28 diagnostic for each PDF logo failure stage", async () => {
+  const logoUrl =
+    "https://workrate.test/api/storage/objects/production/uploads/a3b13f30-aa5a-4220-9b70-c1583b7deb46.png";
+  const makeInput = (url = logoUrl): QuotePdfInput => ({
+    documentId: 28,
+    quoteRef: "QUOTE-28",
+    company,
+    brandingSnapshot: JSON.stringify({ ...company, logoUrl: url }),
+  });
+  const expectDiagnostic = async (
+    reason: string,
+    stage: string,
+    input = makeInput(),
+  ) => {
+    globalThis.__pdfLogoDiagnosticEvents.length = 0;
+    await renderQuotePdf(input);
+    assert.deepEqual(globalThis.__pdfLogoDiagnosticEvents, [{
+      event: "pdf_logo_diagnostic",
+      documentId: 28,
+      documentType: "quote",
+      stage,
+      reason,
+    }]);
+  };
+
+  globalThis.__setSyntheticLogoStorageFailure(null);
+  globalThis.__setSyntheticLogoParseFailure(true);
+  await expectDiagnostic("url_parse_failed", "url_parse");
+  globalThis.__setSyntheticLogoParseFailure(false);
+  globalThis.__setSyntheticLogoPathFailure(true);
+  await expectDiagnostic("storage_path_rejected", "storage_path");
+  globalThis.__setSyntheticLogoPathFailure(false);
+
+  await expectDiagnostic(
+    "object_path_rejected",
+    "url_parse",
+    makeInput("https://workrate.test/api/storage/objects/production/uploads/not-a-uuid.png"),
+  );
+  globalThis.__setSyntheticLogoStorageFailure("object_not_found");
+  await expectDiagnostic("object_not_found", "storage_access");
+  globalThis.__setSyntheticLogoStorageFailure("storage_permission_denied");
+  await expectDiagnostic("storage_permission_denied", "storage_access");
+  globalThis.__setSyntheticLogoStorageFailure("object_lookup_failed");
+  await expectDiagnostic("object_lookup_failed", "storage_access");
+  globalThis.__setSyntheticLogoStorageFailure("mime_validation_failed");
+  await expectDiagnostic("mime_validation_failed", "mime_validation");
+  globalThis.__setSyntheticLogoStorageFailure(null);
+  globalThis.__setSyntheticLogoInvalidImage(true);
+  await expectDiagnostic("image_conversion_failed", "image_conversion");
+  globalThis.__setSyntheticLogoInvalidImage(false);
 });
 
 test("embeds JPEG, WebP, and legacy SVG storage logos in quotation and invoice PDFs", async () => {

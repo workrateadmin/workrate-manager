@@ -29,6 +29,8 @@ try {
             export const mockStorage = {
               metadata: { contentType: "image/svg+xml", size: 0 },
               bytes: Buffer.alloc(0),
+              lookupError: null,
+              downloadError: null,
               calls: [],
             };
             export const objectStorageClient = {
@@ -38,9 +40,11 @@ try {
                     return {
                       async getMetadata() {
                         mockStorage.calls.push({ bucketId, objectName, downloaded: false });
+                        if (mockStorage.lookupError) throw mockStorage.lookupError;
                         return [mockStorage.metadata];
                       },
                       async download() {
+                        if (mockStorage.downloadError) throw mockStorage.downloadError;
                         const call = mockStorage.calls.findLast(item =>
                           item.bucketId === bucketId && item.objectName === objectName
                         );
